@@ -36,6 +36,8 @@ jobs:
           git -C .sanscript fetch -q --depth 1 https://github.com/Vibe-O-Coder/SansSCript-SSC- main
           git -C .sanscript checkout -q FETCH_HEAD
       - run: make -C .assisscript -B bin/assis
+      - name: Xvfb e XTEST para os testes de janela
+        run: sudo apt-get update -q && sudo apt-get install -y -q xvfb libx11-6 libxtst6
       - name: Testes do navegador
         run: python3 tests/test-navegador.py
       - name: Página inicial renderizada
@@ -44,7 +46,28 @@ jobs:
           .assisscript/bin/assis build assisbrowser.assis -o assisbrowser
           ./assisbrowser exemplos/inicio.htdl --png inicio.png
           ./assisbrowser exemplos/inicio.htdl --texto
+          .assisscript/bin/assis build --target windows-x64 assisbrowser.assis -o assisbrowser.exe
       - uses: actions/upload-artifact@v4
         with:
           name: inicio-png
           path: inicio.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assisbrowser-windows
+          path: assisbrowser.exe
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    steps:
+      - name: Checkout (repositório SHA-256)
+        shell: bash
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin https://github.com/${{ github.repository }}
+          git fetch -q --depth 1 origin "${{ github.event.pull_request.head.ref || github.ref_name }}"
+          git checkout -q FETCH_HEAD
+      - uses: actions/download-artifact@v4
+        with:
+          name: assisbrowser-windows
+      - name: Janela Win32
+        run: python tests/test-janela-windows.py assisbrowser.exe

@@ -1,5 +1,8 @@
 """Testes de ponta a ponta do esqueleto do AssisBrowser."""
 import importlib.util
+import os
+import shutil
+import time
 import struct
 import subprocess
 import sys
@@ -137,10 +140,107 @@ class Navegador(unittest.TestCase):
         self.assertEqual(rodar('exemplos/inicio.htdl', '--desconhecida', 'x').returncode, 2)
 
 
-class Raster(unittest.TestCase):
-    def test_unidades_assis(self):
+class Unidades(unittest.TestCase):
+    def test_raster(self):
         r = harness.assis('test', REPO / 'tests' / 'teste-raster.assis')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_controle(self):
+        r = harness.assis('test', REPO / 'tests' / 'teste-controle.assis')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+def _xvfb():
+    """Sobe um Xvfb próprio; None se não houver (os testes de janela pulam)."""
+    if not sys.platform.startswith('linux') or not shutil.which('Xvfb'):
+        return None
+    for numero in range(93, 120):
+        if Path('/tmp/.X11-unix/X%d' % numero).exists():
+            continue
+        processo = subprocess.Popen(['Xvfb', ':%d' % numero, '-screen', '0', '1280x800x24', '-nolisten', 'tcp'],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(50):
+            if Path('/tmp/.X11-unix/X%d' % numero).exists():
+                return processo, ':%d' % numero
+            time.sleep(0.1)
+        processo.kill()
+    return None
+
+
+@unittest.skipUnless(sys.platform.startswith('linux') and shutil.which('Xvfb'), 'precisa de Xvfb')
+class JanelaX11(unittest.TestCase):
+    """A janela de verdade, num servidor X virtual, com teclado falso (XTEST)."""
+
+    @classmethod
+    def setUpClass(cls):
+        servidor = _xvfb()
+        if servidor is None:
+            raise unittest.SkipTest('Xvfb não subiu')
+        cls.xvfb, cls.display = servidor
+        cls.entrada = TMP / 'x11-entrada'
+        r = harness.assis('build', REPO / 'tests' / 'ferramentas' / 'x11-entrada.assis', '-o', cls.entrada)
+        assert r.returncode == 0, r.stdout + r.stderr
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.xvfb.kill()
+        cls.xvfb.wait()
+
+    def janela(self, pagina, comandos, *opcoes, fechar=3000):
+        """Abre a janela, manda `comandos` e devolve (código, segundos, png final)."""
+        saida = TMP / ('janela-%d.png' % time.monotonic_ns())
+        ambiente = dict(os.environ, DISPLAY=self.display)
+        inicio = time.monotonic()
+        argumentos = [BIN, pagina, '--janela', '--largura', 700, '--altura', 400, '--fechar-apos', fechar, '--png', saida, *opcoes]
+        navegador = subprocess.Popen([str(a) for a in argumentos],
+                                     cwd=REPO, env=ambiente, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if comandos:
+            time.sleep(0.8)
+            r = subprocess.run([str(self.entrada), *comandos], env=ambiente, capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        saida_texto, _ = navegador.communicate(timeout=60)
+        return navegador.returncode, time.monotonic() - inicio, saida, saida_texto
+
+    def png_sem_janela(self, pagina, *opcoes):
+        saida = TMP / ('ref-%d.png' % time.monotonic_ns())
+        r = rodar(pagina, '--png', saida, '--largura', 700, '--altura', 400, *opcoes)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        return saida
+
+    def test_janela_mostra_o_mesmo_que_o_png(self):
+        codigo, _, final, texto = self.janela('exemplos/inicio.htdl', [], fechar=1200)
+        self.assertEqual(codigo, 0, texto)
+        self.assertEqual(final.read_bytes(), self.png_sem_janela('exemplos/inicio.htdl').read_bytes())
+
+    def test_end_rola_ate_o_fim(self):
+        pagina = REPO / 'exemplos' / 'longo.htdl'
+        codigo, _, final, texto = self.janela(pagina, ['esperar:200', 'tecla:ff57', 'esperar:400'])
+        self.assertEqual(codigo, 0, texto)
+        inicio = self.png_sem_janela(pagina).read_bytes()
+        self.assertNotEqual(final.read_bytes(), inicio)
+        _, _, pixel = ler_png(final)
+        # O último parágrafo do exemplo longo tem fundo verde-claro e aparece no fim.
+        cores = {pixel(x, y) for x in range(0, 700, 5) for y in range(80, 400, 3)}
+        self.assertIn(0xe3f4ea, cores)
+
+    def test_ctrl_mais_aumenta_o_zoom(self):
+        codigo, _, final, texto = self.janela('exemplos/inicio.htdl', ['esperar:200', 'ctrl:3d', 'esperar:400'])
+        self.assertEqual(codigo, 0, texto)
+        self.assertEqual(final.read_bytes(), self.png_sem_janela('exemplos/inicio.htdl', '--zoom', 110).read_bytes())
+
+    def test_link_interno_rola_ate_o_destino(self):
+        pagina = REPO / 'exemplos' / 'longo.htdl'
+        # O link "Ir para o fim" é a primeira linha da página: x=40, y=80+16+8.
+        codigo, _, final, texto = self.janela(pagina, ['esperar:200', 'clicar:40,104', 'esperar:400'])
+        self.assertEqual(codigo, 0, texto)
+        _, _, pixel = ler_png(final)
+        cores = {pixel(x, y) for x in range(0, 700, 5) for y in range(80, 400, 3)}
+        self.assertIn(0xe3f4ea, cores)
+
+    def test_esc_fecha(self):
+        codigo, segundos, _, texto = self.janela('exemplos/inicio.htdl', ['esperar:200', 'tecla:ff1b'], fechar=20000)
+        self.assertEqual(codigo, 0, texto)
+        self.assertLess(segundos, 10)
 
 
 if __name__ == '__main__':
