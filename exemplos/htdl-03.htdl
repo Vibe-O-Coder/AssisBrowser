@@ -1,0 +1,43 @@
+<div type="document" version="0.3" lang="pt-BR">
+  <div type="head">
+    <div type="title">HTDL 0.3 no AssisBrowser</div>
+  </div>
+  <div type="body">
+    <div type="header"><div type="heading" level="1">Aula <div type="small">número 3</div></div></div>
+    <div type="main">
+      <div type="paragraph" id="resumo">Publicada em <div type="time" datetime="2026-12-14">14 de dezembro</div>.
+        A água é H<div type="subscript">2</div>O. Leia a parte <div type="mark">marcada</div> com calma.
+        A <div type="abbreviation" expansion="União Astronômica Internacional">UAI</div> define os nomes.
+        Para enviar, aperte <div type="keyboard">Ctrl+Enter</div>.</div>
+      <div type="video" src="aula.mp4" controls="true" a11y-label="Gravação da aula" a11y-description="resumo">
+        <div type="track" src="aula.pt.vtt" kind="captions" lang="pt-BR" a11y-label="Português"></div>
+      </div>
+      <div type="audio" src="aula.ogg" controls="true" a11y-label="Só o áudio da aula"></div>
+      <div type="definitions">
+        <div type="term">Órbita</div>
+        <div type="definition"><div type="paragraph">Caminho de um corpo em volta de outro.</div></div>
+      </div>
+      <div type="label" for="andamento">Andamento do curso</div>
+      <div type="progress" id="andamento" value="3" max="10"></div>
+      <div type="progress" a11y-label="Carregando"></div>
+      <div type="meter" value="0.72" a11y-label="Nota média da turma"></div>
+      <div type="form" a11y-label="Inscrição">
+        <div type="group">
+          <div type="legend">Seus dados</div>
+          <div type="label" for="email">E-mail</div>
+          <div type="input" id="email" kind="email" name="email" placeholder="voce@exemplo.com" max-length="120"></div>
+        </div>
+        <div type="group">
+          <div type="legend">Turno</div>
+          <div type="input" kind="radio" name="turno" value="manha" checked="true" a11y-label="Manhã"></div>
+          <div type="input" kind="radio" name="turno" value="noite" a11y-label="Noite"></div>
+        </div>
+        <div type="input" kind="range" name="nivel" min="0" max="4" value="1" a11y-label="Nível de experiência"></div>
+        <div type="button" action="submit">Inscrever</div>
+      </div>
+      <div type="dialog" a11y-label="Confirmação">
+        <div type="paragraph">Inscrição recebida.</div>
+      </div>
+    </div>
+  </div>
+</div>

@@ -25,8 +25,11 @@ public value struct Piece{
     let foreground:int;let background:int;let weight:int;let link:doctree::NodeId;
 }
 public const INLINE_ITALIC:int=1;public const INLINE_CODE:int=2;public const INLINE_LINK:int=4;
+/// Sublinhado pontilhado (abbreviation do HTDL 0.3).
+public const INLINE_DOTTED:int=8;
 /// Padrões do navegador para trechos em linha; a folha do autor substitui.
 public const LINK_COLOR:int=0x006d77ff;public const CODE_BACKGROUND:int=0xe8ecf0ff;
+public const MARK_BACKGROUND:int=0xfff1a8ff;public const SMALL_COLOR:int=0x5a6b7dff;
 /// Palavras por caixa em Frame.data.
 const STRIDE:int=64;
 // FluxStyle 0.2 (16..26), paint.radius (9) e FluxStyle 0.3 (27..29) por caixa.
@@ -52,7 +55,7 @@ public pure fn pixels(q:int):int{return (q+32768)>>16;}
 /// Prende um tamanho entre mínimo e máximo (máximo -1 = sem limite). O mínimo vence.
 pure fn clamp_size(v:int,lo:int,hi:int):int{let r:int=v;if(hi>=0 && r>hi){r=hi;}if(r<lo){r=lo;}return r;}
 /// Tipos HTDL que viram caixa no quadro (para contar irmãos de uma row).
-pure fn boxed(kind:int):bool{return kind>=4 && kind!=10 && kind!=11 && kind!=24 && kind!=44 && !inline_kind(kind) && kind!=7;}
+pure fn boxed(kind:int):bool{return kind>=4 && kind!=10 && kind!=11 && kind!=24 && kind!=44 && kind!=48 && !inline_kind(kind) && kind!=7;}
 public pure fn same(a:doctree::NodeId,b:doctree::NodeId):bool{
     return a.instance==b.instance && a.slot==b.slot && a.generation==b.generation;
 }
@@ -60,7 +63,8 @@ public pure fn editable(kind:int):bool{return kind==24 || kind==25;}
 public pure fn interactive(kind:int):bool{return kind==9 || kind==17 || kind==21 || editable(kind);}
 public pure fn structural(kind:int):bool{
     return kind==4 || kind==5 || (kind>=12 && kind<=16) || kind==18 || kind==19 || kind==22 ||
-        kind==QUOTE || kind==TABLE || kind==ROW || kind==FIGURE || kind==ARTICLE || kind==ASIDE || kind==DETAILS;
+        kind==QUOTE || kind==TABLE || kind==ROW || kind==FIGURE || kind==ARTICLE || kind==ASIDE || kind==DETAILS ||
+        kind==DEFINITIONS || kind==DEFINITION || kind==DIALOG || kind==GROUP;
 }
 // HTDL 0.2 (tipos 24..45) entram no quadro como 100+tipo, para não colidir com
 // os tipos internos 22..25 dos campos editáveis.
@@ -68,22 +72,34 @@ public const SEPARATOR:int=130;public const QUOTE:int=131;public const PREFORMAT
 public const TABLE:int=133;public const ROW:int=134;public const CELL:int=135;public const HEADER_CELL:int=136;
 public const FIGURE:int=137;public const CAPTION:int=138;public const ARTICLE:int=139;public const ASIDE:int=140;
 public const DETAILS:int=141;public const SUMMARY:int=142;public const SELECT:int=143;public const TEXTAREA:int=145;
+// HTDL 0.3 (tipos 46..56) entram como 100+tipo. track (48) e os tipos em linha
+// 57..63 não viram caixa.
+public const VIDEO:int=146;public const AUDIO:int=147;public const DEFINITIONS:int=149;public const TERM:int=150;
+public const DEFINITION:int=151;public const DIALOG:int=152;public const GROUP:int=153;public const LEGEND:int=154;
+public const PROGRESS:int=155;public const METER:int=156;
+/// Controle de um input (kind 21): caixa de marcar, botão de opção ou faixa (range).
+public const CONTROL_CHECKBOX:int=0;public const CONTROL_RADIO:int=1;public const CONTROL_RANGE:int=2;
+/// Medidor sem valor (progress indeterminado).
+public const GAUGE_UNKNOWN:int= -1;
 /// Caixas que têm texto próprio (quebrado em linhas pelo quadro).
 public pure fn textual(kind:int):bool{
     return kind==6 || kind==8 || kind==9 || kind==17 || kind==20 || kind==PREFORMATTED || kind==CELL || kind==HEADER_CELL ||
-        kind==CAPTION || kind==SUMMARY || kind==SELECT || kind==TEXTAREA;
+        kind==CAPTION || kind==SUMMARY || kind==SELECT || kind==TEXTAREA || kind==TERM || kind==LEGEND || kind==VIDEO || kind==AUDIO;
 }
 /// Texto com espaços e quebras preservados.
 public pure fn preserves_space(kind:int):bool{return kind==PREFORMATTED || kind==TEXTAREA;}
 /// Tipos HTDL cujo texto o ancestral coleta: elementos inline e links dentro de texto.
-pure fn inline_kind(kind:int):bool{return kind>=25 && kind<=29;}
+pure fn inline_kind(kind:int):bool{return (kind>=25 && kind<=29) || (kind>=57 && kind<=63);}
+/// Tipos em linha que viram trecho com estilo (todos menos `break`).
+pure fn styled_inline(kind:int):bool{return kind==17 || (kind>=25 && kind<=28) || (kind>=57 && kind<=63);}
 /// Propriedades FS que um trecho em linha aceita: fundo (7), cor (8) e peso (12).
 public pure fn inline_property(key:int):bool{return key==7 || key==8 || key==12;}
 pure fn inline_flags(kind:int):int{
-    if(kind==25){return INLINE_ITALIC;}if(kind==27){return INLINE_CODE;}if(kind==17){return INLINE_LINK;}return 0;
+    if(kind==25){return INLINE_ITALIC;}if(kind==27 || kind==63){return INLINE_CODE;}if(kind==17){return INLINE_LINK;}
+    if(kind==59){return INLINE_DOTTED;}return 0;
 }
 pure fn text_container(kind:int):bool{
-    return kind==6 || kind==8 || kind==20 || kind==35 || kind==36 || kind==38 || kind==42 || kind==17 || inline_kind(kind);
+    return kind==6 || kind==8 || kind==20 || kind==35 || kind==36 || kind==38 || kind==42 || kind==17 || kind==50 || kind==54 || inline_kind(kind);
 }
 /// Delimited reading catalog. Validate even hidden declarations: no resource or
 /// event is silently ignored. The parser remains responsible for HTDL validity.
@@ -95,7 +111,7 @@ safe fn local_profile(borrow document:documents::Document,forms:int):int{
     let reference_work:int=0;borrow tree:doctree::Tree=document.nodes();let n:doctree::NodeId=htdl::query(tree,0,utf8(""),new doctree::NodeId());
     while(!doctree::absent(n)){
         val k:int=htdl::kind(tree,n);
-        if(k==11 || k==23 || k>45 || (forms==0 && k>=20 && k<=22)){return 203;}
+        if(k==11 || k==23 || k>63 || (forms==0 && ((k>=20 && k<=22) || k==53 || k==54))){return 203;}
         if(k==21 && forms<2 && pageedit::kind(tree,n)!=1){return 203;}
         if(k==20){
             reference_work+=document.source_size();
@@ -104,7 +120,7 @@ safe fn local_profile(borrow document:documents::Document,forms:int):int{
         val live:doctree::NodeId=htdl::attribute(tree,n,24);
         if(!doctree::absent(live) && !htdl::value_equals(tree,live,utf8("off"))){return 203;}
         for(let key:int=25;key<=30;key++){if(!doctree::absent(htdl::attribute(tree,n,key))){return 203;}}
-        if(k==17 && !htdl::version_02(tree)){reference_work+=document.source_size();if(reference_work>8000000){return 401;}val href:doctree::NodeId=htdl::attribute(tree,n,15);
+        if(k==17 && htdl::version(tree)<2){reference_work+=document.source_size();if(reference_work>8000000){return 401;}val href:doctree::NodeId=htdl::attribute(tree,n,15);
             val size:int=htdl::value_size(tree,href);if(size<2 || size>257 || htdl::value_byte(tree,href,0)!=byte(35)){return 203;}
             own id:*byte=try_alloc<byte>(size-1);if(id==null){return 401;}
             for(let i:int=1;i<size;i++){id[i-1]=htdl::value_byte(tree,href,i);}
@@ -149,6 +165,8 @@ public final class Frame{
         let n:doctree::NodeId=node;
         while(!doctree::absent(n)){
             if(htdl::value_equals(tree,htdl::attribute(tree,n,7),utf8("true"))){return true;}
+            // dialog começa fechado (HTDL 0.3): só aparece com open="true".
+            if(tree.kind(n)==1 && htdl::kind(tree,n)==52 && !htdl::value_equals(tree,htdl::attribute(tree,n,35),utf8("true"))){return true;}
             // Conteúdo de details fechado: só o summary aparece.
             val parent:doctree::NodeId=tree.parent(n);
             if(!doctree::absent(parent) && tree.kind(n)==1 && htdl::kind(tree,parent)==41 && htdl::kind(tree,n)!=42 &&
@@ -171,7 +189,7 @@ public final class Frame{
             if(self.recording){self.close_inlines(open,n);}
             if(self.hidden(tree,n)){n=self.after(tree,n);continue;}
             if(tree.kind(n)==1 && htdl::kind(tree,n)==29){if(!self.put(byte(10))){return false;}pending=false;n=self.after(tree,n);continue;}
-            if(self.recording && tree.kind(n)==1 && (htdl::kind(tree,n)==17 || (htdl::kind(tree,n)>=25 && htdl::kind(tree,n)<=28))){
+            if(self.recording && tree.kind(n)==1 && styled_inline(htdl::kind(tree,n))){
                 // O espaço antes do trecho fica fora dele (não é sublinhado nem pintado).
                 if(pending){if(!self.put(byte(32))){return false;}pending=false;}
                 if(self.inline_total==4096){self.fail(401,n);return false;}
@@ -212,7 +230,11 @@ public final class Frame{
             val node:doctree::NodeId=t.node;
             let foreground:int=0;if((t.flags&INLINE_LINK)!=0){foreground=LINK_COLOR;}
             let background:int=0;if((t.flags&INLINE_CODE)!=0){background=CODE_BACKGROUND;}
-            let weight:int=0;if(htdl::kind(document.nodes(),node)==26){weight=700*65536;}
+            val k:int=htdl::kind(document.nodes(),node);
+            let weight:int=0;if(k==26){weight=700*65536;}
+            // HTDL 0.3: mark com fundo de marca-texto, small em cor mais fraca.
+            // O tamanho do texto é o da caixa (um pedaço não muda a métrica da linha).
+            if(k==57){background=MARK_BACKGROUND;}if(k==58){foreground=SMALL_COLOR;}
             self.inlines[i]=new TextSpan(t.box,t.start,t.end,t.flags,self.property(page,document,node,8,foreground),
                 self.property(page,document,node,7,background),self.property(page,document,node,12,weight),node);
         }
@@ -239,35 +261,37 @@ public final class Frame{
         if(!self.collect(tree,title)){return;}self.title_size=self.used;
         let node:doctree::NodeId=htdl::query(tree,0,utf8(""),new doctree::NodeId());
         while(!doctree::absent(node)){
-            let kind:int=htdl::kind(tree,node);
+            val element:int=htdl::kind(tree,node);let kind:int=element;
+            // TextSpan (e links dentro de texto), presentation, option e track não
+            // viram caixas: o texto deles é coletado pelo bloco ancestral. A decisão
+            // usa o tipo HTDL, antes de os campos editáveis virarem 24/25.
+            let skip:bool=element==24 || element==44 || element==48 || inline_kind(element);
+            if(element==17 && !doctree::absent(tree.parent(node)) && text_container(htdl::kind(tree,tree.parent(node)))){skip=true;}
+            if(skip){
+                // Trechos em linha aceitam cor, fundo e peso; o resto pede layout próprio.
+                val styled:bool=styled_inline(element);
+                for(let k:int=1;k<=29;k++){if(page.has(document,node,k) && !(styled && inline_property(k))){self.fail(203,node);return;}}
+                node=htdl::query(tree,0,utf8(""),node);continue;
+            }
+            if(kind>=25 && kind<=56){kind=100+kind;}
             if(kind==21){
                 val field:int=pageedit::kind(tree,node);
                 if(field>1){kind=22+field;}
             }
-            // TextSpan (e links dentro de texto), presentation e option não viram
-            // caixas: o texto deles é coletado pelo bloco ancestral.
-            let skip:bool=kind==24 || kind==44 || inline_kind(kind);
-            if(kind==17 && !doctree::absent(tree.parent(node)) && text_container(htdl::kind(tree,tree.parent(node)))){skip=true;}
-            if(skip){
-                // Trechos em linha aceitam cor, fundo e peso; o resto pede layout próprio.
-                val styled:bool=kind==17 || (kind>=25 && kind<=28);
-                for(let k:int=1;k<=29;k++){if(page.has(document,node,k) && !(styled && inline_property(k))){self.fail(203,node);return;}}
-                node=htdl::query(tree,0,utf8(""),node);continue;
-            }
-            if(kind>=25 && kind<=45){kind=100+kind;}
             if(kind>=4 && kind!=10 && kind!=11 && !self.hidden(tree,node)){
                 if(kind==7){
                     // Mixed inline author styles need shaped runs, outside this profile.
                     for(let k:int=1;k<=29;k++){if(page.has(document,node,k)){self.fail(203,node);return;}}
                 }else{
-                    if(!structural(kind) && !textual(kind) && kind!=SEPARATOR && !interactive(kind)){self.fail(203,node);return;}
+                    if(!structural(kind) && !textual(kind) && kind!=SEPARATOR && kind!=PROGRESS && kind!=METER && !interactive(kind)){self.fail(203,node);return;}
                     if(self.count==256){self.fail(401,node);return;}
                     val p:int=self.count*STRIDE;val parent:int=self.find(tree.parent(node));
                     if(kind!=4 && parent<0){self.fail(204,node);return;}
                     self.data[p]=node.instance;self.data[p+1]=node.slot;self.data[p+2]=node.generation;
-                    self.data[p+3]=parent;self.data[p+4]=kind;self.data[p+5]=int(htdl::value_equals(tree,htdl::attribute(tree,node,8),utf8("true")));
+                    self.data[p+3]=parent;self.data[p+4]=kind;self.data[p+5]=int(self.disabled(tree,node));
                     // Padrões do navegador para tipos 0.2; a folha do autor substitui.
                     let padding:int=0;if(kind==CELL || kind==HEADER_CELL || kind==SELECT || kind==TEXTAREA || kind==PREFORMATTED){padding=6*65536;}
+                    if(kind==GROUP || kind==AUDIO || editable(kind)){padding=8*65536;}if(kind==DIALOG || kind==VIDEO){padding=12*65536;}
                     let children:int=0;if(kind==ROW){children=1;}
                     let gap:int=0;if(kind==TABLE || kind==ROW || kind==CELL || kind==HEADER_CELL){gap=0;}
                     self.data[p+10]=pixels(self.property(page,document,node,3,padding));
@@ -276,16 +300,19 @@ public final class Frame{
                     self.data[p+13]=self.property(page,document,node,5,0);self.data[p+14]=self.property(page,document,node,6,0);
                     let background:int=0;if(kind==9 || kind==SELECT){background=0xd9e6e4ff;}
                     if(kind==HEADER_CELL){background=0xeef1f4ff;}if(kind==PREFORMATTED){background=0xf3f5f7ff;}
-                    let foreground:int=0x223143ff;if(kind==17){foreground=0x006d77ff;}
+                    if(kind==VIDEO){background=0x1f2933ff;}if(kind==AUDIO){background=0xeef1f4ff;}
+                    if(kind==DIALOG || editable(kind)){background=0xffffffff;}
+                    let foreground:int=0x223143ff;if(kind==17){foreground=0x006d77ff;}if(kind==VIDEO){foreground=0xf5f7faff;}
                     self.data[p+15]=self.property(page,document,node,7,background);self.data[p+16]=self.property(page,document,node,8,foreground);
                     // FluxStyle 0.2/0.3: cantos, borda, limites, margem, grow, linha, justify,
                     // wrap e os destinos de apresentação (escala, rotação, opacidade).
                     if(!self.read_box_style(page,document,node,p)){return;}
                     self.data[p+17]=self.property(page,document,node,10,65536);
                     val size:int=self.property(page,document,node,11,16*65536);
-                    self.data[p+18]=(size*text_scale+32768)>>16;let weight:int=400*65536;if(kind==HEADER_CELL){weight=700*65536;}
+                    self.data[p+18]=(size*text_scale+32768)>>16;let weight:int=400*65536;if(kind==HEADER_CELL || kind==TERM || kind==LEGEND){weight=700*65536;}
                     self.data[p+19]=self.property(page,document,node,12,weight);
-                    self.data[p+20]=self.property(page,document,node,13,0);
+                    let align:int=0;if(kind==VIDEO){align=1;}
+                    self.data[p+20]=self.property(page,document,node,13,align);
                     self.data[p+21]=pixels(self.property(page,document,node,14,0));self.data[p+22]=pixels(self.property(page,document,node,15,0));
                     self.data[p+23]=int(page.has(document,node,1));self.data[p+24]=int(page.has(document,node,2));
                     self.data[p+8]=pixels(self.property(page,document,node,1,width*65536));self.data[p+9]=pixels(self.property(page,document,node,2,0));
@@ -326,6 +353,15 @@ public final class Frame{
                     // Recuo à esquerda, como as margens padrão do HTML.
                     if(kind==QUOTE || kind==FIGURE){self.data[p+40]=minimum(24,self.data[p+8]/4);}
                     if(kind==DETAILS){self.data[p+40]=minimum(16,self.data[p+8]/4);}
+                    if(kind==DEFINITION){self.data[p+40]=minimum(24,self.data[p+8]/4);}
+                    // Medidores e faixas sem largura da folha: largura fixa, como no HTML.
+                    if(self.data[p+23]==0 && (kind==PROGRESS || kind==METER || (kind==21 && self.control_of(tree,node)==CONTROL_RANGE))){
+                        self.data[p+8]=clamp_size(minimum(self.data[p+8],200),self.data[p+P_MIN_WIDTH],self.data[p+P_MAX_WIDTH]);
+                    }
+                    if(kind==PROGRESS || kind==METER){
+                        self.data[p+37]=maximum(8,pixels(self.data[p+18])*3/4);
+                        self.data[p+44]=self.gauge_value(tree,node,kind);
+                    }
                     if(self.data[p+14]==2){self.data[p+36]=12;}
                     self.data[p+25]=self.used;self.data[p+35]=self.inline_total;
                     if(textual(kind)){
@@ -337,11 +373,24 @@ public final class Frame{
                             if(!self.put(byte(32))){return;}
                         }
                         if(kind==SELECT){if(!self.collect(tree,self.chosen_option(tree,node))){return;}}
+                        else if(kind==VIDEO || kind==AUDIO){
+                            // Mídia não toca neste navegador: a caixa mostra o nome acessível.
+                            val label:doctree::NodeId=htdl::attribute(tree,node,10);
+                            for(let i:int=0;i<htdl::value_size(tree,label);i++){if(!self.put(htdl::value_byte(tree,label,i))){return;}}
+                        }
                         else{self.recording=true;val collected:bool=self.collect_text(tree,node,preserves_space(kind));self.recording=false;
                             if(!collected){return;}self.style_inlines(page,document,self.count,self.data[p+35]);}
                         self.data[p+26]=self.used-self.data[p+25];
                         self.data[p+27]=self.lines;
                         if(!self.wrap(self.count,metric)){return;}self.data[p+28]=self.lines-self.data[p+27];
+                        if(kind==VIDEO){
+                            // Área de 16:9 com o nome no meio (até 360 px de altura).
+                            val area:int=maximum(self.data[p+37],minimum(360,(self.data[p+8]-2*self.data[p+10])*9/16));
+                            val shift:int=(area-self.data[p+37])/2;
+                            for(let j:int=self.data[p+27];j<self.lines;j++){val r:Run=self.runs[j];
+                                self.runs[j]=new Run(r.box,r.start,r.size,new Rect(r.bounds.x,r.bounds.y+shift,r.bounds.width,r.bounds.height));}
+                            self.data[p+37]=area;
+                        }
                     }
                     if(kind==SEPARATOR){self.data[p+37]=17;}
                     if(kind==TEXTAREA){self.data[p+37]=maximum(self.data[p+37],3*maximum(1,self.data[p+37]/maximum(1,self.data[p+28])));}
@@ -351,6 +400,8 @@ public final class Frame{
                             self.fail(303,node);return;
                         }
                         self.data[p+44]=int(htdl::value_equals(tree,htdl::attribute(tree,node,22),utf8("true")));
+                        self.data[p+43]=self.control_of(tree,node);
+                        if(self.data[p+43]==CONTROL_RANGE){self.data[p+44]= -1;self.data[p+42]=self.range_value(tree,node);}
                     }
                     if(editable(kind)){
                         val sample:int=metric(utf8("M"),self.data[p+18],self.data[p+19]);
@@ -538,6 +589,55 @@ public final class Frame{
         if(before+mine==total){return maximum(0,space-space*before/total);}
         return space*(before+mine)/total-space*before/total;
     }
+    /// Desativado pelo próprio atributo ou por um group (fieldset) desativado acima.
+    private fn disabled(borrow self,borrow tree:doctree::Tree,node:doctree::NodeId):bool{
+        if(htdl::value_equals(tree,htdl::attribute(tree,node,8),utf8("true"))){return true;}
+        let n:doctree::NodeId=tree.parent(node);
+        while(!doctree::absent(n)){
+            if(tree.kind(n)==1 && htdl::kind(tree,n)==53 && htdl::value_equals(tree,htdl::attribute(tree,n,8),utf8("true"))){return true;}
+            n=tree.parent(n);
+        }return false;
+    }
+    /// Tipo de controle de um input que não é campo de texto.
+    private fn control_of(borrow self,borrow tree:doctree::Tree,node:doctree::NodeId):int{
+        if(htdl::kind(tree,node)!=21){return CONTROL_CHECKBOX;}
+        val type:doctree::NodeId=htdl::attribute(tree,node,18);
+        if(htdl::value_equals(tree,type,utf8("radio"))){return CONTROL_RADIO;}
+        if(htdl::value_equals(tree,type,utf8("range"))){return CONTROL_RANGE;}
+        return CONTROL_CHECKBOX;
+    }
+    /// Número decimal do HTDL 0.3 em Q16, ou `fallback` quando o atributo falta.
+    private fn decimal(borrow self,borrow tree:doctree::Tree,node:doctree::NodeId,key:int,fallback:int):int{
+        val v:doctree::NodeId=htdl::attribute(tree,node,key);if(doctree::absent(v)){return fallback;}
+        val size:int=htdl::value_size(tree,v);let i:int=0;let negative:bool=false;
+        if(size>0 && htdl::value_byte(tree,v,0)==byte(45)){negative=true;i=1;}
+        let whole:int=0;let fraction:int=0;let scale:int=1;let point:bool=false;
+        while(i<size && i<24){val c:int=int(htdl::value_byte(tree,v,i));
+            if(c==46){point=true;}
+            else if(c>=48 && c<=57){if(point){if(scale<1000000){fraction=fraction*10+c-48;scale*=10;}}else{whole=whole*10+c-48;}}
+            else{return fallback;}
+            i++;}
+        let q:int=whole*65536+fraction*65536/scale;if(negative){q= -q;}return q;
+    }
+    /// Parte em Q16 (0..65536) de um valor entre `low` e `high`.
+    private fn part(borrow self,value:int,low:int,high:int):int{
+        if(high<=low){return 0;}
+        val f:f64=(f64(value)-f64(low))/(f64(high)-f64(low));
+        if(f<=0.0){return 0;}if(f>=1.0){return 65536;}return int(round(f*65536.0));
+    }
+    /// Quanto de um progress ou meter está cheio (Q16), ou GAUGE_UNKNOWN.
+    private fn gauge_value(borrow self,borrow tree:doctree::Tree,node:doctree::NodeId,kind:int):int{
+        if(kind==PROGRESS){
+            if(doctree::absent(htdl::attribute(tree,node,19))){return GAUGE_UNKNOWN;}
+            return self.part(self.decimal(tree,node,19,0),0,self.decimal(tree,node,43,65536));
+        }
+        return self.part(self.decimal(tree,node,19,0),self.decimal(tree,node,42,0),self.decimal(tree,node,43,65536));
+    }
+    /// Posição do valor de um range entre min (padrão 0) e max (padrão 100); sem value, o meio.
+    private fn range_value(borrow self,borrow tree:doctree::Tree,node:doctree::NodeId):int{
+        val low:int=self.decimal(tree,node,42,0);val high:int=self.decimal(tree,node,43,100*65536);
+        return self.part(self.decimal(tree,node,19,low+(high-low)/2),low,high);
+    }
     /// A option com selected="true", ou a primeira.
     private fn chosen_option(borrow self,borrow tree:doctree::Tree,select:doctree::NodeId):doctree::NodeId{
         let first:doctree::NodeId=new doctree::NodeId();let o:doctree::NodeId=htdl::first_element(tree,select);
@@ -559,8 +659,8 @@ public final class Frame{
             val target:int=self.find(htdl::find_id(tree,slice_of(id,0,size)));
             if(target<0){continue;}
             val q:int=target*STRIDE;
-            if(self.data[q+4]!=21 && !editable(self.data[q+4])){self.fail(207,label);return false;}
-            self.data[p+45]=target+1;
+            if(self.data[q+4]!=21 && !editable(self.data[q+4]) && self.data[q+4]!=PROGRESS && self.data[q+4]!=METER){self.fail(207,label);return false;}
+            self.data[p+45]=target+1;if(self.data[q+4]==21){self.data[q+41]=1;}
             if(self.data[q+30]==0){
                 self.data[q+29]=self.data[p+29];self.data[q+30]=self.data[p+30];
             }
@@ -752,8 +852,30 @@ public final class Frame{
     fn checked(borrow self,node:doctree::NodeId):int{
         if(!self.active){return -1;}
         val index:int=self.find(node);
-        if(index<0 || self.data[index*STRIDE+4]!=21){return -1;}
+        if(index<0 || self.data[index*STRIDE+4]!=21 || self.data[index*STRIDE+43]==CONTROL_RANGE){return -1;}
         return self.data[index*STRIDE+44];
+    }
+    /// Controle de um input (CONTROL_*) para a caixa `index`.
+    fn control(borrow self,index:int):int{
+        assert(self.active && index>=0 && index<self.count);val p:int=index*STRIDE;
+        if(self.data[p+4]!=21){return -1;}return self.data[p+43];
+    }
+    /// Um label do documento aponta para este input (então o nome já aparece na página).
+    fn labelled(borrow self,index:int):bool{
+        assert(self.active && index>=0 && index<self.count);val p:int=index*STRIDE;
+        return self.data[p+4]==21 && self.data[p+41]==1;
+    }
+    /// Quanto está cheio (Q16) um progress, meter ou range; GAUGE_UNKNOWN sem valor.
+    fn gauge(borrow self,index:int):int{
+        assert(self.active && index>=0 && index<self.count);val p:int=index*STRIDE;
+        if(self.data[p+4]==PROGRESS || self.data[p+4]==METER){return self.data[p+44];}
+        if(self.data[p+4]==21 && self.data[p+43]==CONTROL_RANGE){return self.data[p+42];}
+        return GAUGE_UNKNOWN;
+    }
+    /// Área do traço de um progress, meter ou range (sem o recuo interno).
+    fn gauge_bounds(borrow self,index:int):Rect{
+        val b:Box=self.box(index);val p:int=index*STRIDE;val pad:int=self.data[p+10];
+        return new Rect(b.bounds.x+pad,b.bounds.y+pad,maximum(0,b.bounds.width-2*pad),maximum(0,b.bounds.height-2*pad));
     }
     fn checkbox_mark(borrow self,index:int):Rect{
         val b:Box=self.box(index);val p:int=index*STRIDE;val side:int=self.data[p+37];
@@ -769,6 +891,15 @@ public final class Frame{
         val p:int=index*STRIDE;
         return slice_of(self.content,self.data[p+42],self.data[p+43]);
     }
+    /// Os dois botões de opção têm o mesmo name e o mesmo form (ou nenhum form).
+    private fn radio_group(borrow self,borrow tree:doctree::Tree,a:doctree::NodeId,b:doctree::NodeId):bool{
+        val na:doctree::NodeId=htdl::attribute(tree,a,11);val nb:doctree::NodeId=htdl::attribute(tree,b,11);
+        val size:int=htdl::value_size(tree,na);if(doctree::absent(na) || doctree::absent(nb) || size!=htdl::value_size(tree,nb)){return false;}
+        for(let i:int=0;i<size;i++){if(htdl::value_byte(tree,na,i)!=htdl::value_byte(tree,nb,i)){return false;}}
+        let fa:doctree::NodeId=tree.parent(a);while(!doctree::absent(fa) && htdl::kind(tree,fa)!=22){fa=tree.parent(fa);}
+        let fb:doctree::NodeId=tree.parent(b);while(!doctree::absent(fb) && htdl::kind(tree,fb)!=22){fb=tree.parent(fb);}
+        return same(fa,fb);
+    }
     /// Copy state only within one document identity. Toggle before sealing.
     fn prepare_checks(borrow mut self,borrow document:documents::Document,borrow previous:Frame,toggle:doctree::NodeId):bool{
         if(!self.current(document) || !previous.current(document) || self.sealed || self.composed){return false;}
@@ -781,6 +912,14 @@ public final class Frame{
             val node:doctree::NodeId=self.node(i);val checked:int=previous.checked(node);
             if(checked>=0){self.data[p+44]=checked;}
             if(same(node,toggle)){self.data[p+44]=1-self.data[p+44];}
+        }
+        // Botão de opção (HTDL 0.3): clicar marca este e desmarca os outros do
+        // mesmo grupo (mesmo name no mesmo form); clicar de novo não desmarca.
+        val chosen:int=self.find(toggle);
+        if(chosen>=0 && self.data[chosen*STRIDE+43]==CONTROL_RADIO){
+            borrow tree:doctree::Tree=document.nodes();self.data[chosen*STRIDE+44]=1;
+            for(let i:int=0;i<self.count;i++){val p:int=i*STRIDE;
+                if(i!=chosen && self.data[p+4]==21 && self.data[p+43]==CONTROL_RADIO && self.radio_group(tree,self.node(i),toggle)){self.data[p+44]=0;}}
         }
         return true;
     }

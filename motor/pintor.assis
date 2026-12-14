@@ -90,6 +90,17 @@ safe fn caixa(borrow frame:pageframe::Frame,borrow mut tela:raster::Tela,dx:int,
             val px:int=pageframe::pixels(b.text_size);
             tela.texto(utf8("▾"),caixa.x+caixa.largura-px,caixa.y+(caixa.altura-px)/2,px,tinta,recorte,false);comandos++;
         }
+        // HTDL 0.3: grupos e diálogos com moldura; mídia, medidores e controles de formulário.
+        if(b.kind==pageframe::GROUP){tela.contorno(caixa,recorte,0xc5ccd3ff,1);comandos++;}
+        if(b.kind==pageframe::DIALOG){tela.contorno(caixa,recorte,0x8a9a98ff,2);comandos++;}
+        if(b.kind==pageframe::VIDEO || b.kind==pageframe::AUDIO){comandos+=midia(frame,i,b,tela,caixa,recorte,tinta);}
+        if(b.kind==pageframe::PROGRESS || b.kind==pageframe::METER){comandos+=medidor(frame,i,b,tela,dx,dy,recorte);}
+        if(b.kind==21){comandos+=controle(frame,i,b,tela,dx,dy,recorte);}
+        if(pageframe::editable(b.kind)){
+            tela.contorno(caixa,recorte,cinza(b.disabled),1);comandos++;
+            val e:pageframe::Rect=frame.edit_bounds(i);
+            if(len(frame.placeholder(i))>0){tela.texto(frame.placeholder(i),e.x+dx,e.y+dy,pageframe::pixels(b.text_size),0x8a9a98ff,raster::cortar(area(e,dx,dy),recorte),false);comandos++;}
+        }
         val negrito:bool=pageframe::pixels(b.weight)>=600 || b.kind==8;
         val px:int=pageframe::pixels(b.text_size);
         val conteudo:raster::Area=raster::cortar(area(frame.content_clip(i),dx,dy),janela);
@@ -129,7 +140,79 @@ safe fn trecho(borrow frame:pageframe::Frame,k:int,b:pageframe::Box,borrow mut t
     val italico:bool=(q.flags&pageframe::INLINE_ITALIC)!=0;
     tela.texto_estilo(frame.piece_text(k),area.x+dx,y,px,tinta,conteudo,negrito,italico);comandos++;
     if((q.flags&pageframe::INLINE_LINK)!=0){tela.retangulo(new raster::Area(area.x+dx,y+px-1,area.width,1),conteudo,tinta);comandos++;}
+    // abbreviation: sublinhado pontilhado.
+    if((q.flags&pageframe::INLINE_DOTTED)!=0){
+        for(let x:int=0;x<area.width;x+=4){tela.retangulo(new raster::Area(area.x+dx+x,y+px,raster::menor(2,area.width-x),1),conteudo,tinta);}
+        comandos++;
+    }
     return comandos;
+}
+
+/// Cor de borda dos controles; mais clara quando desativado.
+pure fn cinza(desativado:bool):int{if(desativado){return 0xc5ccd3ff;}return 0x5a6b7dff;}
+
+/// Triângulo de "tocar" apontando para a direita, com a ponta em (x+lado,y+lado).
+safe fn tocar(borrow mut tela:raster::Tela,x:int,y:int,lado:int,cor:int,recorte:raster::Area):void{
+    for(let k:int=0;k<2*lado;k++){val w:int=lado-raster::maior(k-lado,lado-k-1);
+        tela.retangulo(new raster::Area(x,y+k,raster::maior(1,w),1),recorte,cor);}
+}
+
+/// video e audio não tocam neste navegador: a caixa mostra o nome acessível e
+/// um símbolo de tocar (no meio, acima do nome, no vídeo; à direita no áudio).
+safe fn midia(borrow frame:pageframe::Frame,i:int,b:pageframe::Box,borrow mut tela:raster::Tela,caixa:raster::Area,recorte:raster::Area,tinta:int):int{
+    val px:int=pageframe::pixels(b.text_size);
+    if(b.kind==pageframe::VIDEO){
+        val lado:int=raster::maior(8,raster::menor(24,caixa.altura/10));
+        tocar(tela,caixa.x+caixa.largura/2-lado/2,caixa.y+caixa.altura/2-px-3*lado,lado,tinta,recorte);
+    }else{
+        val lado:int=raster::maior(4,px/3);
+        tocar(tela,caixa.x+caixa.largura-3*lado,caixa.y+caixa.altura/2-lado,lado,tinta,recorte);
+    }
+    return 1;
+}
+
+/// progress e meter: trilho arredondado e a parte cheia. Sem valor (progress
+/// indeterminado), um terço do trilho em cor mais clara.
+safe fn medidor(borrow frame:pageframe::Frame,i:int,b:pageframe::Box,borrow mut tela:raster::Tela,dx:int,dy:int,recorte:raster::Area):int{
+    val r:raster::Area=area(frame.gauge_bounds(i),dx,dy);if(r.largura<1 || r.altura<1){return 0;}
+    val raio:int=r.altura/2;tela.forma(r,recorte,0xdfe5ebff,raio,1<<30);
+    val parte:int=frame.gauge(i);
+    let cor:int=0x006d77ff;if(b.kind==pageframe::METER){cor=0x2a7f62ff;}
+    if(parte==pageframe::GAUGE_UNKNOWN){tela.forma(new raster::Area(r.x,r.y,r.largura/3,r.altura),recorte,0x9fc9cdff,raio,1<<30);return 2;}
+    val cheio:int=(r.largura*parte+32768)>>16;
+    if(cheio>0){tela.forma(new raster::Area(r.x,r.y,raster::maior(cheio,raster::menor(r.largura,r.altura)),r.altura),recorte,cor,raio,1<<30);}
+    return 2;
+}
+
+/// input que não é campo de texto: caixa de marcar, botão de opção ou faixa (range).
+safe fn controle(borrow frame:pageframe::Frame,i:int,b:pageframe::Box,borrow mut tela:raster::Tela,dx:int,dy:int,recorte:raster::Area):int{
+    val borda:int=cinza(b.disabled);let marca:int=0x006d77ff;if(b.disabled){marca=0xaab4beff;}
+    val tipo:int=frame.control(i);
+    if(tipo==pageframe::CONTROL_RANGE){
+        val r:raster::Area=area(frame.gauge_bounds(i),dx,dy);if(r.largura<1 || r.altura<1){return 0;}
+        val meio:int=r.y+r.altura/2;val lado:int=raster::maior(6,r.altura);
+        val x:int=r.x+lado/2+(((r.largura-lado)*frame.gauge(i)+32768)>>16);
+        tela.forma(new raster::Area(r.x,meio-2,r.largura,4),recorte,0xc5ccd3ff,2,1<<30);
+        tela.forma(new raster::Area(r.x,meio-2,raster::maior(0,x-r.x),4),recorte,marca,2,1<<30);
+        tela.forma(new raster::Area(x-lado/2,meio-lado/2,lado,lado),recorte,0xffffffff,lado/2,1<<30);
+        tela.forma(new raster::Area(x-lado/2,meio-lado/2,lado,lado),recorte,marca,lado/2,2);
+        return 4;
+    }
+    val m:raster::Area=area(frame.checkbox_mark(i),dx,dy);val marcado:bool=frame.checked(b.node)==1;
+    // Sem label no documento, o nome acessível (a11y-label) aparece ao lado da marca.
+    if(!frame.labelled(i) && len(frame.name(i))>0){
+        val px:int=pageframe::pixels(b.text_size);
+        tela.texto(frame.name(i),m.x+m.largura+8,m.y+(m.altura-px)/2,px,pagepresent_alpha(b.foreground,b.opacity),recorte,false);
+    }
+    if(tipo==pageframe::CONTROL_RADIO){
+        tela.forma(m,recorte,0xffffffff,m.largura/2,1<<30);tela.forma(m,recorte,borda,m.largura/2,1);
+        if(marcado){val d:int=raster::maior(1,m.largura/4);
+            tela.forma(new raster::Area(m.x+d,m.y+d,m.largura-2*d,m.altura-2*d),recorte,marca,m.largura/2,1<<30);}
+        return 2;
+    }
+    tela.retangulo(m,recorte,0xffffffff);tela.contorno(m,recorte,borda,1);
+    if(marcado){val d:int=raster::maior(1,m.largura/5);tela.retangulo(new raster::Area(m.x+d,m.y+d,m.largura-2*d,m.altura-2*d),recorte,marca);}
+    return 2;
 }
 
 /// Mesma regra de opacidade do pagepresent: multiplica o alfa da cor (Q16).

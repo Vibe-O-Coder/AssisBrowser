@@ -126,6 +126,76 @@ class Navegador(unittest.TestCase):
         linhas_com_tinta = [y for y in range(80, 160) if any(pixel(x, y) != 0xffffff for x in range(16, 300))]
         self.assertGreater(len(linhas_com_tinta), 24)
 
+    def test_htdl_03_como_texto(self):
+        r = rodar('exemplos/htdl-03.htdl', '--texto')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        linhas = r.stdout.splitlines()
+        self.assertIn('# Aula número 3', linhas)                                     # small dentro do heading
+        self.assertIn('[vídeo] Gravação da aula', linhas)                            # mídia mostra o nome acessível
+        self.assertIn('[áudio] Só o áudio da aula', linhas)
+        self.assertIn('Órbita', linhas)                                              # definitions/term/definition
+        self.assertIn('Caminho de um corpo em volta de outro.', linhas)
+        self.assertIn('[ Andamento do curso: 30% ]', linhas)                         # progress com label for
+        self.assertIn('[ Carregando: … ]', linhas)                                   # progress indeterminado
+        self.assertIn('[ Nota média da turma: 72% ]', linhas)                        # meter
+        self.assertIn('[ voce@exemplo.com ]', linhas)                                # input email com placeholder
+        self.assertIn('(•) Manhã', linhas)                                           # radio marcado
+        self.assertIn('( ) Noite', linhas)
+        self.assertIn('[ Nível de experiência: 25% ]', linhas)                       # range 1 entre 0 e 4
+        self.assertNotIn('Inscrição recebida.', r.stdout)                            # dialog fechado
+        self.assertTrue(any('Ctrl+Enter' in l for l in linhas))                      # keyboard em linha
+
+    def test_htdl_03_desenho(self):
+        saida = TMP / 'htdl-03.png'
+        r = rodar('exemplos/htdl-03.htdl', '--png', saida, '--largura', 800, '--altura', 1100)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        _, _, pixel = ler_png(saida)
+        cores = {pixel(x, y) for x in range(0, 800, 2) for y in range(80, 1100, 2)}
+        self.assertIn(0xfff1a8, cores)   # mark
+        self.assertIn(0x1f2933, cores)   # área do vídeo
+        self.assertIn(0xeef1f4, cores)   # faixa do áudio
+        self.assertIn(0x006d77, cores)   # progress cheio, radio marcado e range
+        self.assertIn(0x2a7f62, cores)   # meter
+        self.assertIn(0x9fc9cd, cores)   # progress indeterminado
+        self.assertIn(0xdfe5eb, cores)   # trilho dos medidores
+        self.assertIn(0xc5ccd3, cores)   # moldura dos groups
+
+    def test_htdl_03_dialog_aberto_e_group_desativado(self):
+        origem = (REPO / 'exemplos' / 'htdl-03.htdl').read_text(encoding='utf-8')
+        pagina = TMP / 'htdl-03-aberto.htdl'
+        pagina.write_text(origem.replace('<div type="dialog" a11y-label', '<div type="dialog" open="true" a11y-label')
+                          .replace('<div type="group">\n          <div type="legend">Turno', '<div type="group" disabled="true">\n          <div type="legend">Turno'),
+                          encoding='utf-8')
+        r = rodar(pagina, '--texto')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('Inscrição recebida.', r.stdout.splitlines())
+        saida = TMP / 'htdl-03-aberto.png'
+        self.assertEqual(rodar(pagina, '--png', saida, '--largura', 800, '--altura', 1300).returncode, 0)
+        _, _, pixel = ler_png(saida)
+        cores = {pixel(x, y) for x in range(0, 800, 2) for y in range(80, 1300, 2)}
+        self.assertIn(0x8a9a98, cores)   # moldura do dialog aberto
+        self.assertIn(0xaab4be, cores)   # radio marcado num group desativado
+
+    def test_htdl_03_recusado_em_documento_02(self):
+        pagina = TMP / 'mark-02.htdl'
+        pagina.write_text('<div type="document" version="0.2" lang="pt-BR"><div type="head"><div type="title">t</div></div>'
+                          '<div type="body"><div type="paragraph">a <div type="mark">b</div></div></div></div>', encoding='utf-8')
+        r = rodar(pagina, '--texto')
+        self.assertNotEqual(r.returncode, 0, r.stdout)                               # tipo 0.3 num documento 0.2: H203
+
+    def test_campo_de_texto_aparece(self):
+        # Campos editáveis viram caixa (antes eram confundidos com span/emphasis e sumiam).
+        pagina = TMP / 'campo.htdl'
+        pagina.write_text('<div type="document" version="0.2" lang="pt-BR"><div type="head"><div type="title">t</div></div>'
+                          '<div type="body"><div type="form" a11y-label="f"><div type="label" for="n">Nome</div>'
+                          '<div type="input" id="n" name="n" placeholder="seu nome"></div>'
+                          '<div type="input" kind="number" name="q" a11y-label="Quantidade"></div></div></div></div>', encoding='utf-8')
+        r = rodar(pagina, '--texto')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        linhas = r.stdout.splitlines()
+        self.assertIn('[ seu nome ]', linhas)
+        self.assertIn('[ ____ ]', linhas)
+
     def test_folha_do_autor_substitui_a_padrao(self):
         pagina = TMP / 'autor.htdl'
         pagina.write_text('<div type="document" version="0.2" lang="pt-BR"><div type="head"><div type="title">t</div></div>'
