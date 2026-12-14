@@ -1,0 +1,14 @@
+<div type="document" version="0.2" lang="pt-BR">
+  <div type="head">
+    <div type="title">Navegação: início</div>
+  </div>
+  <div type="body">
+    <div type="main">
+      <div type="heading" level="1">Página inicial</div>
+      <div type="link" href="segunda.htdl">Ir para a segunda página</div>
+      <div type="link" href="segunda.htdl#fim">Ir para o fim da segunda página</div>
+      <div type="link" href="https://example.com/">Um site na rede (recusado)</div>
+      <div type="paragraph">Os links acima abrem na mesma aba. Alt+← volta.</div>
+    </div>
+  </div>
+</div>

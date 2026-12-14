@@ -1,0 +1,63 @@
+// Testes de endereços, histórico e barra de endereço: assis test tests/teste-navegacao.assis
+import "../motor/navegacao.assis";
+
+safe fn resolve(borrow base:slice<byte>,borrow href:slice<byte>,borrow esperado:slice<byte>,tipo:int):void{
+    own saida:binary::Buffer=new binary::Buffer();own fragmento:binary::Buffer=new binary::Buffer();
+    val t:int=navegacao::resolver(base,href,saida,fragmento);
+    if(t!=tipo || !str::equals(saida.as_slice(),esperado)){print("resolver:",t,saida.as_slice());}
+    assert(t==tipo);assert(str::equals(saida.as_slice(),esperado));
+}
+
+safe fn test_caminhos_relativos():void{
+    resolve(utf8("exemplos/a.htdl"),utf8("b.htdl"),utf8("exemplos/b.htdl"),navegacao::PAGINA);
+    resolve(utf8("exemplos/a.htdl"),utf8("./sub/../b.htdl"),utf8("exemplos/b.htdl"),navegacao::PAGINA);
+    resolve(utf8("exemplos/a.htdl"),utf8("../README.htdl"),utf8("README.htdl"),navegacao::PAGINA);
+    resolve(utf8("a.htdl"),utf8("../fora.htdl"),utf8("../fora.htdl"),navegacao::PAGINA);
+    resolve(utf8("/tmp/x/a.htdl"),utf8("../y/b.htdl"),utf8("/tmp/y/b.htdl"),navegacao::PAGINA);
+    resolve(utf8("file:///tmp/a.htdl"),utf8("b.htdl"),utf8("/tmp/b.htdl"),navegacao::PAGINA);
+    resolve(utf8("/a.htdl"),utf8("../../b.htdl"),utf8("/b.htdl"),navegacao::PAGINA);
+    resolve(utf8("exemplos/a.htdl"),utf8("/abs/c.htdl"),utf8("/abs/c.htdl"),navegacao::PAGINA);
+}
+safe fn test_fragmento_e_rede():void{
+    own saida:binary::Buffer=new binary::Buffer();own fragmento:binary::Buffer=new binary::Buffer();
+    assert(navegacao::resolver(utf8("a.htdl"),utf8("#fim"),saida,fragmento)==navegacao::FRAGMENTO);
+    assert(str::equals(fragmento.as_slice(),utf8("fim")));
+    assert(navegacao::resolver(utf8("a.htdl"),utf8("b.htdl#meio"),saida,fragmento)==navegacao::PAGINA);
+    assert(str::equals(saida.as_slice(),utf8("b.htdl")) && str::equals(fragmento.as_slice(),utf8("meio")));
+    assert(navegacao::resolver(utf8("a.htdl"),utf8("https://example.com/x"),saida,fragmento)==navegacao::REDE);
+    assert(navegacao::resolver(utf8("a.htdl"),utf8("#"),saida,fragmento)==navegacao::INVALIDO);
+    assert(navegacao::resolver(utf8("a.htdl"),utf8(""),saida,fragmento)==navegacao::INVALIDO);
+    assert(!navegacao::de_rede(utf8("pasta/a://b")));
+    assert(navegacao::de_rede(utf8("gopher://x")));
+}
+safe fn test_historico():void{
+    own h:navegacao::Historico=new navegacao::Historico();
+    assert(!h.pode_voltar() && !h.pode_avancar() && len(h.endereco())==0);
+    h.visitar(utf8("a"));h.visitar(utf8("b"));h.visitar(utf8("c"));
+    assert(h.tamanho()==3 && str::equals(h.endereco(),utf8("c")));
+    assert(h.voltar() && h.voltar() && !h.voltar());
+    assert(str::equals(h.endereco(),utf8("a")) && h.pode_avancar());
+    assert(h.avancar() && str::equals(h.endereco(),utf8("b")));
+    h.visitar(utf8("d"));                                  // descarta "c"
+    assert(h.tamanho()==3 && !h.pode_avancar() && str::equals(h.endereco(),utf8("d")));
+    h.visitar(utf8("d"));assert(h.tamanho()==3);           // recarregar não duplica
+    assert(h.voltar() && str::equals(h.endereco(),utf8("b")));
+}
+safe fn test_historico_limitado():void{
+    own h:navegacao::Historico=new navegacao::Historico();
+    own nome:binary::Buffer=new binary::Buffer();
+    for(let i:int=0;i<navegacao::LIMITE_HISTORICO+10;i++){
+        nome.clear();nome.push(byte(65+i/26));nome.push(byte(97+i%26));h.visitar(nome.as_slice());
+    }
+    assert(h.tamanho()==navegacao::LIMITE_HISTORICO);
+    let voltas:int=0;while(h.voltar()){voltas++;}
+    assert(voltas==navegacao::LIMITE_HISTORICO-1);
+    assert(h.endereco()[0]==byte(65) && h.endereco()[1]==byte(97+10));  // os 10 mais antigos saíram
+}
+safe fn test_edicao():void{
+    own t:binary::Buffer=new binary::Buffer();
+    navegacao::acrescentar(t,97);navegacao::acrescentar(t,0xe9);navegacao::acrescentar(t,0x2192);
+    assert(str::equals(t.as_slice(),utf8("aé→")));
+    navegacao::apagar(t);assert(str::equals(t.as_slice(),utf8("aé")));
+    navegacao::apagar(t);navegacao::apagar(t);navegacao::apagar(t);assert(t.size()==0);
+}

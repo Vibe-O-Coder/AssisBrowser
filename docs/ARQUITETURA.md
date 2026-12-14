@@ -94,8 +94,12 @@ D. **Folha padrão do navegador** (feito em 0.2.0): `motor/padrao.fs` em
    FluxStyle 0.2, avaliada como programa separado; o valor do autor vence
    quando ele define a propriedade (doc 14 §3). Falta: temas claro, escuro e
    alto contraste escolhidos pelo usuário.
-E. **Abas, histórico, favoritos e configurações** (personalização da moldura em
-   FluxStyle), perfil local, limpeza de dados por site.
+E. **Abas, histórico, favoritos e configurações.** Feito em 0.3.0: links entre
+   páginas locais, histórico por aba (50 entradas, como o Firefox descarta o que
+   estava à frente), barra de endereço editável e até 8 abas. Cada aba guarda
+   o próprio motor carregado; trocar de aba não relê o arquivo. Falta:
+   favoritos, configurações e personalização da moldura em FluxStyle, perfil
+   local, limpeza de dados por site.
 F. **Rede com permissões**: HTTP(S) do AssisScript (`std/http`) por trás de uma
    política por origem, sem envio antecipado, armazenamento particionado.
 G. **SansSCript na tela**: animações e transições via `motionpage`, respeitando

@@ -202,6 +202,8 @@ class Unidades(unittest.TestCase):
     def test_controle(self):
         r = harness.assis('test', REPO / 'tests' / 'teste-controle.assis')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = harness.assis('test', REPO / 'tests' / 'teste-navegacao.assis')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
 def _xvfb():
@@ -290,6 +292,78 @@ class JanelaX11(unittest.TestCase):
         _, _, pixel = ler_png(final)
         cores = {pixel(x, y) for x in range(0, 700, 5) for y in range(80, 400, 3)}
         self.assertIn(0xe3f4ea, cores)
+
+    # Páginas com links entre si (exemplos/navegacao). Os links ficam nas linhas
+    # y=155 (segunda.htdl), y=187 (segunda.htdl#fim) e y=219 (https://...).
+    INICIO = 'exemplos/navegacao/inicio.htdl'
+    SEGUNDA = 'exemplos/navegacao/segunda.htdl'
+
+    def pagina(self, png):
+        """Só a área da página (abaixo da moldura), que não depende do histórico."""
+        largura, altura, pixel = ler_png(png)
+        return [pixel(x, y) for y in range(81, altura, 2) for x in range(0, largura, 2)]
+
+    def test_link_abre_outra_pagina_e_alt_esquerda_volta(self):
+        codigo, _, final, texto = self.janela(self.INICIO, ['esperar:200', 'clicar:60,155', 'esperar:500'])
+        self.assertEqual(codigo, 0, texto)
+        self.assertEqual(self.pagina(final), self.pagina(self.png_sem_janela(self.SEGUNDA)))
+        codigo, _, final, texto = self.janela(self.INICIO, ['esperar:200', 'clicar:60,155', 'esperar:500',
+                                                            'alt:ff51', 'esperar:500'])
+        self.assertEqual(codigo, 0, texto)
+        self.assertEqual(self.pagina(final), self.pagina(self.png_sem_janela(self.INICIO)))
+
+    def test_botoes_voltar_e_avancar(self):
+        codigo, _, final, texto = self.janela(self.INICIO, ['esperar:200', 'clicar:60,155', 'esperar:500',
+                                                            'clicar:18,58', 'esperar:400', 'clicar:42,58', 'esperar:500'])
+        self.assertEqual(codigo, 0, texto)
+        self.assertEqual(self.pagina(final), self.pagina(self.png_sem_janela(self.SEGUNDA)))
+
+    def test_link_com_fragmento_rola_na_pagina_nova(self):
+        codigo, _, final, texto = self.janela(self.INICIO, ['esperar:200', 'clicar:60,187', 'esperar:600'])
+        self.assertEqual(codigo, 0, texto)
+        topo = self.pagina(self.png_sem_janela(self.SEGUNDA))
+        self.assertNotEqual(self.pagina(final), topo)
+        self.assertNotEqual(self.pagina(final), self.pagina(self.png_sem_janela(self.INICIO)))
+
+    def test_link_de_rede_mostra_recusa(self):
+        codigo, _, final, texto = self.janela(self.INICIO, ['esperar:200', 'clicar:60,219', 'esperar:500'])
+        self.assertEqual(codigo, 0, texto)
+        recusa = TMP / 'recusa.png'
+        r = rodar('https://example.com/', '--png', recusa, '--largura', 700, '--altura', 400)
+        self.assertEqual(r.returncode, 3, r.stdout)
+        self.assertEqual(self.pagina(final), self.pagina(recusa))
+
+    def test_ctrl_l_digita_o_endereco(self):
+        apagar = ['tecla:ff08'] * len(self.INICIO)
+        codigo, _, final, texto = self.janela(self.INICIO, ['esperar:200', 'ctrl:6c', *apagar,
+                                                            'digitar:' + self.SEGUNDA, 'tecla:ff0d', 'esperar:600'],
+                                              fechar=5000)
+        self.assertEqual(codigo, 0, texto)
+        self.assertEqual(self.pagina(final), self.pagina(self.png_sem_janela(self.SEGUNDA)))
+
+    def test_ctrl_t_abre_aba_e_ctrl_w_fecha(self):
+        comandos = ['esperar:200', 'ctrl:74', 'esperar:200', 'digitar:' + self.SEGUNDA, 'tecla:ff0d', 'esperar:600']
+        codigo, _, final, texto = self.janela(self.INICIO, comandos, fechar=5000)
+        self.assertEqual(codigo, 0, texto)
+        self.assertEqual(self.pagina(final), self.pagina(self.png_sem_janela(self.SEGUNDA)))
+        codigo, _, final, texto = self.janela(self.INICIO, comandos + ['ctrl:77', 'esperar:500'], fechar=5000)
+        self.assertEqual(codigo, 0, texto)
+        self.assertEqual(self.pagina(final), self.pagina(self.png_sem_janela(self.INICIO)))
+
+    def test_botao_do_meio_abre_em_segundo_plano(self):
+        codigo, _, final, texto = self.janela(self.INICIO, ['esperar:200', 'meio:60,155', 'esperar:500'])
+        self.assertEqual(codigo, 0, texto)
+        self.assertEqual(self.pagina(final), self.pagina(self.png_sem_janela(self.INICIO)))
+        codigo, _, final, texto = self.janela(self.INICIO, ['esperar:200', 'meio:60,155', 'esperar:300',
+                                                            'ctrl:ff09', 'esperar:500'])
+        self.assertEqual(codigo, 0, texto)
+        self.assertEqual(self.pagina(final), self.pagina(self.png_sem_janela(self.SEGUNDA)))
+
+    def test_clique_na_aba_troca(self):
+        codigo, _, final, texto = self.janela(self.INICIO, ['esperar:200', 'ctrl:74', 'esperar:300',
+                                                            'clicar:40,20', 'esperar:500'])
+        self.assertEqual(codigo, 0, texto)
+        self.assertEqual(self.pagina(final), self.pagina(self.png_sem_janela(self.INICIO)))
 
     def test_esc_fecha(self):
         codigo, segundos, _, texto = self.janela('exemplos/inicio.htdl', ['esperar:200', 'tecla:ff1b'], fechar=20000)

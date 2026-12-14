@@ -38,6 +38,27 @@ safe fn texto_cabe(borrow mut tela:raster::Tela,borrow conteudo:slice<byte>,x:in
 /// Desenha a moldura. `local` diz se o endereço é um arquivo da máquina;
 /// `bloqueado` marca um endereço de rede recusado.
 public safe fn desenhar(borrow mut tela:raster::Tela,borrow titulo:slice<byte>,borrow endereco:slice<byte>,local:bool,bloqueado:bool):void{
+    desenhar_barra(tela,titulo,endereco,local,bloqueado,false,false,false);
+}
+
+/// Botões da barra: o que fica em (x,y) da janela.
+public const NENHUM:int=0;
+public const VOLTAR:int=1;
+public const AVANCAR:int=2;
+public const RECARREGAR:int=3;
+public const CAMPO:int=4;
+public pure fn botao(largura:int,x:int,y:int):int{
+    if(y<ALTURA_ABAS || y>=ALTURA){return NENHUM;}
+    if(x>=6 && x<32){return VOLTAR;}
+    if(x>=32 && x<56){return AVANCAR;}
+    if(x>=56 && x<84){return RECARREGAR;}
+    if(x>=90 && x<90+raster::maior(40,largura-90-110)){return CAMPO;}
+    return NENHUM;
+}
+
+/// Moldura completa. `editando` mostra o campo em edição com o cursor no fim;
+/// `voltar`/`avancar` acendem os botões quando há para onde ir.
+public safe fn desenhar_barra(borrow mut tela:raster::Tela,borrow titulo:slice<byte>,borrow endereco:slice<byte>,local:bool,bloqueado:bool,editando:bool,voltar:bool,avancar:bool):void{
     val w:int=tela.largura();val tudo:raster::Area=tela.inteira();
     // Faixa de abas com uma aba ativa.
     tela.retangulo(new raster::Area(0,0,w,ALTURA_ABAS),tudo,COR_FUNDO_ABAS);
@@ -50,16 +71,28 @@ public safe fn desenhar(borrow mut tela:raster::Tela,borrow titulo:slice<byte>,b
     // Barra de navegação.
     val y:int=ALTURA_ABAS;
     tela.retangulo(new raster::Area(0,y,w,ALTURA_BARRA),tudo,COR_ABA);
-    tela.texto(utf8("←"),12,y+11,20,COR_TEXTO_FRACO,tudo,false);
-    tela.texto(utf8("→"),36,y+11,20,COR_TEXTO_FRACO,tudo,false);
+    let cor_voltar:int=COR_BORDA;if(voltar){cor_voltar=COR_TEXTO;}
+    let cor_avancar:int=COR_BORDA;if(avancar){cor_avancar=COR_TEXTO;}
+    tela.texto(utf8("←"),12,y+11,20,cor_voltar,tudo,false);
+    tela.texto(utf8("→"),36,y+11,20,cor_avancar,tudo,false);
     tela.texto(utf8("↻"),60,y+11,20,COR_TEXTO_FRACO,tudo,false);
     val campo:raster::Area=new raster::Area(90,y+7,raster::maior(40,w-90-110),ALTURA_BARRA-14);
-    tela.retangulo(campo,tudo,COR_CAMPO);tela.contorno(campo,tudo,COR_BORDA,1);
-    let selo_cor:int=COR_LOCAL;if(bloqueado){selo_cor=COR_ALERTA;}
-    let selo_l:int=0;
-    if(local){selo_l=tela.texto(utf8("local"),campo.x+10,y+15,14,selo_cor,tudo,true);}
-    else if(bloqueado){selo_l=tela.texto(utf8("bloqueado"),campo.x+10,y+15,14,selo_cor,tudo,true);}
-    texto_cabe(tela,endereco,campo.x+20+selo_l,y+15,14,COR_TEXTO,campo.largura-30-selo_l);
+    if(editando){
+        tela.retangulo(campo,tudo,COR_ABA);tela.contorno(campo,tudo,COR_LOCAL,2);
+        // Mostra o fim do texto, onde está o cursor.
+        val cabe:int=(campo.largura-24)/raster::avanco(14);
+        let i:int=0;let resto:int=raster::caracteres(endereco);
+        while(resto>cabe && i<len(endereco)){i++;while(i<len(endereco) && (int(endereco[i])&0xc0)==0x80){i++;}resto--;}
+        val usado:int=tela.texto(slice_of(endereco,i,len(endereco)-i),campo.x+10,y+15,14,COR_TEXTO,campo,false);
+        tela.retangulo(new raster::Area(campo.x+10+usado+1,y+12,2,20),campo,COR_TEXTO);
+    }else{
+        tela.retangulo(campo,tudo,COR_CAMPO);tela.contorno(campo,tudo,COR_BORDA,1);
+        let selo_cor:int=COR_LOCAL;if(bloqueado){selo_cor=COR_ALERTA;}
+        let selo_l:int=0;
+        if(local){selo_l=tela.texto(utf8("local"),campo.x+10,y+15,14,selo_cor,tudo,true);}
+        else if(bloqueado){selo_l=tela.texto(utf8("bloqueado"),campo.x+10,y+15,14,selo_cor,tudo,true);}
+        texto_cabe(tela,endereco,campo.x+20+selo_l,y+15,14,COR_TEXTO,campo.largura-30-selo_l);
+    }
     // Selo de privacidade: sem telemetria, sem rede nesta versão.
     val px:int=campo.x+campo.largura+12;
     tela.retangulo(new raster::Area(px,y+9,90,ALTURA_BARRA-18),tudo,0xe3f4eaff);
@@ -73,4 +106,41 @@ public safe fn erro(borrow mut tela:raster::Tela,borrow titulo:slice<byte>,borro
     tela.retangulo(area,tela.inteira(),0xffffffff);
     tela.texto(titulo,area.x+32,area.y+40,24,COR_ALERTA,area,true);
     tela.texto(explicacao,area.x+32,area.y+80,16,COR_TEXTO,area,false);
+}
+
+// Várias abas: largura de cada uma e o que fica em cada ponto da faixa.
+public const MAXIMO_ABAS:int=8;
+public pure fn largura_aba(largura:int,total:int):int{
+    if(total<=1){return raster::menor(260,raster::maior(80,largura-120));}
+    return raster::menor(260,raster::maior(60,(largura-60)/total-8));
+}
+/// Na faixa de abas: índice da aba em (x,y), ou -1. `fechar` diz se caiu no ✕.
+public value struct PontoAba{let indice:int;let fechar:bool;let nova:bool;}
+public pure fn ponto_aba(largura:int,total:int,x:int,y:int):PontoAba{
+    if(y<6 || y>=ALTURA_ABAS){return new PontoAba(-1,false,false);}
+    val l:int=largura_aba(largura,total);
+    for(let i:int=0;i<total;i++){
+        val x0:int=8+i*(l+8);
+        if(x>=x0 && x<x0+l){return new PontoAba(i,x>=x0+l-26,false);}
+    }
+    val mais:int=8+total*(l+8);
+    if(total<MAXIMO_ABAS && x>=mais && x<mais+28){return new PontoAba(-1,false,true);}
+    return new PontoAba(-1,false,false);
+}
+/// Redesenha a faixa de abas por cima da que `desenhar_barra` fez.
+/// Chame `rotulo` para cada aba, de 0 a total-1.
+public safe fn faixa(borrow mut tela:raster::Tela):void{
+    tela.retangulo(new raster::Area(0,0,tela.largura(),ALTURA_ABAS),tela.inteira(),COR_FUNDO_ABAS);
+}
+public safe fn rotulo(borrow mut tela:raster::Tela,indice:int,total:int,ativa:bool,borrow titulo:slice<byte>):void{
+    val tudo:raster::Area=tela.inteira();val l:int=largura_aba(tela.largura(),total);val x0:int=8+indice*(l+8);
+    if(ativa){
+        tela.retangulo(new raster::Area(x0,6,l,ALTURA_ABAS-6),tudo,COR_ABA);
+        tela.retangulo(new raster::Area(x0,6,l,2),tudo,COR_LOCAL);
+    }else{
+        tela.retangulo(new raster::Area(x0,8,l,ALTURA_ABAS-10),tudo,0xeef1f4ff);
+    }
+    texto_cabe(tela,titulo,x0+12,14,14,COR_TEXTO,l-44);
+    tela.texto(utf8("✕"),x0+l-20,14,14,COR_TEXTO_FRACO,tudo,false);
+    if(indice==total-1 && total<MAXIMO_ABAS){tela.texto(utf8("+"),x0+l+12,13,16,COR_TEXTO_FRACO,tudo,false);}
 }

@@ -31,8 +31,12 @@ python3 tools/construir.py --windows                      # gera assisbrowser.ex
 
 Na janela: roda do mouse, setas, Page Up/Down, Espaço, Home e End rolam;
 Ctrl+roda, Ctrl++ e Ctrl+- mudam o zoom (degraus do Firefox), Ctrl+0 volta a
-100%; F5 ou Ctrl+R recarregam; clicar num link interno (`href="#id"`) rola até
-o destino; Esc, Ctrl+W ou Ctrl+Q fecham.
+100%; F5, Ctrl+R ou ↻ recarregam. Clicar num link abre a página local na mesma
+aba (ou rola até o `#id`); o botão do meio abre o link numa aba nova, em
+segundo plano. Alt+← e Alt+→ (ou os botões ← →) andam no histórico. Ctrl+L ou
+um clique no endereço editam a barra: Enter abre, Esc cancela. Ctrl+T abre uma
+aba, Ctrl+W fecha a aba (a janela, na última), Ctrl+Tab e Ctrl+Shift+Tab
+trocam de aba, Ctrl+1 a Ctrl+9 escolhem uma. Esc e Ctrl+Q fecham a janela.
 
 A folha de estilo é `--estilo arquivo.fs` ou, se omitida, o `.fs` com o mesmo
 nome ao lado do `.htdl`. Endereços de rede (`https://...`) são recusados nesta
@@ -77,6 +81,7 @@ teclado e o mouse falsos vêm de `tests/ferramentas/x11-entrada.assis`.
 | `motor/aba.assis` | uma aba: carrega HTDL + FluxStyle, diagrama, recusa rede |
 | `motor/pintor.assis` | pinta o quadro diagramado; métrica de texto do layout |
 | `motor/interface.assis` | moldura do navegador (abas, endereço, selo de privacidade) |
+| `motor/navegacao.assis` | endereços relativos, histórico, edição da barra (testável sem tela) |
 | `motor/controle.assis` | o que teclas, roda e cliques fazem (testável sem tela) |
 | `plataforma/janela.assis` | janela nativa: Xlib (Linux) e user32/gdi32 (Windows) |
 | `motor/raster.assis` | rasterizador por software, PNG e PPM |
