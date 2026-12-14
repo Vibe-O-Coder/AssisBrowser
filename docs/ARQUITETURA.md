@@ -64,8 +64,17 @@ daqui.
 
 ## Limites conhecidos do esqueleto
 
-- Layout do `pageframe`: até 256 caixas e 256 nós estilizados por página,
-  sem `paint.radius` e sem as propriedades 16..26 do FluxStyle 0.2.
+- Layout do `pageframe`: até 256 caixas e 256 nós estilizados por página.
+  Desenha as 29 propriedades do FluxStyle 0.3: cantos (`paint.radius`),
+  borda (entra no padding, como `box-sizing: border-box`), limites mín./máx.,
+  margem, `grow` (row sem wrap: os irmãos precisam de largura explícita;
+  coluna: só com altura fixa), `text.lineHeight`, `justify`, `wrap` em row e
+  os destinos de apresentação `target.scale`, `target.rotate` e
+  `target.opacity`. Esses três não mudam o layout: a subárvore vai para uma
+  camada desenhada sobre preto e sobre branco (dá cor e alfa sem canal alfa),
+  composta com escala e rotação em torno do centro da caixa; escala presa em
+  0..16 e opacidade em 0..1. O clique continua usando a caixa do layout, e o
+  conteúdo dos filhos não é recortado pelos cantos arredondados.
 - Trechos em linha (`emphasis`, `strong`, `code`, `span` e links dentro de
   parágrafo) têm estilo próprio, mas só aceitam `paint.background`,
   `paint.text` e `text.weight` na folha; tamanho de texto, margens ou

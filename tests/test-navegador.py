@@ -186,6 +186,36 @@ class Navegador(unittest.TestCase):
         (TMP / 'trecho.fs').write_text('flow A{30px -> text.size;} bind .alerta to A;', encoding='utf-8')
         self.assertNotEqual(rodar(pagina, '--texto').returncode, 0)
 
+    def test_fluxstyle_02_layout_e_cantos(self):
+        saida = TMP / 'layout-fs02.png'
+        r = rodar('exemplos/layout-fs02.htdl', '--png', saida, '--largura', 600, '--altura', 420)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, _, pixel = ler_png(saida)
+        self.assertEqual(pixel(180, 113), 0x1f4fa0)   # paint.borderWidth/borderColor
+        self.assertEqual(pixel(33, 113), 0xffffff)    # paint.radius: canto fora do arredondado
+        self.assertEqual(pixel(300, 182), 0xfde2c4)   # layout.grow: "Dois" ocupa a sobra da row
+        self.assertEqual(pixel(100, 242), 0xe3f4ea)   # layout.wrap: D na segunda linha
+        self.assertEqual(pixel(270, 242), 0xe3f4ea)   # justify spaceBetween: E no fim da linha
+        self.assertEqual(pixel(150, 242), 0xffffff)
+        self.assertEqual(pixel(45, 290), 0xffffff)    # layout.margin de 20px
+        self.assertEqual(pixel(52, 290), 0xf0e0f0)
+        self.assertEqual(pixel(60, 283), 0xffffff)    # text.lineHeight 2: caixa de 40px
+        self.assertEqual(pixel(60, 284), 0xf0e0f0)
+
+    def test_fluxstyle_03_escala_rotacao_opacidade(self):
+        saida = TMP / 'apresentacao-fs03.png'
+        r = rodar('exemplos/apresentacao-fs03.htdl', '--png', saida, '--largura', 600, '--altura', 300)
+        if r.returncode != 0 and 'FluxStyle' in r.stdout + r.stderr:
+            self.skipTest('FluxStyle 0.3 ainda não está no ASSIS_PATH')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, _, pixel = ler_png(saida)
+        self.assertEqual(pixel(30, 140), 0xffffff)    # target.rotate: canto da caixa original ficou vazio
+        self.assertEqual(pixel(170, 170), 0x1f4fa0)   # ... e a caixa girada passa abaixo dela
+        self.assertEqual(pixel(205, 150), 0x1f7a4d)   # target.scale 1.5: além da caixa original
+        self.assertEqual(pixel(395, 150), 0x1f7a4d)
+        self.assertEqual(pixel(495, 150), 0xe6b0ab)   # target.opacity 0.4 sobre branco
+        self.assertEqual(pixel(100, 234), 0xeef3f8)   # sem reflow: o parágrafo de baixo não se moveu
+
     def test_folha_padrao_gerada_esta_em_dia(self):
         antes = (REPO / 'motor' / 'padrao.assis').read_bytes()
         subprocess.run([sys.executable, str(REPO / 'tools' / 'gerar-padrao.py')], check=True, capture_output=True)

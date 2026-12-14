@@ -1,0 +1,11 @@
+<div type="document" version="0.2" lang="pt-BR"><div type="head"><div type="title">t</div></div>
+<div type="body"><div type="main" id="m">
+<div type="paragraph" id="a">Cartão arredondado com borda.</div>
+<div type="section" id="linha">
+  <div type="paragraph" class="c">Um</div><div type="paragraph" class="c g">Dois cresce</div><div type="paragraph" class="c">Três</div>
+</div>
+<div type="section" id="quebra">
+  <div type="paragraph" class="d">A</div><div type="paragraph" class="d">B</div><div type="paragraph" class="d">C</div><div type="paragraph" class="d">D</div><div type="paragraph" class="d">E</div>
+</div>
+<div type="paragraph" id="alto">Linha alta e margem.</div>
+</div></div></div>
