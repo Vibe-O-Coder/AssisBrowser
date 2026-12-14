@@ -1,0 +1,24 @@
+<div type="document" version="0.1" lang="pt-BR">
+  <div type="head"><div type="title">Início — AssisBrowser</div></div>
+  <div type="body">
+    <div type="container" id="pagina">
+      <div type="heading" level="1" class="marca">AssisBrowser</div>
+      <div type="paragraph" class="lema">Um navegador para HTDL, FluxStyle e SansSCript, escrito em AssisScript.</div>
+      <div type="container" id="cartoes">
+        <div type="container" class="cartao">
+          <div type="heading" level="2" class="cartao-titulo">Privado</div>
+          <div type="paragraph">Sem telemetria. Nesta versão nada sai da máquina: só arquivos locais abrem.</div>
+        </div>
+        <div type="container" class="cartao">
+          <div type="heading" level="2" class="cartao-titulo">Seu jeito</div>
+          <div type="paragraph">A interface e as páginas usam FluxStyle, então tudo pode ser personalizado.</div>
+        </div>
+        <div type="container" class="cartao">
+          <div type="heading" level="2" class="cartao-titulo">Seguro</div>
+          <div type="paragraph">A página nunca desenha sobre a moldura do navegador nem pede mais do que precisa.</div>
+        </div>
+      </div>
+      <div type="button" class="acao">Abrir um documento HTDL</div>
+    </div>
+  </div>
+</div>

@@ -1,0 +1,15 @@
+<div type="document" version="0.1" lang="pt-BR">
+  <div type="head"><div type="title">Sem folha de estilo</div></div>
+  <div type="body">
+    <div type="main">
+      <div type="heading" level="1">Documento sem folha</div>
+      <div type="paragraph">Sem um arquivo .fs ao lado, o navegador usa o visual padrão do motor.</div>
+      <div type="list">
+        <div type="item"><div type="paragraph">primeiro item</div></div>
+        <div type="item"><div type="paragraph">segundo item</div></div>
+      </div>
+      <div type="link" href="#fim">Ir para o fim</div>
+      <div type="paragraph" id="fim">Fim do documento.</div>
+    </div>
+  </div>
+</div>

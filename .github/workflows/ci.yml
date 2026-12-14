@@ -1,0 +1,50 @@
+name: AssisBrowser
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      # actions/checkout não aceita repositórios com objetos SHA-256, então o checkout é manual.
+      - name: Checkout (repositório SHA-256)
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin https://github.com/${{ github.repository }}
+          git fetch -q --depth 1 origin "${{ github.event.pull_request.head.ref || github.ref_name }}"
+          git checkout -q FETCH_HEAD
+      - name: Compilador AssisScript (master)
+        uses: actions/checkout@v4
+        with:
+          repository: Vibe-O-Coder/AssisScript
+          ref: master
+          path: .assisscript
+      - name: HTDL (main)
+        uses: actions/checkout@v4
+        with:
+          repository: Vibe-O-Coder/Hypertext-Div-Language-HTDL-
+          ref: main
+          path: .htdl
+      - name: FluxStyle (main, SHA-256)
+        run: |
+          git init -q --object-format=sha256 .fluxstyle
+          git -C .fluxstyle fetch -q --depth 1 https://github.com/Vibe-O-Coder/FluxStyle-FS- main
+          git -C .fluxstyle checkout -q FETCH_HEAD
+      - name: SansSCript (main, SHA-256)
+        run: |
+          git init -q --object-format=sha256 .sanscript
+          git -C .sanscript fetch -q --depth 1 https://github.com/Vibe-O-Coder/SansSCript-SSC- main
+          git -C .sanscript checkout -q FETCH_HEAD
+      - run: make -C .assisscript -B bin/assis
+      - name: Testes do navegador
+        run: python3 tests/test-navegador.py
+      - name: Página inicial renderizada
+        run: |
+          export ASSIS_PATH=$PWD/.htdl:$PWD/.fluxstyle:$PWD/.sanscript
+          .assisscript/bin/assis build assisbrowser.assis -o assisbrowser
+          ./assisbrowser exemplos/inicio.htdl --png inicio.png
+          ./assisbrowser exemplos/inicio.htdl --texto
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inicio-png
+          path: inicio.png
