@@ -1,0 +1,39 @@
+<div type="document" version="0.1" lang="pt-BR">
+  <div type="head"><div type="title">Página longa</div></div>
+  <div type="body">
+    <div type="main">
+      <div type="link" href="#fim">Ir para o fim</div>
+      <div type="paragraph">Parágrafo 1. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 2. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 3. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 4. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 5. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 6. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 7. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 8. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 9. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 10. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 11. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 12. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 13. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 14. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 15. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 16. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 17. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 18. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 19. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 20. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 21. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 22. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 23. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 24. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 25. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 26. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 27. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 28. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 29. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph">Parágrafo 30. Texto para encher a página e testar rolagem, teclado e links internos no AssisBrowser.</div>
+      <div type="paragraph" id="fim" class="fim">Fim da página longa.</div>
+    </div>
+  </div>
+</div>

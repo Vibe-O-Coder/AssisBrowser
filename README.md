@@ -6,9 +6,10 @@ página em **AssisWeb** (AssisScript com sintaxe parecida com JavaScript). É
 escrito em AssisScript. Metas: privacidade por padrão, boa experiência de uso,
 muita personalização e segurança.
 
-> **Estado: esqueleto (0.1.0).** Abre um documento HTDL local, aplica a folha
-> FluxStyle e desenha a página dentro da moldura do navegador, gerando PNG, PPM
-> ou texto. Ainda sem janela nativa, rede, abas múltiplas ou scripts de página.
+> **Estado: 0.2.0.** Abre um documento HTDL local, aplica a folha FluxStyle e
+> desenha a página dentro da moldura do navegador, numa janela nativa (Linux
+> X11 e Windows, escritas em AssisScript puro sobre a ABI C do sistema) ou em
+> PNG, PPM e texto. Ainda sem rede, abas múltiplas ou scripts de página.
 > O plano está em [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
 
 ![Página inicial no AssisBrowser](docs/imagens/inicio.png)
@@ -20,11 +21,18 @@ Precisa do compilador [AssisScript](https://github.com/Vibe-O-Coder/AssisScript)
 
 ```sh
 assis build assisbrowser.assis -o assisbrowser
+./assisbrowser exemplos/inicio.htdl --janela              # janela nativa
 ./assisbrowser exemplos/inicio.htdl --png inicio.png      # janela desenhada num PNG
 ./assisbrowser exemplos/inicio.htdl --texto               # página como texto
 ./assisbrowser exemplos/inicio.htdl --zoom 150 --largura 800 --png zoom.png
 ./assisbrowser --ajuda
 ```
+
+Na janela: roda do mouse, setas, Page Up/Down, Espaço, Home e End rolam;
+Ctrl+roda, Ctrl++ e Ctrl+- mudam o zoom (degraus do Firefox), Ctrl+0 volta a
+100%; F5 ou Ctrl+R recarregam; clicar num link interno (`href="#id"`) rola até
+o destino; Esc, Ctrl+W ou Ctrl+Q fecham. Para Windows, compile com
+`assis build --target windows-x64 assisbrowser.assis -o assisbrowser.exe`.
 
 A folha de estilo é `--estilo arquivo.fs` ou, se omitida, o `.fs` com o mesmo
 nome ao lado do `.htdl`. Endereços de rede (`https://...`) são recusados nesta
@@ -41,13 +49,17 @@ export ASSIS_PATH=../Hypertext-Div-Language-HTDL-:../FluxStyle-FS-:../SansSCript
 ## Testes
 
 ```sh
-python3 tests/test-navegador.py          # ponta a ponta + unidades do rasterizador
-assis test tests/teste-raster.assis      # só as unidades
+python3 tests/test-navegador.py          # ponta a ponta, janela no Xvfb, unidades
+assis test tests/teste-raster.assis      # unidades do rasterizador
+assis test tests/teste-controle.assis    # unidades de teclado, roda e zoom
+python tests/test-janela-windows.py assisbrowser.exe   # janela Win32 (no Windows)
 ```
 
 `tests/harness.py` acha o AssisScript (`ASSISSCRIPT_ROOT`, `.assisscript` ou
 `../AssisScript`) e os repositórios irmãos (`HTDL_ROOT`, `FLUXSTYLE_ROOT`,
-`SANSCRIPT_ROOT`, pastas `.htdl`/`.fluxstyle`/`.sanscript` ou irmãs).
+`SANSCRIPT_ROOT`, pastas `.htdl`/`.fluxstyle`/`.sanscript` ou irmãs). Os
+testes de janela precisam de `Xvfb` e `libXtst` e são pulados sem eles; o
+teclado e o mouse falsos vêm de `tests/ferramentas/x11-entrada.assis`.
 
 ## Organização
 
@@ -57,6 +69,8 @@ assis test tests/teste-raster.assis      # só as unidades
 | `motor/aba.assis` | uma aba: carrega HTDL + FluxStyle, diagrama, recusa rede |
 | `motor/pintor.assis` | pinta o quadro diagramado; métrica de texto do layout |
 | `motor/interface.assis` | moldura do navegador (abas, endereço, selo de privacidade) |
+| `motor/controle.assis` | o que teclas, roda e cliques fazem (testável sem tela) |
+| `plataforma/janela.assis` | janela nativa: Xlib (Linux) e user32/gdi32 (Windows) |
 | `motor/raster.assis` | rasterizador por software, PNG e PPM |
 | `motor/fonte.assis` | fonte bitmap 8x16 gerada por `tools/gerar-fonte.py` |
 | `exemplos/` | páginas de exemplo |

@@ -1,11 +1,12 @@
 // AssisBrowser: navegador HTDL + FluxStyle + SansSCript escrito em AssisScript.
 //
-// Esqueleto da etapa 4: abre um documento HTDL local, aplica a folha
-// FluxStyle e diagrama com o motor do AssisScript, depois desenha a página
-// e a moldura do navegador num rasterizador próprio. Funciona em qualquer
-// sistema (gera PNG/PPM ou texto); a janela nativa vem na próxima etapa.
+// Abre um documento HTDL local, aplica a folha FluxStyle e diagrama com o
+// motor do AssisScript, depois desenha a página e a moldura do navegador num
+// rasterizador próprio. Mostra numa janela nativa (Linux X11, Windows) ou
+// grava PNG/PPM/texto.
 //
 //   assis build assisbrowser.assis -o assisbrowser
+//   ./assisbrowser exemplos/inicio.htdl --janela
 //   ./assisbrowser exemplos/inicio.htdl --png inicio.png
 //   ./assisbrowser exemplos/inicio.htdl --texto
 import "std/cli.assis";
@@ -16,25 +17,35 @@ import "motor/aba.assis";
 import "motor/raster.assis";
 import "motor/pintor.assis";
 import "motor/interface.assis";
+import "motor/controle.assis";
+import "plataforma/janela.assis";
+import "std/time.assis";
 
 value struct Opcoes{
     let valido:bool;let endereco:int;let estilo:int;let saida:int;let formato:int;
     let largura:int;let altura:int;let rolagem:int;let zoom:int;let texto:bool;let ajuda:bool;
+    let janela:bool;let fechar_apos:int;
 }
 
 safe fn ajuda():void{
-    print("AssisBrowser 0.1.0 (esqueleto)");
+    print("AssisBrowser 0.2.0");
     print("");
     print("Uso: assisbrowser <arquivo.htdl> [opções]");
     print("");
     print("  --estilo <arquivo.fs>   folha FluxStyle (padrão: <arquivo>.fs ao lado, se existir)");
     print("  --png <saida.png>       desenha a janela do navegador num PNG");
     print("  --ppm <saida.ppm>       o mesmo, em PPM");
+    print("  --janela                abre a janela do navegador (Linux X11, Windows)");
     print("  --texto                 mostra a página como texto no terminal");
     print("  --largura <px>          largura da janela (padrão 1024)");
     print("  --altura <px>           altura da janela (padrão 768)");
     print("  --rolar <px>            rolagem vertical inicial");
     print("  --zoom <porcentagem>    zoom da página, 50 a 400 (padrão 100)");
+    print("  --fechar-apos <ms>      fecha a janela sozinha (testes e demonstrações)");
+    print("");
+    print("Na janela: rolar com roda, setas, Page Up/Down, Espaço, Home, End;");
+    print("Ctrl+roda, Ctrl++ e Ctrl+- dão zoom, Ctrl+0 volta a 100%; F5 ou Ctrl+R recarrega;");
+    print("clique em link interno (#id) rola até ele; Esc, Ctrl+W ou Ctrl+Q fecham.");
     print("");
     print("Nesta versão só arquivos locais abrem; endereços de rede são recusados.");
 }
@@ -50,11 +61,13 @@ safe fn numero(indice:int,minimo:int,maximo:int):int{
 safe fn ler_opcoes():Opcoes{
     let endereco:int=0;let estilo:int=0;let saida:int=0;let formato:int=0;
     let largura:int=1024;let altura:int=768;let rolagem:int=0;let zoom:int=100;let texto:bool=false;
+    let em_janela:bool=false;let fechar_apos:int=0;
     let i:int=1;
     while(i<arg_count()){
         own a:cli::Argument=cli::argument(i);
-        if(igual(a,utf8("--ajuda")) || igual(a,utf8("--help")) || igual(a,utf8("-h"))){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true);}
+        if(igual(a,utf8("--ajuda")) || igual(a,utf8("--help")) || igual(a,utf8("-h"))){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0);}
         if(igual(a,utf8("--texto"))){texto=true;i++;continue;}
+        if(igual(a,utf8("--janela"))){em_janela=true;i++;continue;}
         if(i+1>=arg_count()){
             if(a.ok && a.size>0 && a.data[0]!='-' && endereco==0){endereco=i;i++;continue;}
             print("assisbrowser: opção incompleta ou desconhecida (use --ajuda)");return new Opcoes();
@@ -65,13 +78,14 @@ safe fn ler_opcoes():Opcoes{
         if(igual(a,utf8("--largura"))){largura=numero(i+1,200,8192);i+=2;if(largura<0){print("assisbrowser: --largura entre 200 e 8192");return new Opcoes();}continue;}
         if(igual(a,utf8("--altura"))){altura=numero(i+1,120,8192);i+=2;if(altura<0){print("assisbrowser: --altura entre 120 e 8192");return new Opcoes();}continue;}
         if(igual(a,utf8("--rolar"))){rolagem=numero(i+1,0,10000000);i+=2;if(rolagem<0){print("assisbrowser: --rolar precisa ser >= 0");return new Opcoes();}continue;}
+        if(igual(a,utf8("--fechar-apos"))){fechar_apos=numero(i+1,1,86400000);i+=2;if(fechar_apos<0){print("assisbrowser: --fechar-apos em milissegundos, maior que 0");return new Opcoes();}continue;}
         if(igual(a,utf8("--zoom"))){zoom=numero(i+1,50,400);i+=2;if(zoom<0){print("assisbrowser: --zoom entre 50 e 400");return new Opcoes();}continue;}
         if(a.ok && a.size>0 && a.data[0]!='-' && endereco==0){endereco=i;i++;continue;}
         print("assisbrowser: opção desconhecida (use --ajuda)");return new Opcoes();
     }
-    if(endereco==0){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true);}
-    if(saida==0){texto=true;}
-    return new Opcoes(true,endereco,estilo,saida,formato,largura,altura,rolagem,zoom,texto,false);
+    if(endereco==0){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0);}
+    if(saida==0 && !em_janela){texto=true;}
+    return new Opcoes(true,endereco,estilo,saida,formato,largura,altura,rolagem,zoom,texto,false,em_janela,fechar_apos);
 }
 
 /// Explica o erro da aba no terminal e, se houver tela, numa página de erro.
@@ -124,6 +138,76 @@ safe fn mostrar_texto(borrow guia:aba::Aba):void{
     }
 }
 
+/// Desenha a janela inteira (moldura + página ou página de erro) na tela.
+safe fn desenhar(borrow guia:aba::Aba,borrow mut tela:raster::Tela,borrow url:slice<byte>,codigo:int):void{
+    val area:raster::Area=interface::conteudo(tela.largura(),tela.altura());val m:int=interface::MARGEM;
+    tela.limpar(0xffffffff);
+    if(codigo==aba::OK){
+        interface::desenhar(tela,guia.titulo(),url,aba::local(url),false);
+        pintor::pintar(guia.quadro(),tela,area.x+m,area.y+m,area);
+    }else{
+        interface::desenhar(tela,utf8("Erro"),url,aba::local(url),codigo==aba::REDE_DESLIGADA);
+        explicar(guia,tela,true);
+    }
+}
+
+/// Modo interativo: abre a janela, desenha e reage a teclado, mouse e roda.
+safe fn navegar(o:Opcoes,borrow url:slice<byte>,borrow estilo:slice<byte>):int{
+    if(!janela::disponivel()){print("assisbrowser: janela nativa ainda não existe neste sistema; use --png ou --texto");return 4;}
+    own j:janela::Janela=new janela::Janela(o.largura,o.altura,utf8("AssisBrowser"));
+    if(!j.is_open()){print("assisbrowser: não consegui abrir a janela, código",j.erro());return 4;}
+    let e:controle::Estado=controle::inicial(o.largura,o.altura,o.rolagem,o.zoom);
+    val m:int=interface::MARGEM;
+    own guia:aba::Aba=new aba::Aba();
+    let area:raster::Area=interface::conteudo(e.largura,e.altura);
+    let codigo:int=guia.abrir(url,estilo,raster::maior(80,area.largura-2*m),raster::maior(40,area.altura-2*m),e.rolagem,e.zoom*65536/100);
+    own tela:raster::Tela=new raster::Tela(e.largura,e.altura);
+    val prazo:time::Deadline=time::after(o.fechar_apos);
+    let feito:bool=false;let titulo_posto:bool=false;
+    while(!feito){
+        if(e.recarregar){
+            area=interface::conteudo(e.largura,e.altura);
+            codigo=guia.abrir(url,estilo,raster::maior(80,area.largura-2*m),raster::maior(40,area.altura-2*m),e.rolagem,e.zoom*65536/100);
+        }else if(e.diagramar && guia.is_open()){
+            area=interface::conteudo(e.largura,e.altura);
+            codigo=guia.diagramar(raster::maior(80,area.largura-2*m),raster::maior(40,area.altura-2*m),e.rolagem,e.zoom*65536/100);
+            // Depois de zoom ou janela nova, a rolagem pode ter passado do fim.
+            if(codigo==aba::OK && e.rolagem>guia.quadro().max_scroll()){
+                e=new controle::Estado(guia.quadro().max_scroll(),e.zoom,e.largura,e.altura,false,false,true,true);
+                codigo=guia.diagramar(raster::maior(80,area.largura-2*m),raster::maior(40,area.altura-2*m),e.rolagem,e.zoom*65536/100);
+            }
+        }
+        if(e.apresentar){
+            if(tela.largura()!=e.largura || tela.altura()!=e.altura){tela.redimensionar(e.largura,e.altura);}
+            if(tela.is_open()){desenhar(guia,tela,url,codigo);j.apresentar(tela);}
+            if(e.recarregar || !titulo_posto){
+                own nome:binary::Buffer=new binary::Buffer();
+                if(codigo==aba::OK){nome.append(guia.titulo());nome.append(utf8(" — "));}
+                nome.append(utf8("AssisBrowser"));j.titulo(nome.as_slice());titulo_posto=true;
+            }
+        }
+        if(o.fechar_apos>0 && time::remaining(prazo)<=0){feito=true;break;}
+        val ev:janela::Evento=j.esperar(50);
+        if(ev.tipo==janela::NADA){e=new controle::Estado(e.rolagem,e.zoom,e.largura,e.altura,false,false,false,false);continue;}
+        let maximo:int=0;if(codigo==aba::OK){maximo=guia.quadro().max_scroll();}
+        if(ev.tipo==janela::CLIQUE && ev.c==1 && codigo==aba::OK){
+            val destino:int=guia.rolagem_do_link(ev.a-area.x-m,ev.b-area.y-m);
+            if(destino>=0){e=new controle::Estado(raster::menor(destino,maximo),e.zoom,e.largura,e.altura,false,false,true,true);continue;}
+        }
+        e=controle::aplicar(e,ev.tipo,ev.a,ev.b,area.altura-2*m,maximo);
+        if(e.sair){feito=true;}
+    }
+    j.fechar();
+    // Com --png/--ppm, grava como a janela estava ao fechar (útil em testes).
+    if(o.saida!=0 && tela.is_open()){
+        own imagem:binary::Buffer=new binary::Buffer();
+        if(o.formato==1){tela.png(imagem);}else{tela.ppm(imagem);}
+        own saida:cli::Argument=cli::argument(o.saida);
+        if(!fs::write_binary(slice_of(saida.data,0,saida.size),imagem.as_slice())){print("assisbrowser: não consegui gravar a imagem");return 5;}
+    }
+    return 0;
+}
+
 safe fn main():int{
     val o:Opcoes=ler_opcoes();
     if(!o.valido){return 2;}
@@ -132,6 +216,7 @@ safe fn main():int{
     own estilo:cli::Argument=cli::argument(o.estilo);
     let estilo_bytes:int=estilo.size;if(o.estilo==0 || !estilo.ok){estilo_bytes=0;}
     borrow url:slice<byte>=slice_of(endereco.data,0,endereco.size);
+    if(o.janela){return navegar(o,url,slice_of(estilo.data,0,estilo_bytes));}
     val area:raster::Area=interface::conteudo(o.largura,o.altura);
     val m:int=interface::MARGEM;
     own guia:aba::Aba=new aba::Aba();

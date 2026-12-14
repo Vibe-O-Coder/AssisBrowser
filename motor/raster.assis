@@ -38,6 +38,12 @@ public final class Tela{
         self.largura_px=largura;self.altura_px=altura;self.aberta=true;
         self.limpar(0xffffffff);
     }
+    /// Troca o tamanho (janela redimensionada); o conteúdo volta a branco.
+    fn redimensionar(borrow mut self,largura:int,altura:int):bool{
+        if(largura<1 || altura<1 || largura>8192 || altura>8192){return false;}
+        own novos:*byte=try_alloc<byte>(largura*altura*3);if(novos==null){return false;}
+        self.pixels=move(novos);self.largura_px=largura;self.altura_px=altura;self.limpar(0xffffffff);return true;
+    }
     fn is_open(borrow self):bool{return self.aberta;}
     fn largura(borrow self):int{return self.largura_px;}
     fn altura(borrow self):int{return self.altura_px;}
@@ -112,6 +118,17 @@ public final class Tela{
         if(x<0 || y<0 || x>=self.largura_px || y>=self.altura_px){return -1;}
         val p:int=(y*self.largura_px+x)*3;
         return (int(self.pixels[p])<<16)|(int(self.pixels[p+1])<<8)|int(self.pixels[p+2]);
+    }
+    /// Copia a tela para `destino` em BGRX de 32 bits por pixel, linha a linha
+    /// de cima para baixo: o formato que X11 (TrueColor 24) e Win32 (DIB 32)
+    /// aceitam sem conversão. Devolve false se o destino for pequeno.
+    fn bgrx(borrow self,borrow mut destino:*byte):bool{
+        val n:int=self.largura_px*self.altura_px;if(len(destino)<n*4){return false;}
+        for(let i:int=0;i<n;i++){
+            destino[i*4]=self.pixels[i*3+2];destino[i*4+1]=self.pixels[i*3+1];
+            destino[i*4+2]=self.pixels[i*3];destino[i*4+3]=byte(255);
+        }
+        return true;
     }
     /// Imagem PPM binária (P6), lida por quase todo visualizador.
     fn ppm(borrow self,borrow mut saida:binary::Buffer):void{

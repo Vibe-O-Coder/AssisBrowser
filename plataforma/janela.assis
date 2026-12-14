@@ -1,0 +1,390 @@
+namespace janela;
+import "../motor/raster.assis";
+
+// Janela nativa do AssisBrowser, escrita em AssisScript puro sobre a ABI C
+// do sistema: Xlib no Linux e user32/gdi32 no Windows. O navegador desenha
+// tudo na raster::Tela e a janela só recebe os pixels prontos (BGRX).
+//
+// O estado nativo fica num vetor de inteiros, igual nos dois sistemas:
+//   [0] conexão (Display* no X11, HINSTANCE no Win32)  [1] janela
+//   [2] contexto gráfico (GC no X11)  [3] átomo WM_DELETE_WINDOW (X11)
+//   [4] largura  [5] altura  [6] visual (X11)  [7] profundidade (X11)
+//   [8] aberta (1/0)  [9] descritor do socket X11
+
+public const NADA:int=0;
+public const FECHAR:int=1;
+public const TECLA:int=2;      // a = tecla (ver abaixo), b = modificadores
+public const TEXTO:int=3;      // a = ponto de código digitado
+public const CLIQUE:int=4;     // a = x, b = y, c = botão (1 esquerdo, 2 meio, 3 direito)
+public const SOLTAR:int=5;     // a = x, b = y, c = botão
+public const MOVER:int=6;      // a = x, b = y
+public const RODA:int=7;       // a = passos (positivo = para baixo)
+public const TAMANHO:int=8;    // a = largura, b = altura
+public const EXPOR:int=9;      // a janela precisa ser redesenhada
+
+// Modificadores.
+public const SHIFT:int=1;
+public const CTRL:int=2;
+public const ALT:int=4;
+
+// Teclas: ASCII maiúsculo para letras, dígitos e pontuação; estas para o resto.
+public const ESC:int=27;
+public const ENTER:int=13;
+public const TAB:int=9;
+public const APAGAR:int=8;
+public const ESQUERDA:int=1001;
+public const CIMA:int=1002;
+public const DIREITA:int=1003;
+public const BAIXO:int=1004;
+public const PAGINA_CIMA:int=1005;
+public const PAGINA_BAIXO:int=1006;
+public const INICIO:int=1007;
+public const FIM:int=1008;
+public const F5:int=1009;
+
+public value struct Evento{let tipo:int;let a:int;let b:int;let c:int;}
+
+// ---- auxiliares de memória para estruturas C ----
+safe fn por32(borrow mut m:*byte,em:int,valor:int):void{for(let k:int=0;k<4;k++){m[em+k]=byte((valor>>(8*k))&255);}}
+safe fn por64(borrow mut m:*byte,em:int,valor:int):void{for(let k:int=0;k<8;k++){m[em+k]=byte((valor>>(8*k))&255);}}
+safe fn ler32(borrow m:*byte,em:int):int{
+    let v:int=0;for(let k:int=0;k<4;k++){v|=int(m[em+k])<<(8*k);}
+    if(v>=0x80000000){v-=0x100000000;}return v;
+}
+safe fn ler64(borrow m:*byte,em:int):int{let v:int=0;for(let k:int=0;k<8;k++){v|=int(m[em+k])<<(8*k);}return v;}
+safe fn ler16(borrow m:*byte,em:int):int{let v:int=int(m[em])|(int(m[em+1])<<8);if(v>=0x8000){v-=0x10000;}return v;}
+
+// ======================================================================
+platform("linux"){
+extern("libX11.so.6","unused.dll","XOpenDisplay") fn x_open(nome:u64):u64;
+extern("libX11.so.6","unused.dll","XCloseDisplay") fn x_close(d:u64):i32;
+extern("libX11.so.6","unused.dll","XDefaultScreen") fn x_screen(d:u64):i32;
+extern("libX11.so.6","unused.dll","XRootWindow") fn x_root(d:u64,s:i32):u64;
+extern("libX11.so.6","unused.dll","XDefaultVisual") fn x_visual(d:u64,s:i32):u64;
+extern("libX11.so.6","unused.dll","XDefaultDepth") fn x_depth(d:u64,s:i32):i32;
+extern("libX11.so.6","unused.dll","XDefaultGC") fn x_gc(d:u64,s:i32):u64;
+extern("libX11.so.6","unused.dll","XWhitePixel") fn x_white(d:u64,s:i32):u64;
+extern("libX11.so.6","unused.dll","XCreateSimpleWindow") fn x_create(d:u64,pai:u64,x:i32,y:i32,l:u32,a:u32,borda:u32,cor_borda:u64,fundo:u64):u64;
+extern("libX11.so.6","unused.dll","XStoreName") fn x_store_name(d:u64,w:u64,borrow nome:*byte):i32;
+extern("libX11.so.6","unused.dll","XChangeProperty") fn x_change_property(d:u64,w:u64,prop:u64,tipo:u64,formato:i32,modo:i32,borrow dados:*byte,n:i32):i32;
+extern("libX11.so.6","unused.dll","XInternAtom") fn x_atom(d:u64,borrow nome:*byte,so_existente:i32):u64;
+extern("libX11.so.6","unused.dll","XSetWMProtocols") fn x_protocols(d:u64,w:u64,borrow atomos:*byte,n:i32):i32;
+extern("libX11.so.6","unused.dll","XSelectInput") fn x_select(d:u64,w:u64,mascara:int):i32;
+extern("libX11.so.6","unused.dll","XMapWindow") fn x_map(d:u64,w:u64):i32;
+extern("libX11.so.6","unused.dll","XDestroyWindow") fn x_destroy(d:u64,w:u64):i32;
+extern("libX11.so.6","unused.dll","XPending") fn x_pending(d:u64):i32;
+extern("libX11.so.6","unused.dll","XNextEvent") fn x_next(d:u64,borrow mut ev:*byte):i32;
+extern("libX11.so.6","unused.dll","XLookupString") fn x_lookup(borrow mut ev:*byte,borrow mut texto:*byte,n:i32,borrow mut keysym:*byte,status:u64):i32;
+extern("libX11.so.6","unused.dll","XCreateImage") fn x_image(d:u64,visual:u64,prof:u32,formato:i32,deslocamento:i32,borrow mut dados:*byte,l:u32,a:u32,pad:i32,linha:i32):u64;
+extern("libX11.so.6","unused.dll","XPutImage") fn x_put(d:u64,w:u64,gc:u64,imagem:u64,sx:i32,sy:i32,dx:i32,dy:i32,l:u32,a:u32):i32;
+extern("libX11.so.6","unused.dll","XFree") fn x_free(p:u64):i32;
+extern("libX11.so.6","unused.dll","XFlush") fn x_flush(d:u64):i32;
+extern("libX11.so.6","unused.dll","XConnectionNumber") fn x_fd(d:u64):i32;
+extern("libc.so.6","unused.dll","poll") fn c_poll(borrow mut fds:*byte,n:u64,ms:i32):i32;
+
+safe fn nativo_disponivel():bool{return true;}
+
+safe fn cstr(borrow texto:slice<byte>,borrow mut saida:*byte):void{
+    for(let i:int=0;i<len(texto) && i+1<len(saida);i++){saida[i]=texto[i];saida[i+1]=byte(0);}
+}
+
+safe fn nativo_abrir(largura:int,altura:int,borrow titulo:slice<byte>,borrow mut e:*int):int{
+    unsafe{
+        val d:u64=x_open(u64(0));if(d==u64(0)){return -3;}
+        val s:i32=x_screen(d);
+        val w:u64=x_create(d,x_root(d,s),i32(0),i32(0),u32(largura),u32(altura),u32(0),x_white(d,s),x_white(d,s));
+        if(w==u64(0)){x_close(d);return -4;}
+        own nome:*byte=alloc<byte>(len(titulo)+1);cstr(titulo,nome);
+        x_store_name(d,w,nome);
+        own a1:*byte=alloc<byte>(32);cstr(utf8("_NET_WM_NAME"),a1);own a2:*byte=alloc<byte>(32);cstr(utf8("UTF8_STRING"),a2);
+        x_change_property(d,w,x_atom(d,a1,i32(0)),x_atom(d,a2,i32(0)),i32(8),i32(0),nome,i32(len(titulo)));
+        own a3:*byte=alloc<byte>(32);cstr(utf8("WM_DELETE_WINDOW"),a3);
+        val apagar:u64=x_atom(d,a3,i32(0));
+        own lista:*byte=alloc<byte>(8);por64(lista,0,int(apagar));x_protocols(d,w,lista,i32(1));
+        // KeyPress|ButtonPress|ButtonRelease|PointerMotion|Exposure|StructureNotify
+        x_select(d,w,1|4|8|64|32768|131072);
+        x_map(d,w);x_flush(d);
+        e[0]=int(d);e[1]=int(w);e[2]=int(x_gc(d,s));e[3]=int(apagar);e[4]=largura;e[5]=altura;
+        e[6]=int(x_visual(d,s));e[7]=int(x_depth(d,s));e[8]=1;e[9]=int(x_fd(d));
+    }
+    return 0;
+}
+
+safe fn tecla_x11(keysym:int):int{
+    if(keysym==0xff1b){return ESC;}if(keysym==0xff0d || keysym==0xff8d){return ENTER;}if(keysym==0xff09){return TAB;}
+    if(keysym==0xff08){return APAGAR;}if(keysym==0xff51){return ESQUERDA;}if(keysym==0xff52){return CIMA;}
+    if(keysym==0xff53){return DIREITA;}if(keysym==0xff54){return BAIXO;}if(keysym==0xff55){return PAGINA_CIMA;}
+    if(keysym==0xff56){return PAGINA_BAIXO;}if(keysym==0xff50){return INICIO;}if(keysym==0xff57){return FIM;}
+    if(keysym==0xffc2){return F5;}if(keysym==0xffab){return 43;}if(keysym==0xffad){return 45;}
+    if(keysym>=97 && keysym<=122){return keysym-32;}
+    if(keysym>=32 && keysym<127){return keysym;}
+    return 0;
+}
+
+/// Lê um evento: 1 se `ev` foi preenchido, 0 se o tempo acabou, negativo em erro.
+safe fn nativo_esperar(borrow mut e:*int,ms:int,borrow mut x:*byte,borrow mut ev:*int):int{
+    unsafe{
+        val d:u64=u64(e[0]);
+        if(x_pending(d)==i32(0)){
+            own fd:*byte=alloc<byte>(8);por32(fd,0,e[9]);fd[4]=byte(1);
+            if(c_poll(fd,u64(1),i32(ms))<=i32(0)){return 0;}
+            if(x_pending(d)==i32(0)){return 0;}
+        }
+        x_next(d,x);
+        val tipo:int=ler32(x,0);
+        ev[0]=NADA;ev[1]=0;ev[2]=0;ev[3]=0;
+        if(tipo==2){
+            own texto:*byte=alloc<byte>(8);own simbolo:*byte=alloc<byte>(8);
+            val n:int=int(x_lookup(x,texto,i32(8),simbolo,u64(0)));
+            val estado:int=ler32(x,80);let mods:int=0;
+            if((estado&1)!=0){mods|=SHIFT;}if((estado&4)!=0){mods|=CTRL;}if((estado&8)!=0){mods|=ALT;}
+            val tecla:int=tecla_x11(ler64(simbolo,0));
+            // Texto só sem Ctrl/Alt e para caracteres imprimíveis (Latin-1).
+            if(n==1 && (mods&(CTRL|ALT))==0 && int(texto[0])>=32 && int(texto[0])!=127){ev[0]=TEXTO;ev[1]=int(texto[0]);ev[2]=tecla;ev[3]=mods;return 1;}
+            ev[0]=TECLA;ev[1]=tecla;ev[2]=mods;return 1;
+        }
+        if(tipo==4 || tipo==5){
+            val botao:int=ler32(x,84);
+            if(tipo==4 && (botao==4 || botao==5)){ev[0]=RODA;if(botao==4){ev[1]= -1;}else{ev[1]=1;}return 1;}
+            if(botao>=4){return 1;}
+            if(tipo==4){ev[0]=CLIQUE;}else{ev[0]=SOLTAR;}
+            ev[1]=ler32(x,64);ev[2]=ler32(x,68);ev[3]=botao;
+            if(botao==3){ev[3]=3;}else if(botao==2){ev[3]=2;}return 1;
+        }
+        if(tipo==6){ev[0]=MOVER;ev[1]=ler32(x,64);ev[2]=ler32(x,68);return 1;}
+        if(tipo==12){if(ler32(x,72)==0){ev[0]=EXPOR;}return 1;}
+        if(tipo==22){
+            val l:int=ler32(x,56);val a:int=ler32(x,60);
+            if(l!=e[4] || a!=e[5]){e[4]=l;e[5]=a;ev[0]=TAMANHO;ev[1]=l;ev[2]=a;}return 1;
+        }
+        if(tipo==33 && ler64(x,56)==e[3]){ev[0]=FECHAR;return 1;}
+    }
+    return 1;
+}
+
+safe fn nativo_apresentar(borrow mut e:*int,borrow mut pixels:*byte,largura:int,altura:int):int{
+    unsafe{
+        val d:u64=u64(e[0]);
+        val imagem:u64=x_image(d,u64(e[6]),u32(e[7]),i32(2),i32(0),pixels,u32(largura),u32(altura),i32(32),i32(largura*4));
+        if(imagem==u64(0)){return -4;}
+        x_put(d,u64(e[1]),u64(e[2]),imagem,i32(0),i32(0),i32(0),i32(0),u32(largura),u32(altura));
+        // XFree libera só a estrutura; os pixels continuam sendo da Janela.
+        x_free(imagem);x_flush(d);
+    }
+    return 0;
+}
+
+safe fn nativo_titulo(borrow mut e:*int,borrow titulo:slice<byte>):void{
+    unsafe{
+        val d:u64=u64(e[0]);val w:u64=u64(e[1]);
+        own nome:*byte=alloc<byte>(len(titulo)+1);cstr(titulo,nome);x_store_name(d,w,nome);
+        own a1:*byte=alloc<byte>(32);cstr(utf8("_NET_WM_NAME"),a1);own a2:*byte=alloc<byte>(32);cstr(utf8("UTF8_STRING"),a2);
+        x_change_property(d,w,x_atom(d,a1,i32(0)),x_atom(d,a2,i32(0)),i32(8),i32(0),nome,i32(len(titulo)));x_flush(d);
+    }
+}
+
+safe fn nativo_fechar(borrow mut e:*int):void{
+    if(e[8]==0){return;}e[8]=0;
+    unsafe{val d:u64=u64(e[0]);x_destroy(d,u64(e[1]));x_close(d);}
+}
+}
+
+// ======================================================================
+platform("windows-x64"){
+extern("unused.so","kernel32.dll","GetModuleHandleW") fn w_module(nome:u64):u64;
+extern("unused.so","kernel32.dll","GetProcAddress") fn w_proc(modulo:u64,borrow nome:*byte):u64;
+extern("unused.so","kernel32.dll","GetModuleHandleW") fn w_module_nome(borrow nome:*byte):u64;
+extern("unused.so","kernel32.dll","lstrcpyW") fn w_copiar(borrow mut destino:*byte,borrow origem:*byte):u64;
+extern("unused.so","user32.dll","SetProcessDPIAware") fn w_dpi():i32;
+extern("unused.so","user32.dll","LoadCursorW") fn w_cursor(inst:u64,id:u64):u64;
+extern("unused.so","user32.dll","RegisterClassExW") fn w_register(borrow classe:*byte):u32;
+extern("unused.so","user32.dll","AdjustWindowRect") fn w_adjust(borrow mut r:*byte,estilo:u32,menu:i32):i32;
+extern("unused.so","user32.dll","CreateWindowExW") fn w_create(ex:u32,borrow classe:*byte,borrow titulo:*byte,estilo:u32,x:i32,y:i32,l:i32,a:i32,pai:u64,menu:u64,inst:u64,param:u64):u64;
+extern("unused.so","user32.dll","ShowWindow") fn w_show(h:u64,modo:i32):i32;
+extern("unused.so","user32.dll","UpdateWindow") fn w_update(h:u64):i32;
+extern("unused.so","user32.dll","IsWindow") fn w_is_window(h:u64):i32;
+extern("unused.so","user32.dll","DestroyWindow") fn w_destroy(h:u64):i32;
+extern("unused.so","user32.dll","PeekMessageW") fn w_peek(borrow mut msg:*byte,h:u64,de:u32,ate:u32,remover:u32):i32;
+extern("unused.so","user32.dll","TranslateMessage") fn w_translate(borrow msg:*byte):i32;
+extern("unused.so","user32.dll","DispatchMessageW") fn w_dispatch(borrow msg:*byte):i64;
+extern("unused.so","user32.dll","MsgWaitForMultipleObjects") fn w_wait(n:u32,handles:u64,todos:i32,ms:u32,mascara:u32):u32;
+extern("unused.so","user32.dll","GetClientRect") fn w_client(h:u64,borrow mut r:*byte):i32;
+extern("unused.so","user32.dll","GetKeyState") fn w_key_state(tecla:i32):i32;
+extern("unused.so","user32.dll","GetDC") fn w_get_dc(h:u64):u64;
+extern("unused.so","user32.dll","ReleaseDC") fn w_release_dc(h:u64,dc:u64):i32;
+extern("unused.so","user32.dll","SetWindowTextW") fn w_set_title(h:u64,borrow titulo:*byte):i32;
+extern("unused.so","gdi32.dll","SetDIBitsToDevice") fn w_dib(dc:u64,x:i32,y:i32,l:u32,a:u32,sx:i32,sy:i32,inicio:u32,linhas:u32,borrow bits:*byte,borrow info:*byte,uso:u32):i32;
+
+safe fn nativo_disponivel():bool{return true;}
+
+/// UTF-8 -> UTF-16LE com NUL final (só o plano básico; o resto vira U+FFFD).
+safe fn largo(borrow texto:slice<byte>,borrow mut saida:*byte):void{
+    let i:int=0;let o:int=0;
+    while(i<len(texto) && o+4<=len(saida)){
+        val b:int=int(texto[i]);let c:int=b;let n:int=1;
+        if(b>=0xf0){c=0xfffd;n=4;}else if(b>=0xe0){c=b&15;n=3;}else if(b>=0xc0){c=b&31;n=2;}
+        if(b<0xf0){for(let k:int=1;k<n && i+k<len(texto);k++){c=(c<<6)|(int(texto[i+k])&63);}}
+        saida[o]=byte(c&255);saida[o+1]=byte((c>>8)&255);o+=2;i+=n;
+    }
+    saida[o]=byte(0);saida[o+1]=byte(0);
+}
+
+safe fn nativo_abrir(largura:int,altura:int,borrow titulo:slice<byte>,borrow mut e:*int):int{
+    unsafe{
+        w_dpi();
+        val inst:u64=w_module(u64(0));
+        own u32nome:*byte=alloc<byte>(32);largo(utf8("user32.dll"),u32nome);
+        own simbolo:*byte=alloc<byte>(16);
+        borrow nome_proc:slice<byte>=utf8("DefWindowProcW");
+        for(let i:int=0;i<len(nome_proc);i++){simbolo[i]=nome_proc[i];}simbolo[len(nome_proc)]=byte(0);
+        // A janela usa o procedimento padrão do Windows: toda entrada chega
+        // pela fila (PeekMessage), sem callback de C para AssisScript.
+        val procedimento:u64=w_proc(w_module_nome(u32nome),simbolo);
+        if(procedimento==u64(0)){return -3;}
+        own classe_nome:*byte=alloc<byte>(64);largo(utf8("AssisBrowserJanela"),classe_nome);
+        own classe:*byte=alloc<byte>(80);
+        por32(classe,0,80);por32(classe,4,3);por64(classe,8,int(procedimento));por64(classe,24,int(inst));
+        por64(classe,40,int(w_cursor(u64(0),u64(32512))));por64(classe,48,6);// COLOR_WINDOW+1
+        // lpszClassName é um ponteiro: lstrcpyW devolve o endereço do destino,
+        // que vive até o fim desta função (o registro copia o nome).
+        own copia:*byte=alloc<byte>(64);
+        por64(classe,64,int(w_copiar(copia,classe_nome)));
+        if(int(w_register(classe))==0){return -6;}
+        own r:*byte=alloc<byte>(16);por32(r,8,largura);por32(r,12,altura);
+        w_adjust(r,u32(0x00cf0000),i32(0));
+        own t:*byte=alloc<byte>(len(titulo)*2+4);largo(titulo,t);
+        val h:u64=w_create(u32(0),classe_nome,t,u32(0x00cf0000),i32(-2147483648),i32(-2147483648),
+            i32(ler32(r,8)-ler32(r,0)),i32(ler32(r,12)-ler32(r,4)),u64(0),u64(0),inst,u64(0));
+        if(h==u64(0)){return -4;}
+        w_show(h,i32(5));w_update(h);
+        e[0]=int(inst);e[1]=int(h);e[4]=largura;e[5]=altura;e[8]=1;
+    }
+    return 0;
+}
+
+safe fn tecla_win(vk:int):int{
+    if(vk==0x1b){return ESC;}if(vk==0x0d){return ENTER;}if(vk==0x09){return TAB;}if(vk==0x08){return APAGAR;}
+    if(vk==0x25){return ESQUERDA;}if(vk==0x26){return CIMA;}if(vk==0x27){return DIREITA;}if(vk==0x28){return BAIXO;}
+    if(vk==0x21){return PAGINA_CIMA;}if(vk==0x22){return PAGINA_BAIXO;}if(vk==0x24){return INICIO;}if(vk==0x23){return FIM;}
+    if(vk==0x74){return F5;}if(vk==0xbb || vk==0x6b){return 43;}if(vk==0xbd || vk==0x6d){return 45;}
+    if((vk>=0x30 && vk<=0x39) || (vk>=0x41 && vk<=0x5a)){return vk;}
+    return 0;
+}
+
+safe fn nativo_esperar(borrow mut e:*int,ms:int,borrow mut m:*byte,borrow mut ev:*int):int{
+    ev[0]=NADA;ev[1]=0;ev[2]=0;ev[3]=0;
+    unsafe{
+        val h:u64=u64(e[1]);
+        if(w_is_window(h)==i32(0)){e[8]=0;ev[0]=FECHAR;return 1;}
+        if(w_peek(m,u64(0),u32(0),u32(0),u32(1))==i32(0)){
+            w_wait(u32(0),u64(0),i32(0),u32(ms),u32(0x04ff));
+            if(w_peek(m,u64(0),u32(0),u32(0),u32(1))==i32(0)){return 0;}
+        }
+        val mensagem:int=ler32(m,8);val wp:int=ler64(m,16);val lp:int=ler64(m,24);
+        w_translate(m);w_dispatch(m);
+        if(w_is_window(h)==i32(0)){e[8]=0;ev[0]=FECHAR;return 1;}
+        own r:*byte=alloc<byte>(16);w_client(h,r);
+        val l:int=ler32(r,8);val a:int=ler32(r,12);
+        if(l>0 && a>0 && (l!=e[4] || a!=e[5])){e[4]=l;e[5]=a;ev[0]=TAMANHO;ev[1]=l;ev[2]=a;return 1;}
+        let mods:int=0;
+        if(int(w_key_state(i32(0x10)))<0){mods|=SHIFT;}if(int(w_key_state(i32(0x11)))<0){mods|=CTRL;}if(int(w_key_state(i32(0x12)))<0){mods|=ALT;}
+        if(mensagem==0x100 || mensagem==0x104){
+            val tecla:int=tecla_win(wp);
+            // Letras e dígitos sem Ctrl/Alt chegam como WM_CHAR.
+            if(tecla>=32 && tecla<127 && (mods&(CTRL|ALT))==0){return 1;}
+            ev[0]=TECLA;ev[1]=tecla;ev[2]=mods;return 1;
+        }
+        if(mensagem==0x102){if(wp>=32 && wp!=127 && (wp<0xd800 || wp>0xdfff)){ev[0]=TEXTO;ev[1]=wp;}return 1;}
+        val x:int=ler16_valor(lp&0xffff);val y:int=ler16_valor((lp>>16)&0xffff);
+        if(mensagem==0x201 || mensagem==0x204 || mensagem==0x207){
+            ev[0]=CLIQUE;ev[1]=x;ev[2]=y;ev[3]=1;if(mensagem==0x204){ev[3]=3;}if(mensagem==0x207){ev[3]=2;}return 1;
+        }
+        if(mensagem==0x202 || mensagem==0x205 || mensagem==0x208){
+            ev[0]=SOLTAR;ev[1]=x;ev[2]=y;ev[3]=1;if(mensagem==0x205){ev[3]=3;}if(mensagem==0x208){ev[3]=2;}return 1;
+        }
+        if(mensagem==0x200){ev[0]=MOVER;ev[1]=x;ev[2]=y;return 1;}
+        if(mensagem==0x20a){val delta:int=ler16_valor((wp>>16)&0xffff);ev[0]=RODA;ev[1]= -delta/120;if(ev[1]==0){ev[1]= -delta/maior_abs(delta);}return 1;}
+        if(mensagem==0x0f){ev[0]=EXPOR;return 1;}
+    }
+    return 1;
+}
+pure fn ler16_valor(v:int):int{if(v>=0x8000){return v-0x10000;}return v;}
+pure fn maior_abs(v:int):int{if(v<0){return -v;}if(v==0){return 1;}return v;}
+
+safe fn nativo_apresentar(borrow mut e:*int,borrow mut pixels:*byte,largura:int,altura:int):int{
+    own info:*byte=alloc<byte>(44);
+    por32(info,0,40);por32(info,4,largura);por32(info,8,-altura);info[12]=byte(1);info[14]=byte(32);
+    unsafe{
+        val h:u64=u64(e[1]);val dc:u64=w_get_dc(h);if(dc==u64(0)){return -6;}
+        val linhas:int=int(w_dib(dc,i32(0),i32(0),u32(largura),u32(altura),i32(0),i32(0),u32(0),u32(altura),pixels,info,u32(0)));
+        w_release_dc(h,dc);
+        if(linhas==0){return -6;}
+    }
+    return 0;
+}
+
+safe fn nativo_titulo(borrow mut e:*int,borrow titulo:slice<byte>):void{
+    own t:*byte=alloc<byte>(len(titulo)*2+4);largo(titulo,t);
+    unsafe{w_set_title(u64(e[1]),t);}
+}
+
+safe fn nativo_fechar(borrow mut e:*int):void{
+    if(e[8]==0){return;}e[8]=0;
+    unsafe{val h:u64=u64(e[1]);if(w_is_window(h)!=i32(0)){w_destroy(h);}}
+}
+}
+
+// ======================================================================
+platform("macos"){
+safe fn nativo_disponivel():bool{return false;}
+safe fn nativo_abrir(largura:int,altura:int,borrow titulo:slice<byte>,borrow mut e:*int):int{return -3;}
+safe fn nativo_esperar(borrow mut e:*int,ms:int,borrow mut x:*byte,borrow mut ev:*int):int{return -3;}
+safe fn nativo_apresentar(borrow mut e:*int,borrow mut pixels:*byte,largura:int,altura:int):int{return -3;}
+safe fn nativo_titulo(borrow mut e:*int,borrow titulo:slice<byte>):void{}
+safe fn nativo_fechar(borrow mut e:*int):void{}
+}
+
+/// Há janela nativa neste sistema (Linux com X11, Windows). macOS ainda não.
+public safe fn disponivel():bool{return nativo_disponivel();}
+
+public final class Janela{
+    private own estado:*int;private own bruto:*byte;private own evento:*int;private own pixels:*byte;
+    private let codigo:int;
+
+    fn init(borrow mut self,largura:int,altura:int,borrow titulo:slice<byte>):void{
+        self.estado=alloc<int>(16);self.bruto=alloc<byte>(256);self.evento=alloc<int>(4);self.pixels=alloc<byte>(0);
+        own e:*int=move(self.estado);self.codigo=nativo_abrir(largura,altura,titulo,e);self.estado=move(e);
+    }
+    fn is_open(borrow self):bool{return self.codigo==0 && self.estado[8]==1;}
+    fn erro(borrow self):int{return self.codigo;}
+    fn largura(borrow self):int{return self.estado[4];}
+    fn altura(borrow self):int{return self.estado[5];}
+
+    /// Espera até `ms` milissegundos (0..1000) por um evento; NADA se nenhum.
+    fn esperar(borrow mut self,ms:int):Evento{
+        if(!self.is_open()){return new Evento(FECHAR,0,0,0);}
+        own e:*int=move(self.estado);own b:*byte=move(self.bruto);own v:*int=move(self.evento);
+        val r:int=nativo_esperar(e,ms,b,v);
+        self.estado=move(e);self.bruto=move(b);self.evento=move(v);
+        if(r<0){self.codigo=r;return new Evento(FECHAR,0,0,0);}
+        if(r==0){return new Evento(NADA,0,0,0);}
+        return new Evento(self.evento[0],self.evento[1],self.evento[2],self.evento[3]);
+    }
+    /// Mostra a tela inteira na janela.
+    fn apresentar(borrow mut self,borrow tela:raster::Tela):int{
+        if(!self.is_open()){return -2;}
+        val n:int=tela.largura()*tela.altura()*4;
+        if(len(self.pixels)!=n){self.pixels=alloc<byte>(n);}
+        own p:*byte=move(self.pixels);tela.bgrx(p);
+        own e:*int=move(self.estado);
+        val r:int=nativo_apresentar(e,p,tela.largura(),tela.altura());
+        self.estado=move(e);self.pixels=move(p);return r;
+    }
+    /// Título da janela (UTF-8).
+    fn titulo(borrow mut self,borrow texto:slice<byte>):void{
+        if(!self.is_open()){return;}own e:*int=move(self.estado);nativo_titulo(e,texto);self.estado=move(e);
+    }
+    /// Feche sempre ao terminar. (Um drop automático impediria mover campos
+    /// dentro dos métodos: lacuna 7 em docs/LACUNAS-ASSISSCRIPT.md.)
+    fn fechar(borrow mut self):void{own e:*int=move(self.estado);nativo_fechar(e);self.estado=move(e);}
+}

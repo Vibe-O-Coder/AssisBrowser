@@ -89,6 +89,15 @@ public final class Aba{
         if(!quadro.is_open()){self.codigo=LAYOUT_FALHOU;self.detalhe=quadro.status();return self.codigo;}
         self.atual=move(quadro);self.codigo=OK;self.aberta=true;return OK;
     }
+    /// Clique na página em (x,y), coordenadas do quadro. Se acertar um link
+    /// interno (href="#id"), devolve a rolagem que mostra o destino; senão -1.
+    fn rolagem_do_link(borrow self,x:int,y:int):int{
+        if(!self.aberta){return -1;}
+        borrow documento:documents::Document=self.loja.active_document();
+        val no:doctree::NodeId=self.atual.hit(documento,self.atual.version(),x,y);
+        if(doctree::absent(no) || htdl::kind(documento.nodes(),no)!=17){return -1;}
+        return self.atual.fragment_scroll(documento,no);
+    }
     fn is_open(borrow self):bool{return self.aberta;}
     fn erro(borrow self):int{return self.codigo;}
     fn erro_detalhe(borrow self):int{return self.detalhe;}

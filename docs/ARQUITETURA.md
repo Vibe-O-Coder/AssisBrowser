@@ -1,6 +1,6 @@
 # Arquitetura do AssisBrowser
 
-Estado em 14/12/2026: esqueleto 0.1.0. Este documento diz como o navegador se
+Estado em 14/12/2026: 0.2.0 (esqueleto + janela nativa). Este documento diz como o navegador se
 organiza, o que já existe e a ordem das próximas etapas.
 
 ## Linguagens que o navegador executa
@@ -31,8 +31,9 @@ motor visual só conhece HTDL.
  motor/pintor         quadro diagramado -> comandos de desenho na tela
  motor/raster         rasterizador por software + fonte bitmap + PNG/PPM
         |
- plataforma           Windows: providers/platform do AssisScript (GDI, MSAA, IME)
-                      Linux/macOS: a fazer (X11/Wayland, Cocoa) sobre a mesma tela
+ plataforma/janela    Linux: Xlib (XPutImage, eventos, XTEST nos testes)
+                      Windows: user32/gdi32 (SetDIBitsToDevice, fila de mensagens)
+                      macOS: a fazer (Cocoa) sobre a mesma tela
 ```
 
 Decisões:
@@ -70,14 +71,17 @@ com cuidado porque os testes e exemplos do AssisScript ainda dependem deles.
 - Fonte bitmap 8x16 ampliada por amostragem: legível, mas serrilhada em
   tamanhos grandes. Precisa de atlas em vários tamanhos ou rasterização de
   contornos.
-- Sem janela, eventos, rolagem interativa, abas múltiplas, histórico.
+- Janela sem acessibilidade (MSAA/AT-SPI), IME, seleção de texto, cursor de
+  mão em links, abas múltiplas ou histórico. O provider Windows do AssisScript
+  tem MSAA e IME prontos; trazê-los é parte da etapa B.
 
 ## Próximas etapas
 
-A. **Janela nativa.** Windows primeiro reaproveitando `std/window` (apresentar
-   a tela inteira como bitmap); depois Linux (X11 via provider em C, como o do
-   Windows) e macOS. Eventos: teclado, mouse, roda, redimensionar, foco.
-   Atalhos estilo Firefox (Ctrl+L, Ctrl+T, Ctrl+W, Ctrl+R, Alt+setas).
+A. **Janela nativa** (feito em 0.2.0 para Linux X11 e Windows, sem DLL em C:
+   o AssisScript chama Xlib e user32/gdi32 direto pela ABI C). A janela
+   apresenta a tela inteira como bitmap; o Windows usa o procedimento padrão
+   e lê tudo da fila de mensagens, sem callback de C para AssisScript.
+   Falta: macOS, Wayland, cursores, foco por Tab, Ctrl+L/T e Alt+setas.
 B. **Motor no repositório próprio.** Mover `page*`, `frame*`, `viewer`,
    `reader`, `window` e `providers/` do AssisScript para cá, mantendo cópia
    sincronizada lá até os testes de lá migrarem (mesmo modelo de HTDL/FS/SSC).
