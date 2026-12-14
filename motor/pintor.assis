@@ -52,12 +52,36 @@ public safe fn pintar(borrow frame:pageframe::Frame,borrow mut tela:raster::Tela
         for(let j:int=0;j<frame.run_count();j++){
             val r:pageframe::Run=frame.run(j);if(r.box!=i){continue;}
             val y:int=r.bounds.y+dy+(r.bounds.height-px)/2;
-            // Links: sublinhado na cor do texto.
-            // O texto termina antes da quebra forçada (byte 10), que não se desenha.
-            tela.texto(frame.run_text(j),r.bounds.x+dx,y,px,tinta,conteudo,negrito);comandos++;
-            if(b.kind==17){tela.retangulo(new raster::Area(r.bounds.x+dx,y+px-1,r.bounds.width,1),conteudo,tinta);}
+            val primeiro:int=frame.run_first_piece(j);
+            if(primeiro<0){
+                // O texto termina antes da quebra forçada (byte 10), que não se desenha.
+                tela.texto(frame.run_text(j),r.bounds.x+dx,y,px,tinta,conteudo,negrito);comandos++;
+                // Links: sublinhado na cor do texto.
+                if(b.kind==17){tela.retangulo(new raster::Area(r.bounds.x+dx,y+px-1,r.bounds.width,1),conteudo,tinta);}
+                continue;
+            }
+            // Linha com trechos em linha (strong, emphasis, code, links): um pedaço por estilo.
+            for(let k:int=primeiro;k<frame.piece_count() && frame.piece(k).run==j;k++){
+                comandos+=trecho(frame,k,b,tela,dx,dy,y,px,tinta,conteudo,negrito);
+            }
         }
     }
+    return comandos;
+}
+
+/// Desenha um pedaço de linha com o próprio estilo; devolve os comandos emitidos.
+safe fn trecho(borrow frame:pageframe::Frame,k:int,b:pageframe::Box,borrow mut tela:raster::Tela,dx:int,dy:int,y:int,px:int,
+        tinta_caixa:int,conteudo:raster::Area,negrito_caixa:bool):int{
+    val q:pageframe::Piece=frame.piece(k);val area:pageframe::Rect=frame.piece_bounds(k);
+    let comandos:int=0;
+    if(q.background!=0 && (pagepresent_alpha(q.background,b.opacity)&255)!=0){
+        tela.retangulo(new raster::Area(area.x+dx,area.y+dy,area.width,area.height),conteudo,pagepresent_alpha(q.background,b.opacity));comandos++;
+    }
+    let tinta:int=tinta_caixa;if(q.foreground!=0){tinta=pagepresent_alpha(q.foreground,b.opacity);}
+    let negrito:bool=negrito_caixa;if(q.weight!=0){negrito=pageframe::pixels(q.weight)>=600;}
+    val italico:bool=(q.flags&pageframe::INLINE_ITALIC)!=0;
+    tela.texto_estilo(frame.piece_text(k),area.x+dx,y,px,tinta,conteudo,negrito,italico);comandos++;
+    if((q.flags&pageframe::INLINE_LINK)!=0){tela.retangulo(new raster::Area(area.x+dx,y+px-1,area.width,1),conteudo,tinta);comandos++;}
     return comandos;
 }
 

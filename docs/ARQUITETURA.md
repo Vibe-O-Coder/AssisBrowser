@@ -66,9 +66,11 @@ daqui.
 
 - Layout do `pageframe`: até 256 caixas e 256 nós estilizados por página,
   sem `paint.radius` e sem as propriedades 16..26 do FluxStyle 0.2.
-- Elementos em linha do HTDL 0.2 (`emphasis`, `strong`, `code`, `span`,
-  links dentro de parágrafo) viram texto corrido do bloco: ainda não há
-  trechos com estilo próprio dentro de uma linha.
+- Trechos em linha (`emphasis`, `strong`, `code`, `span` e links dentro de
+  parágrafo) têm estilo próprio, mas só aceitam `paint.background`,
+  `paint.text` e `text.weight` na folha; tamanho de texto, margens ou
+  layout num trecho são recusados (203). Links em linha respondem ao clique,
+  mas ainda não entram na ordem de foco do Tab.
 - Tabela simples: colunas de largura igual (com `columns` para juntar
   células), sem largura pelo conteúdo.
 - Fonte bitmap 8x16 ampliada por amostragem: legível, mas serrilhada em
@@ -89,7 +91,11 @@ B. **Motor no repositório próprio** (feito em 0.2.0): `std/` com 22 módulos;
    `providers/` (MSAA, IME do Windows) continua no AssisScript por enquanto.
 C. **HTDL 0.2 no layout** (feito em 0.2.0 para blocos): citação, código
    pré-formatado, tabela, figura, detalhes, seleção, área de texto,
-   separador e quebra de linha. Falta: trechos em linha com estilo.
+   separador e quebra de linha. Trechos em linha com estilo: o `pageframe`
+   guarda cada trecho (`TextSpan`) e divide as linhas em pedaços de estilo
+   único (`Piece`, com posição relativa à linha); o pintor desenha negrito,
+   itálico sintético, fundo do `code` e link sublinhado, e `hit` acha links
+   em linha.
 D. **Folha padrão do navegador** (feito em 0.2.0): `motor/padrao.fs` em
    FluxStyle 0.2, avaliada como programa separado; o valor do autor vence
    quando ele define a propriedade (doc 14 §3). Falta: temas claro, escuro e

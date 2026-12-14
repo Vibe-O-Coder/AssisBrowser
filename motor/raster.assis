@@ -85,17 +85,33 @@ public final class Tela{
         }}
         return nivel;
     }
-    private fn glifo(borrow mut self,codigo:int,x0:int,y0:int,tamanho:int,cor:int,recorte:Area,negrito:bool):void{
+    private fn glifo(borrow mut self,codigo:int,x0:int,y0:int,tamanho:int,cor:int,recorte:Area,negrito:bool,italico:bool):void{
+        if(italico){
+            // Itálico sintético: cada faixa de linhas desliza para a direita conforme sobe
+            // (inclinação de ~1/5, como as fontes oblíquas).
+            val faixas:int=maior(1,tamanho/4);
+            for(let f:int=0;f<faixas;f++){
+                val topo:int=y0+f*tamanho/faixas;val fim:int=y0+(f+1)*tamanho/faixas;
+                val desvio:int=(tamanho-(topo-y0+fim-y0)/2)/5;
+                self.glifo_faixa(codigo,x0,y0,tamanho,cor,cortar(recorte,new Area(x0-tamanho,topo,3*tamanho,fim-topo)),negrito,desvio);
+            }
+            return;
+        }
+        self.glifo_faixa(codigo,x0,y0,tamanho,cor,recorte,negrito,0);
+    }
+    private fn glifo_faixa(borrow mut self,codigo:int,x0:int,y0:int,tamanho:int,cor:int,recorte:Area,negrito:bool,desvio:int):void{
         val base:int=fonte::indice(codigo)*fonte::LARGURA*fonte::ALTURA;
-        val w:int=avanco(tamanho);val r:Area=cortar(cortar(new Area(x0,y0,w+1,tamanho),recorte),self.inteira());
+        val w:int=avanco(tamanho);
+        val r:Area=cortar(cortar(new Area(x0+desvio,y0,w+1,tamanho),recorte),self.inteira());
         for(let y:int=r.y;y<r.y+r.altura;y++){
             val gy0:int=(y-y0)*fonte::ALTURA/tamanho;val gy1:int=maior(gy0+1,(y-y0+1)*fonte::ALTURA/tamanho);
             for(let x:int=r.x;x<r.x+r.largura;x++){
-                val gx0:int=(x-x0)*fonte::LARGURA/w;val gx1:int=maior(gx0+1,(x-x0+1)*fonte::LARGURA/w);
+                val gx:int=x-desvio;
+                val gx0:int=(gx-x0)*fonte::LARGURA/w;val gx1:int=maior(gx0+1,(gx-x0+1)*fonte::LARGURA/w);
                 let nivel:int=self.amostra(base,gx0,gx1,gy0,gy1);
-                if(negrito && x>x0){
-                    val bx0:int=(x-1-x0)*fonte::LARGURA/w;
-                    nivel=maior(nivel,self.amostra(base,bx0,maior(bx0+1,(x-x0)*fonte::LARGURA/w),gy0,gy1));
+                if(negrito && gx>x0){
+                    val bx0:int=(gx-1-x0)*fonte::LARGURA/w;
+                    nivel=maior(nivel,self.amostra(base,bx0,maior(bx0+1,(gx-x0)*fonte::LARGURA/w),gy0,gy1));
                 }
                 if(nivel>0){self.misturar(x,y,cor,nivel*85);}
             }
@@ -103,13 +119,17 @@ public final class Tela{
     }
     /// Escreve texto UTF-8 numa linha a partir de (x,y); devolve a largura usada.
     fn texto(borrow mut self,borrow conteudo:slice<byte>,x:int,y:int,tamanho:int,cor:int,recorte:Area,negrito:bool):int{
+        return self.texto_estilo(conteudo,x,y,tamanho,cor,recorte,negrito,false);
+    }
+    /// Como texto, com itálico opcional (inclinado, mesma largura de avanço).
+    fn texto_estilo(borrow mut self,borrow conteudo:slice<byte>,x:int,y:int,tamanho:int,cor:int,recorte:Area,negrito:bool,italico:bool):int{
         if(tamanho<4){return 0;}
         let cx:int=x;let i:int=0;
         while(i<len(conteudo)){
             val b:int=int(conteudo[i]);let codigo:int=b;let n:int=1;
             if(b>=0xf0){codigo=b&7;n=4;}else if(b>=0xe0){codigo=b&15;n=3;}else if(b>=0xc0){codigo=b&31;n=2;}
             for(let k:int=1;k<n && i+k<len(conteudo);k++){codigo=(codigo<<6)|(int(conteudo[i+k])&63);}
-            self.glifo(codigo,cx,y,tamanho,cor,recorte,negrito);cx+=avanco(tamanho);i+=n;
+            self.glifo(codigo,cx,y,tamanho,cor,recorte,negrito,italico);cx+=avanco(tamanho);i+=n;
         }
         return cx-x;
     }
