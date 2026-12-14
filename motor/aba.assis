@@ -5,6 +5,7 @@ import "std/binary.assis";
 import "std/str.assis";
 import "pintor.assis";
 import "padrao.assis";
+import "navegacao.assis";
 
 // Uma aba: documento HTDL, folha FluxStyle e o quadro diagramado.
 // Nesta etapa só abre arquivos locais. Endereços de rede são recusados de
@@ -93,14 +94,24 @@ public final class Aba{
         if(!quadro.is_open()){self.codigo=LAYOUT_FALHOU;self.detalhe=quadro.status();return self.codigo;}
         self.atual=move(quadro);self.codigo=OK;self.aberta=true;return OK;
     }
-    /// Clique na página em (x,y), coordenadas do quadro. Se acertar um link
-    /// interno (href="#id"), devolve a rolagem que mostra o destino; senão -1.
-    fn rolagem_do_link(borrow self,x:int,y:int):int{
+    /// Clique na página em (x,y), coordenadas do quadro. Se acertar um link,
+    /// copia o href dele para `href` e devolve true.
+    fn link_em(borrow self,x:int,y:int,borrow mut href:binary::Buffer):bool{
+        href.clear();if(!self.aberta){return false;}
+        borrow documento:documents::Document=self.loja.active_document();borrow arvore:doctree::Tree=documento.nodes();
+        let no:doctree::NodeId=self.atual.hit(documento,self.atual.version(),x,y);
+        // O acerto pode cair no texto dentro do link: sobe até achar o link.
+        for(let passos:int=0;passos<4 && !doctree::absent(no) && htdl::kind(arvore,no)!=17;passos++){no=arvore.parent(no);}
+        if(doctree::absent(no) || htdl::kind(arvore,no)!=17){return false;}
+        val valor:doctree::NodeId=htdl::attribute(arvore,no,15);if(doctree::absent(valor)){return false;}
+        val n:int=htdl::value_size(arvore,valor);if(n<=0 || n>navegacao::LIMITE_ENDERECO){return false;}
+        for(let i:int=0;i<n;i++){href.push(htdl::value_byte(arvore,valor,i));}
+        return true;
+    }
+    /// Rolagem que mostra o elemento com este id, ou -1.
+    fn rolagem_do_id(borrow self,borrow id:slice<byte>):int{
         if(!self.aberta){return -1;}
-        borrow documento:documents::Document=self.loja.active_document();
-        val no:doctree::NodeId=self.atual.hit(documento,self.atual.version(),x,y);
-        if(doctree::absent(no) || htdl::kind(documento.nodes(),no)!=17){return -1;}
-        return self.atual.fragment_scroll(documento,no);
+        return self.atual.id_scroll(self.loja.active_document(),id);
     }
     fn is_open(borrow self):bool{return self.aberta;}
     fn erro(borrow self):int{return self.codigo;}

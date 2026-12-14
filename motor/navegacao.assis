@@ -1,0 +1,122 @@
+namespace navegacao;
+import "std/binary.assis";
+import "std/str.assis";
+
+// Endereços, histórico e edição da barra de endereço. Nada aqui lê arquivo
+// ou desenha: tudo é testável sem tela (tests/teste-navegacao.assis).
+
+public const INVALIDO:int=0;
+public const FRAGMENTO:int=1;   // "#id" na mesma página
+public const PAGINA:int=2;      // outra página local
+public const REDE:int=3;        // esquema de rede (https://...), recusado nesta versão
+
+public const LIMITE_HISTORICO:int=50;
+public const LIMITE_ENDERECO:int=4096;
+
+/// Tem esquema de rede ("algo://" que não é file://)?
+public safe fn de_rede(borrow endereco:slice<byte>):bool{
+    if(str::starts_with(endereco,utf8("file://"))){return false;}
+    for(let i:int=0;i+2<len(endereco);i++){
+        val c:byte=endereco[i];
+        if(c=='/' || c=='#'){return false;}
+        if(c==':' && endereco[i+1]=='/' && endereco[i+2]=='/'){return true;}
+    }
+    return false;
+}
+
+/// Junta `parte` ao fim de `saida` normalizando "." e "..".
+safe fn juntar(borrow mut saida:binary::Buffer,borrow parte:slice<byte>):void{
+    let i:int=0;
+    while(i<len(parte)){
+        let fim:int=i;while(fim<len(parte) && parte[fim]!='/'){fim++;}
+        val n:int=fim-i;
+        if(n==0 || (n==1 && parte[i]=='.')){}
+        else if(n==2 && parte[i]=='.' && parte[i+1]=='.'){
+            // Sobe um nível se houver um segmento comum para tirar.
+            let t:int=saida.size();if(t>0 && saida.get(t-1)=='/'){t--;}
+            let c:int=t;while(c>0 && saida.get(c-1)!='/'){c--;}
+            val segmento_pai:bool=t-c==2 && saida.get(c)=='.' && saida.get(c+1)=='.';
+            if(t>c && !segmento_pai){saida.truncate(c);}
+            else if((t==0 && saida.size()==0) || segmento_pai){saida.append(utf8("../"));}
+        }else{
+            saida.append(slice_of(parte,i,n));
+            if(fim<len(parte)){saida.push(byte('/'));}
+        }
+        i=fim+1;
+    }
+}
+
+/// Resolve um href a partir do endereço da página atual. Para PAGINA, `saida`
+/// recebe o caminho local normalizado; `fragmento` recebe o que vem depois de '#'.
+public safe fn resolver(borrow base:slice<byte>,borrow href:slice<byte>,borrow mut saida:binary::Buffer,borrow mut fragmento:binary::Buffer):int{
+    saida.clear();fragmento.clear();
+    if(len(href)==0 || len(href)>LIMITE_ENDERECO){return INVALIDO;}
+    let cerquilha:int=0;while(cerquilha<len(href) && href[cerquilha]!='#'){cerquilha++;}
+    if(cerquilha<len(href)){fragmento.append(slice_of(href,cerquilha+1,len(href)-cerquilha-1));}
+    if(cerquilha==0){if(fragmento.size()==0){return INVALIDO;}return FRAGMENTO;}
+    borrow alvo:slice<byte>=slice_of(href,0,cerquilha);
+    if(de_rede(alvo)){saida.append(alvo);return REDE;}
+    let inicio:int=0;if(str::starts_with(alvo,utf8("file://"))){inicio=7;}
+    borrow caminho:slice<byte>=slice_of(alvo,inicio,len(alvo)-inicio);
+    if(len(caminho)>0 && caminho[0]=='/'){saida.push(byte('/'));juntar(saida,caminho);return PAGINA;}
+    // Relativo: a pasta da página atual.
+    let b:int=0;if(str::starts_with(base,utf8("file://"))){b=7;}
+    let barra:int=len(base);while(barra>b && base[barra-1]!='/'){barra--;}
+    if(barra>b && base[b]=='/'){saida.push(byte('/'));}
+    juntar(saida,slice_of(base,b,barra-b));
+    if(saida.size()>0 && saida.get(saida.size()-1)!='/'){saida.push(byte('/'));}
+    juntar(saida,caminho);
+    if(saida.size()==0){return INVALIDO;}
+    return PAGINA;
+}
+
+/// Acrescenta o ponto de código `c` em UTF-8.
+public safe fn acrescentar(borrow mut texto:binary::Buffer,c:int):void{
+    if(texto.size()>=LIMITE_ENDERECO){return;}
+    if(c<0x80){texto.push(byte(c));}
+    else if(c<0x800){texto.push(byte(0xc0|(c>>6)));texto.push(byte(0x80|(c&63)));}
+    else if(c<0x10000){texto.push(byte(0xe0|(c>>12)));texto.push(byte(0x80|((c>>6)&63)));texto.push(byte(0x80|(c&63)));}
+    else{texto.push(byte(0xf0|(c>>18)));texto.push(byte(0x80|((c>>12)&63)));texto.push(byte(0x80|((c>>6)&63)));texto.push(byte(0x80|(c&63)));}
+}
+/// Apaga o último ponto de código (Backspace).
+public safe fn apagar(borrow mut texto:binary::Buffer):void{
+    let n:int=texto.size();if(n==0){return;}
+    n--;while(n>0 && (int(texto.get(n))&0xc0)==0x80){n--;}
+    texto.truncate(n);
+}
+
+/// Histórico de uma aba: endereços separados por byte 0, com a posição atual.
+/// Visitar depois de voltar descarta o que estava à frente, como no Firefox.
+public final class Historico{
+    private own entradas:binary::Buffer;private let total:int;private let atual:int;
+    fn init(borrow mut self):void{self.entradas=new binary::Buffer();self.total=0;self.atual= -1;}
+
+    private fn inicio(borrow self,indice:int):int{
+        let p:int=0;let i:int=0;
+        while(i<indice){if(self.entradas.get(p)==byte(0)){i++;}p++;}
+        return p;
+    }
+    fn visitar(borrow mut self,borrow endereco:slice<byte>):void{
+        if(len(endereco)==0 || len(endereco)>LIMITE_ENDERECO){return;}
+        if(self.atual>=0 && str::equals(self.endereco(),endereco)){return;}
+        self.entradas.truncate(self.inicio(self.atual+1));self.total=self.atual+1;
+        if(self.total>=LIMITE_HISTORICO){
+            own resto:binary::Buffer=new binary::Buffer();val corte:int=self.inicio(1);
+            resto.append(self.entradas.range(corte,self.entradas.size()-corte));
+            self.entradas=move(resto);self.total--;
+        }
+        self.entradas.append(endereco);self.entradas.push(byte(0));
+        self.atual=self.total;self.total++;
+    }
+    fn pode_voltar(borrow self):bool{return self.atual>0;}
+    fn pode_avancar(borrow self):bool{return self.atual+1<self.total;}
+    fn voltar(borrow mut self):bool{if(!self.pode_voltar()){return false;}self.atual--;return true;}
+    fn avancar(borrow mut self):bool{if(!self.pode_avancar()){return false;}self.atual++;return true;}
+    fn tamanho(borrow self):int{return self.total;}
+    fn posicao(borrow self):int{return self.atual;}
+    fn endereco(borrow self):borrow(self) slice<byte>{
+        if(self.atual<0){return self.entradas.range(0,0);}
+        val p:int=self.inicio(self.atual);let f:int=p;while(self.entradas.get(f)!=byte(0)){f++;}
+        return self.entradas.range(p,f-p);
+    }
+}

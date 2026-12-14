@@ -12,12 +12,14 @@
 import "std/cli.assis";
 import "std/fs.assis";
 import "std/binary.assis";
+import "std/owned.assis";
 import "std/str.assis";
 import "motor/aba.assis";
 import "motor/raster.assis";
 import "motor/pintor.assis";
 import "motor/interface.assis";
 import "motor/controle.assis";
+import "motor/navegacao.assis";
 import "plataforma/janela.assis";
 import "std/time.assis";
 
@@ -28,7 +30,7 @@ value struct Opcoes{
 }
 
 safe fn ajuda():void{
-    print("AssisBrowser 0.2.0");
+    print("AssisBrowser 0.3.0");
     print("");
     print("Uso: assisbrowser <arquivo.htdl> [opções]");
     print("");
@@ -45,7 +47,8 @@ safe fn ajuda():void{
     print("");
     print("Na janela: rolar com roda, setas, Page Up/Down, Espaço, Home, End;");
     print("Ctrl+roda, Ctrl++ e Ctrl+- dão zoom, Ctrl+0 volta a 100%; F5 ou Ctrl+R recarrega;");
-    print("clique em link interno (#id) rola até ele; Esc, Ctrl+W ou Ctrl+Q fecham.");
+    print("clique em link segue para a página ou rola até o #id; Alt+← e Alt+→ voltam e avançam;");
+    print("Ctrl+L edita o endereço (Enter abre, Esc cancela); Esc, Ctrl+W ou Ctrl+Q fecham.");
     print("");
     print("Nesta versão só arquivos locais abrem; endereços de rede são recusados.");
 }
@@ -150,61 +153,214 @@ safe fn mostrar_texto(borrow guia:aba::Aba):void{
 }
 
 /// Desenha a janela inteira (moldura + página ou página de erro) na tela.
-safe fn desenhar(borrow guia:aba::Aba,borrow mut tela:raster::Tela,borrow url:slice<byte>,codigo:int):void{
+/// `barra` é o texto da barra de endereço (o digitado, durante a edição).
+safe fn desenhar(borrow guia:aba::Aba,borrow mut tela:raster::Tela,borrow url:slice<byte>,codigo:int,borrow barra:slice<byte>,editando:bool,voltar:bool,avancar:bool):void{
     val area:raster::Area=interface::conteudo(tela.largura(),tela.altura());val m:int=interface::MARGEM;
     tela.limpar(0xffffffff);
     if(codigo==aba::OK){
-        interface::desenhar(tela,guia.titulo(),url,aba::local(url),false);
+        interface::desenhar_barra(tela,guia.titulo(),barra,aba::local(url),false,editando,voltar,avancar);
         pintor::pintar(guia.quadro(),tela,area.x+m,area.y+m,area);
     }else{
-        interface::desenhar(tela,utf8("Erro"),url,aba::local(url),codigo==aba::REDE_DESLIGADA);
+        interface::desenhar_barra(tela,utf8("Erro"),barra,aba::local(url),codigo==aba::REDE_DESLIGADA,editando,voltar,avancar);
         explicar(guia,tela,true);
     }
 }
 
+/// Abre `destino` na aba com o tamanho, a rolagem e o zoom de `e`.
+safe fn carregar(borrow mut guia:aba::Aba,borrow destino:slice<byte>,borrow estilo:slice<byte>,e:controle::Estado):int{
+    val area:raster::Area=interface::conteudo(e.largura,e.altura);val m:int=interface::MARGEM;
+    return guia.abrir(destino,estilo,raster::maior(80,area.largura-2*m),raster::maior(40,area.altura-2*m),e.rolagem,e.zoom*65536/100);
+}
+safe fn rediagramar(borrow mut guia:aba::Aba,e:controle::Estado):int{
+    val area:raster::Area=interface::conteudo(e.largura,e.altura);val m:int=interface::MARGEM;
+    return guia.diagramar(raster::maior(80,area.largura-2*m),raster::maior(40,area.altura-2*m),e.rolagem,e.zoom*65536/100);
+}
+pure fn so_redesenhar(e:controle::Estado):controle::Estado{return new controle::Estado(e.rolagem,e.zoom,e.largura,e.altura,false,false,false,true);}
+pure fn rolar_para(e:controle::Estado,rolagem:int):controle::Estado{return new controle::Estado(rolagem,e.zoom,e.largura,e.altura,false,false,true,true);}
+pure fn abrir_de_novo(e:controle::Estado,rolagem:int):controle::Estado{return new controle::Estado(rolagem,e.zoom,e.largura,e.altura,true,false,false,true);}
+
+/// Tira o item `i` de uma lista mantendo a ordem dos outros.
+safe fn tirar_aba(borrow mut guias:owned::OwnedArray<aba::Aba>,borrow mut historicos:owned::OwnedArray<navegacao::Historico>,borrow mut rolagens:*int,borrow mut codigos:*int,i:int):void{
+    val n:int=guias.size();
+    // Sem reatribuir `own` (lacuna 9): desempilha tudo e empilha de volta sem o item i.
+    own guias_resto:owned::OwnedArray<aba::Aba>=new owned::OwnedArray<aba::Aba>();
+    own historicos_resto:owned::OwnedArray<navegacao::Historico>=new owned::OwnedArray<navegacao::Historico>();
+    for(let k:int=n-1;k>=0;k--){
+        own g:aba::Aba=guias.pop();own h:navegacao::Historico=historicos.pop();
+        if(k!=i){guias_resto.push(move(g));historicos_resto.push(move(h));}else{g.close();}
+    }
+    while(guias_resto.size()>0){guias.push(guias_resto.pop());historicos.push(historicos_resto.pop());}
+    for(let k:int=i;k+1<n;k++){rolagens[k]=rolagens[k+1];codigos[k]=codigos[k+1];}
+}
+
+/// Código de uma aba nova, ainda sem endereço.
+const VAZIA:int= -1;
+
 /// Modo interativo: abre a janela, desenha e reage a teclado, mouse e roda.
+/// Links para outras páginas locais abrem na mesma aba e entram no histórico;
+/// o botão do meio abre o link numa aba nova, em segundo plano.
 safe fn navegar(o:Opcoes,borrow url:slice<byte>,borrow estilo:slice<byte>):int{
     if(!janela::disponivel()){print("assisbrowser: janela nativa ainda não existe neste sistema; use --png ou --texto");return 4;}
     own j:janela::Janela=new janela::Janela(o.largura,o.altura,utf8("AssisBrowser"));
     if(!j.is_open()){print("assisbrowser: não consegui abrir a janela, código",j.erro());return 4;}
     let e:controle::Estado=controle::inicial(o.largura,o.altura,o.rolagem,o.zoom);
     val m:int=interface::MARGEM;
-    own guia:aba::Aba=new aba::Aba();
+    own guias:owned::OwnedArray<aba::Aba>=new owned::OwnedArray<aba::Aba>();
+    own historicos:owned::OwnedArray<navegacao::Historico>=new owned::OwnedArray<navegacao::Historico>();
+    own rolagens:*int=alloc<int>(interface::MAXIMO_ABAS);own codigos:*int=alloc<int>(interface::MAXIMO_ABAS);
+    guias.push(new aba::Aba());historicos.push(new navegacao::Historico());historicos.get_mut(0).visitar(url);
+    let atual:int=0;
+    // A folha de --estilo vale só para a primeira página; as outras usam a vizinha.
+    own estilo_atual:binary::Buffer=new binary::Buffer();estilo_atual.append(estilo);
+    own digitado:binary::Buffer=new binary::Buffer();let editando:bool=false;
+    own href:binary::Buffer=new binary::Buffer();own destino:binary::Buffer=new binary::Buffer();
+    own fragmento:binary::Buffer=new binary::Buffer();
     let area:raster::Area=interface::conteudo(e.largura,e.altura);
-    let codigo:int=guia.abrir(url,estilo,raster::maior(80,area.largura-2*m),raster::maior(40,area.altura-2*m),e.rolagem,e.zoom*65536/100);
+    let codigo:int=aba::OK;
     own tela:raster::Tela=new raster::Tela(e.largura,e.altura);
     val prazo:time::Deadline=time::after(o.fechar_apos);
     let feito:bool=false;let titulo_posto:bool=false;
+    // ir: 1 = abrir `destino` como página nova, 2 = abrir a posição atual do histórico.
+    let ir:int=0;e=abrir_de_novo(e,o.rolagem);
+    // Pedidos sobre abas, feitos no fim de uma volta e atendidos no começo da próxima.
+    let trocar_para:int= -1;let fechar:int= -1;let nova:bool=false;let nova_destino:bool=false;
     while(!feito){
-        if(e.recarregar){
+        if(nova && guias.size()<interface::MAXIMO_ABAS){
+            guias.push(new aba::Aba());historicos.push(new navegacao::Historico());
+            val n:int=guias.size()-1;rolagens[n]=0;codigos[n]=VAZIA;
+            if(nova_destino){historicos.get_mut(n).visitar(destino.as_slice());codigos[n]=aba::OK;rolagens[n]= -1;}
+            else{trocar_para=n;}
+        }
+        nova=false;nova_destino=false;
+        if(fechar>=0){
+            if(guias.size()==1){feito=true;break;}
+            tirar_aba(guias,historicos,rolagens,codigos,fechar);
+            if(atual>fechar || atual==guias.size()){atual--;trocar_para=atual;}
+            else if(atual==fechar){trocar_para=atual;}
+            fechar= -1;atual=raster::menor(atual,guias.size()-1);
+        }
+        if(trocar_para>=0 && trocar_para<guias.size()){
+            if(trocar_para!=atual){rolagens[atual]=e.rolagem;codigos[atual]=codigo;}
+            atual=trocar_para;codigo=codigos[atual];editando=false;titulo_posto=false;
+            if(codigo==VAZIA){editando=true;digitado.clear();e=so_redesenhar(e);}
+            else if(rolagens[atual]<0){e=abrir_de_novo(e,0);}          // aba de fundo ainda não carregada
+            else if(!guias.get(atual).is_open()){e=abrir_de_novo(e,rolagens[atual]);}
+            else{e=rolar_para(e,rolagens[atual]);}
+        }
+        trocar_para= -1;
+        if(ir!=0){
+            if(ir==1){historicos.get_mut(atual).visitar(destino.as_slice());}
+            estilo_atual.clear();e=abrir_de_novo(e,0);ir=0;
+        }
+        if(e.recarregar && codigo!=VAZIA){
             area=interface::conteudo(e.largura,e.altura);
-            codigo=guia.abrir(url,estilo,raster::maior(80,area.largura-2*m),raster::maior(40,area.altura-2*m),e.rolagem,e.zoom*65536/100);
-        }else if(e.diagramar && guia.is_open()){
+            codigo=carregar(guias.get_mut(atual),historicos.get(atual).endereco(),estilo_atual.as_slice(),e);
+            if(codigo==aba::OK && fragmento.size()>0){
+                val alvo:int=guias.get(atual).rolagem_do_id(fragmento.as_slice());
+                if(alvo>0){e=rolar_para(e,alvo);codigo=rediagramar(guias.get_mut(atual),e);}
+            }
+            fragmento.clear();titulo_posto=false;
+        }else if(e.diagramar && guias.get(atual).is_open()){
             area=interface::conteudo(e.largura,e.altura);
-            codigo=guia.diagramar(raster::maior(80,area.largura-2*m),raster::maior(40,area.altura-2*m),e.rolagem,e.zoom*65536/100);
+            codigo=rediagramar(guias.get_mut(atual),e);
             // Depois de zoom ou janela nova, a rolagem pode ter passado do fim.
-            if(codigo==aba::OK && e.rolagem>guia.quadro().max_scroll()){
-                e=new controle::Estado(guia.quadro().max_scroll(),e.zoom,e.largura,e.altura,false,false,true,true);
-                codigo=guia.diagramar(raster::maior(80,area.largura-2*m),raster::maior(40,area.altura-2*m),e.rolagem,e.zoom*65536/100);
+            if(codigo==aba::OK && e.rolagem>guias.get(atual).quadro().max_scroll()){
+                e=rolar_para(e,guias.get(atual).quadro().max_scroll());codigo=rediagramar(guias.get_mut(atual),e);
             }
         }
+        codigos[atual]=codigo;rolagens[atual]=e.rolagem;
         if(e.apresentar){
             if(tela.largura()!=e.largura || tela.altura()!=e.altura){tela.redimensionar(e.largura,e.altura);}
-            if(tela.is_open()){desenhar(guia,tela,url,codigo);j.apresentar(tela);}
-            if(e.recarregar || !titulo_posto){
+            if(tela.is_open()){
+                borrow h:navegacao::Historico=historicos.get(atual);
+                if(codigo==VAZIA){
+                    tela.limpar(0xffffffff);
+                    interface::desenhar_barra(tela,utf8("Nova aba"),digitado.as_slice(),true,false,editando,h.pode_voltar(),h.pode_avancar());
+                }else if(editando){desenhar(guias.get(atual),tela,h.endereco(),codigo,digitado.as_slice(),true,h.pode_voltar(),h.pode_avancar());}
+                else{desenhar(guias.get(atual),tela,h.endereco(),codigo,h.endereco(),false,h.pode_voltar(),h.pode_avancar());}
+                if(guias.size()>1){
+                    interface::faixa(tela);
+                    for(let i:int=0;i<guias.size();i++){
+                        borrow g:aba::Aba=guias.get(i);
+                        if(g.is_open()){interface::rotulo(tela,i,guias.size(),i==atual,g.titulo());}
+                        else if(codigos[i]==VAZIA){interface::rotulo(tela,i,guias.size(),i==atual,utf8("Nova aba"));}
+                        else if(rolagens[i]<0){interface::rotulo(tela,i,guias.size(),i==atual,historicos.get(i).endereco());}
+                        else{interface::rotulo(tela,i,guias.size(),i==atual,utf8("Erro"));}
+                    }
+                }
+                j.apresentar(tela);
+            }
+            if(!titulo_posto){
                 own nome:binary::Buffer=new binary::Buffer();
-                if(codigo==aba::OK){nome.append(guia.titulo());nome.append(utf8(" — "));}
+                if(codigo==aba::OK){nome.append(guias.get(atual).titulo());nome.append(utf8(" — "));}
                 nome.append(utf8("AssisBrowser"));j.titulo(nome.as_slice());titulo_posto=true;
             }
         }
         if(o.fechar_apos>0 && time::remaining(prazo)<=0){feito=true;break;}
         val ev:janela::Evento=j.esperar(50);
         if(ev.tipo==janela::NADA){e=new controle::Estado(e.rolagem,e.zoom,e.largura,e.altura,false,false,false,false);continue;}
-        let maximo:int=0;if(codigo==aba::OK){maximo=guia.quadro().max_scroll();}
-        if(ev.tipo==janela::CLIQUE && ev.c==1 && codigo==aba::OK){
-            val destino:int=guia.rolagem_do_link(ev.a-area.x-m,ev.b-area.y-m);
-            if(destino>=0){e=new controle::Estado(raster::menor(destino,maximo),e.zoom,e.largura,e.altura,false,false,true,true);continue;}
+        let maximo:int=0;if(codigo==aba::OK){maximo=guias.get(atual).quadro().max_scroll();}
+        val ctrl:bool=ev.tipo==janela::TECLA && (ev.b&janela::CTRL)!=0;
+        val alt:bool=ev.tipo==janela::TECLA && (ev.b&janela::ALT)!=0;
+        // Atalhos de abas valem sempre, até durante a edição do endereço.
+        if(ctrl && ev.a==84){nova=true;continue;}                                       // Ctrl+T
+        if(ctrl && ev.a==87){fechar=atual;continue;}                                    // Ctrl+W
+        if(ctrl && ev.a==janela::TAB){
+            if((ev.b&janela::SHIFT)!=0){trocar_para=(atual+guias.size()-1)%guias.size();}
+            else{trocar_para=(atual+1)%guias.size();}
+            continue;
         }
+        if(ctrl && ev.a>=49 && ev.a<=57){                                                // Ctrl+1..9
+            if(ev.a==57){trocar_para=guias.size()-1;}else if(ev.a-49<guias.size()){trocar_para=ev.a-49;}
+            continue;
+        }
+        // Barra de endereço em edição: o teclado vai para ela.
+        if(editando){
+            if(ev.tipo==janela::TEXTO){navegacao::acrescentar(digitado,ev.a);e=so_redesenhar(e);continue;}
+            if(ev.tipo==janela::TECLA && !ctrl){
+                if(ev.a==janela::APAGAR){navegacao::apagar(digitado);}
+                else if(ev.a==janela::ESC){editando=codigo==VAZIA;}
+                else if(ev.a==janela::ENTER && digitado.size()>0){
+                    editando=false;destino.clear();destino.append(digitado.as_slice());fragmento.clear();ir=1;
+                    if(codigo==VAZIA){codigo=aba::OK;codigos[atual]=codigo;}
+                }
+                e=so_redesenhar(e);continue;
+            }
+            if(ev.tipo==janela::CLIQUE && codigo!=VAZIA){editando=false;e=so_redesenhar(e);}
+        }
+        if(ctrl && ev.a==76){                                                            // Ctrl+L
+            editando=true;digitado.clear();digitado.append(historicos.get(atual).endereco());e=so_redesenhar(e);continue;
+        }
+        if(alt && ev.a==janela::ESQUERDA){if(historicos.get_mut(atual).voltar()){ir=2;}continue;}
+        if(alt && ev.a==janela::DIREITA){if(historicos.get_mut(atual).avancar()){ir=2;}continue;}
+        if(ev.tipo==janela::CLIQUE && ev.b<interface::ALTURA_ABAS){
+            val ponto:interface::PontoAba=interface::ponto_aba(e.largura,guias.size(),ev.a,ev.b);
+            if(ponto.nova && ev.c==1){nova=true;}
+            else if(ponto.indice>=0 && (ponto.fechar || ev.c==2)){fechar=ponto.indice;}
+            else if(ponto.indice>=0 && ev.c==1){trocar_para=ponto.indice;}
+            continue;
+        }
+        if(ev.tipo==janela::CLIQUE && ev.c==1 && ev.b<interface::ALTURA){
+            val botao:int=interface::botao(e.largura,ev.a,ev.b);
+            if(botao==interface::VOLTAR && historicos.get_mut(atual).voltar()){ir=2;}
+            else if(botao==interface::AVANCAR && historicos.get_mut(atual).avancar()){ir=2;}
+            else if(botao==interface::RECARREGAR && codigo!=VAZIA){e=abrir_de_novo(e,e.rolagem);}
+            else if(botao==interface::CAMPO){editando=true;digitado.clear();digitado.append(historicos.get(atual).endereco());e=so_redesenhar(e);}
+            continue;
+        }
+        if(ev.tipo==janela::CLIQUE && (ev.c==1 || ev.c==2) && codigo==aba::OK && guias.get(atual).link_em(ev.a-area.x-m,ev.b-area.y-m,href)){
+            val tipo:int=navegacao::resolver(historicos.get(atual).endereco(),href.as_slice(),destino,fragmento);
+            if(ev.c==2){
+                // Botão do meio: aba nova em segundo plano (o #fragmento fica para quando abrir).
+                if(tipo==navegacao::PAGINA || tipo==navegacao::REDE){nova=true;nova_destino=true;}
+                fragmento.clear();
+            }else if(tipo==navegacao::FRAGMENTO){
+                val alvo:int=guias.get(atual).rolagem_do_id(fragmento.as_slice());fragmento.clear();
+                if(alvo>=0){e=rolar_para(e,raster::menor(alvo,maximo));}
+            }else if(tipo==navegacao::PAGINA || tipo==navegacao::REDE){ir=1;}
+            continue;
+        }
+        if(codigo==VAZIA){continue;}
         e=controle::aplicar(e,ev.tipo,ev.a,ev.b,area.altura-2*m,maximo);
         if(e.sair){feito=true;}
     }

@@ -617,7 +617,14 @@ public final class Frame{
         val size:int=htdl::value_size(tree,href);if(size<2 || size>257 || htdl::value_byte(tree,href,0)!=byte(35)){return -1;}
         own id:*byte=try_alloc<byte>(size-1);if(id==null){return -1;}
         for(let i:int=1;i<size;i++){id[i-1]=htdl::value_byte(tree,href,i);}
-        let target:doctree::NodeId=htdl::find_id(tree,slice_of(id,0,size-1));
+        return self.id_scroll(document,slice_of(id,0,size-1));
+    }
+    /// Scroll that shows the element whose id is `id` (a "#id" fragment
+    /// after the page opened), or -1 when it is absent or hidden.
+    fn id_scroll(borrow self,borrow document:documents::Document,borrow id:slice<byte>):int{
+        if(!self.current(document) || len(id)==0 || len(id)>256){return -1;}
+        borrow tree:doctree::Tree=document.nodes();
+        let target:doctree::NodeId=htdl::find_id(tree,id);
         if(doctree::absent(target) || self.hidden(tree,target)){return -1;}
         if(htdl::kind(tree,target)==7){target=tree.parent(target);}
         val index:int=self.find(target);if(index<0){return -1;}
