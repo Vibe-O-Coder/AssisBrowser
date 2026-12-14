@@ -1,0 +1,160 @@
+// AssisBrowser: navegador HTDL + FluxStyle + SansSCript escrito em AssisScript.
+//
+// Esqueleto da etapa 4: abre um documento HTDL local, aplica a folha
+// FluxStyle e diagrama com o motor do AssisScript, depois desenha a página
+// e a moldura do navegador num rasterizador próprio. Funciona em qualquer
+// sistema (gera PNG/PPM ou texto); a janela nativa vem na próxima etapa.
+//
+//   assis build assisbrowser.assis -o assisbrowser
+//   ./assisbrowser exemplos/inicio.htdl --png inicio.png
+//   ./assisbrowser exemplos/inicio.htdl --texto
+import "std/cli.assis";
+import "std/fs.assis";
+import "std/binary.assis";
+import "std/str.assis";
+import "motor/aba.assis";
+import "motor/raster.assis";
+import "motor/pintor.assis";
+import "motor/interface.assis";
+
+value struct Opcoes{
+    let valido:bool;let endereco:int;let estilo:int;let saida:int;let formato:int;
+    let largura:int;let altura:int;let rolagem:int;let zoom:int;let texto:bool;let ajuda:bool;
+}
+
+safe fn ajuda():void{
+    print("AssisBrowser 0.1.0 (esqueleto)");
+    print("");
+    print("Uso: assisbrowser <arquivo.htdl> [opções]");
+    print("");
+    print("  --estilo <arquivo.fs>   folha FluxStyle (padrão: <arquivo>.fs ao lado, se existir)");
+    print("  --png <saida.png>       desenha a janela do navegador num PNG");
+    print("  --ppm <saida.ppm>       o mesmo, em PPM");
+    print("  --texto                 mostra a página como texto no terminal");
+    print("  --largura <px>          largura da janela (padrão 1024)");
+    print("  --altura <px>           altura da janela (padrão 768)");
+    print("  --rolar <px>            rolagem vertical inicial");
+    print("  --zoom <porcentagem>    zoom da página, 50 a 400 (padrão 100)");
+    print("");
+    print("Nesta versão só arquivos locais abrem; endereços de rede são recusados.");
+}
+
+safe fn igual(borrow a:cli::Argument,borrow b:slice<byte>):bool{return a.ok && str::equals(slice_of(a.data,0,a.size),b);}
+
+safe fn numero(indice:int,minimo:int,maximo:int):int{
+    own a:cli::Argument=cli::argument(indice);if(!a.ok){return -1;}
+    val n:cli::ParsedInt=cli::parse_integer(a.data,a.size);
+    if(!n.ok || n.value<minimo || n.value>maximo){return -1;}return n.value;
+}
+
+safe fn ler_opcoes():Opcoes{
+    let endereco:int=0;let estilo:int=0;let saida:int=0;let formato:int=0;
+    let largura:int=1024;let altura:int=768;let rolagem:int=0;let zoom:int=100;let texto:bool=false;
+    let i:int=1;
+    while(i<arg_count()){
+        own a:cli::Argument=cli::argument(i);
+        if(igual(a,utf8("--ajuda")) || igual(a,utf8("--help")) || igual(a,utf8("-h"))){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true);}
+        if(igual(a,utf8("--texto"))){texto=true;i++;continue;}
+        if(i+1>=arg_count()){
+            if(a.ok && a.size>0 && a.data[0]!='-' && endereco==0){endereco=i;i++;continue;}
+            print("assisbrowser: opção incompleta ou desconhecida (use --ajuda)");return new Opcoes();
+        }
+        if(igual(a,utf8("--estilo"))){estilo=i+1;i+=2;continue;}
+        if(igual(a,utf8("--png"))){saida=i+1;formato=1;i+=2;continue;}
+        if(igual(a,utf8("--ppm"))){saida=i+1;formato=2;i+=2;continue;}
+        if(igual(a,utf8("--largura"))){largura=numero(i+1,200,8192);i+=2;if(largura<0){print("assisbrowser: --largura entre 200 e 8192");return new Opcoes();}continue;}
+        if(igual(a,utf8("--altura"))){altura=numero(i+1,120,8192);i+=2;if(altura<0){print("assisbrowser: --altura entre 120 e 8192");return new Opcoes();}continue;}
+        if(igual(a,utf8("--rolar"))){rolagem=numero(i+1,0,10000000);i+=2;if(rolagem<0){print("assisbrowser: --rolar precisa ser >= 0");return new Opcoes();}continue;}
+        if(igual(a,utf8("--zoom"))){zoom=numero(i+1,50,400);i+=2;if(zoom<0){print("assisbrowser: --zoom entre 50 e 400");return new Opcoes();}continue;}
+        if(a.ok && a.size>0 && a.data[0]!='-' && endereco==0){endereco=i;i++;continue;}
+        print("assisbrowser: opção desconhecida (use --ajuda)");return new Opcoes();
+    }
+    if(endereco==0){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true);}
+    if(saida==0){texto=true;}
+    return new Opcoes(true,endereco,estilo,saida,formato,largura,altura,rolagem,zoom,texto,false);
+}
+
+/// Explica o erro da aba no terminal e, se houver tela, numa página de erro.
+safe fn explicar(borrow guia:aba::Aba,borrow mut tela:raster::Tela,com_tela:bool):void{
+    val c:int=guia.erro();
+    if(c==aba::REDE_DESLIGADA){
+        print("assisbrowser: endereço de rede recusado. Esta versão só abre arquivos locais; nada foi enviado.");
+        if(com_tela){interface::erro(tela,utf8("Rede desligada"),utf8("Esta versão só abre arquivos locais. Nenhuma conexão foi feita."));}
+    }else if(c==aba::ARQUIVO_AUSENTE){
+        print("assisbrowser: não consegui ler o arquivo.");
+        if(com_tela){interface::erro(tela,utf8("Arquivo não encontrado"),utf8("Confira o caminho do documento HTDL."));}
+    }else if(c==aba::ESTILO_AUSENTE){
+        print("assisbrowser: não consegui ler a folha de estilo.");
+        if(com_tela){interface::erro(tela,utf8("Folha de estilo não encontrada"),utf8("Confira o caminho passado em --estilo."));}
+    }else if(c==aba::HTDL_INVALIDO){
+        print("assisbrowser: documento HTDL inválido, código",guia.erro_detalhe());
+        if(com_tela){interface::erro(tela,utf8("Documento HTDL inválido"),utf8("O documento não segue a especificação HTDL. Veja o código no terminal."));}
+    }else if(c==aba::ESTILO_INVALIDO){
+        print("assisbrowser: folha FluxStyle inválida ou grande demais, código",guia.erro_detalhe());
+        if(com_tela){interface::erro(tela,utf8("Folha FluxStyle inválida"),utf8("A folha não compilou ou passa dos limites do motor."));}
+    }else if(c==aba::LAYOUT_FALHOU){
+        print("assisbrowser: o motor não conseguiu diagramar a página, código",guia.erro_detalhe());
+        if(com_tela){interface::erro(tela,utf8("Página não suportada"),utf8("O motor ainda não diagrama todos os elementos desta página."));}
+    }else{
+        print("assisbrowser: memória insuficiente para abrir a página.");
+        if(com_tela){interface::erro(tela,utf8("Memória insuficiente"),utf8("A página passa dos limites desta aba."));}
+    }
+}
+
+/// A página como texto: título, depois as linhas na ordem do layout.
+safe fn mostrar_texto(borrow guia:aba::Aba):void{
+    borrow q:pageframe::Frame=guia.quadro();
+    own linha:binary::Buffer=new binary::Buffer();
+    linha.append(utf8("== "));linha.append(q.title());linha.append(utf8(" =="));print(linha.as_slice());
+    // Caixas em ordem de documento; o marcador de um item vai na primeira linha seguinte.
+    let marcador:int= -1;
+    for(let i:int=0;i<q.size();i++){
+        val b:pageframe::Box=q.box(i);if(len(q.marker(i))>0){marcador=i;}
+        let primeira:bool=true;
+        for(let j:int=0;j<q.run_count();j++){
+            if(q.run(j).box!=i){continue;}linha.clear();
+            if(primeira && b.kind==8){linha.append(utf8("# "));}
+            else if(b.kind==9){if(primeira){linha.append(utf8("[ "));}else{linha.append(utf8("  "));}}
+            if(marcador>=0){linha.append(q.marker(marcador));linha.append(utf8(" "));marcador= -1;}
+            linha.append(q.run_text(j));
+            if(b.kind==9){linha.append(utf8(" ]"));}
+            if(b.kind==17){linha.append(utf8(" (link)"));}
+            print(linha.as_slice());primeira=false;
+        }
+    }
+}
+
+safe fn main():int{
+    val o:Opcoes=ler_opcoes();
+    if(!o.valido){return 2;}
+    if(o.ajuda){ajuda();return 0;}
+    own endereco:cli::Argument=cli::argument(o.endereco);
+    own estilo:cli::Argument=cli::argument(o.estilo);
+    let estilo_bytes:int=estilo.size;if(o.estilo==0 || !estilo.ok){estilo_bytes=0;}
+    borrow url:slice<byte>=slice_of(endereco.data,0,endereco.size);
+    val area:raster::Area=interface::conteudo(o.largura,o.altura);
+    val m:int=interface::MARGEM;
+    own guia:aba::Aba=new aba::Aba();
+    val codigo:int=guia.abrir(url,slice_of(estilo.data,0,estilo_bytes),area.largura-2*m,area.altura-2*m,o.rolagem,o.zoom*65536/100);
+    own tela:raster::Tela=try_new raster::Tela(o.largura,o.altura);
+    val com_tela:bool=o.saida!=0 && tela!=null && tela.is_open();
+    if(o.saida!=0 && !com_tela){print("assisbrowser: memória insuficiente para a janela");return 4;}
+    if(codigo==aba::OK){
+        if(o.texto){mostrar_texto(guia);}
+        if(com_tela){
+            interface::desenhar(tela,guia.titulo(),url,aba::local(url),false);
+            pintor::pintar(guia.quadro(),tela,area.x+m,area.y+m,area);
+        }
+    }else{
+        if(com_tela){interface::desenhar(tela,utf8("Erro"),url,aba::local(url),codigo==aba::REDE_DESLIGADA);}
+        explicar(guia,tela,com_tela);
+    }
+    if(com_tela){
+        own imagem:binary::Buffer=new binary::Buffer();
+        if(o.formato==1){tela.png(imagem);}else{tela.ppm(imagem);}
+        own saida:cli::Argument=cli::argument(o.saida);
+        if(!fs::write_binary(slice_of(saida.data,0,saida.size),imagem.as_slice())){print("assisbrowser: não consegui gravar a imagem");return 5;}
+    }
+    if(codigo!=aba::OK){return 3;}
+    return 0;
+}

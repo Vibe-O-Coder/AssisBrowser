@@ -1,0 +1,76 @@
+namespace interface;
+import "raster.assis";
+
+// A moldura do navegador (abas, barra de endereço, selo de privacidade),
+// desenhada com o mesmo rasterizador da página. Nada aqui vem da página:
+// o conteúdo não consegue pintar por cima da interface.
+
+public const ALTURA_ABAS:int=36;
+public const ALTURA_BARRA:int=44;
+public const ALTURA:int=80;
+public const MARGEM:int=16;
+
+public const COR_FUNDO_ABAS:int=0xdde3eaff;
+public const COR_ABA:int=0xffffffff;
+public const COR_TEXTO:int=0x1f2933ff;
+public const COR_TEXTO_FRACO:int=0x52606dff;
+public const COR_CAMPO:int=0xf0f3f6ff;
+public const COR_BORDA:int=0xc5ccd3ff;
+public const COR_LOCAL:int=0x1f7a4dff;
+public const COR_ALERTA:int=0xb42318ff;
+
+/// Área onde a página é desenhada, abaixo da moldura.
+public pure fn conteudo(largura:int,altura:int):raster::Area{
+    return new raster::Area(0,ALTURA,largura,raster::maior(0,altura-ALTURA));
+}
+
+/// Texto cortado para caber em `largura` pixels, terminando em "..." se preciso.
+safe fn texto_cabe(borrow mut tela:raster::Tela,borrow conteudo:slice<byte>,x:int,y:int,tamanho:int,cor:int,largura:int):void{
+    val cabe:int=largura/raster::avanco(tamanho);
+    if(raster::caracteres(conteudo)<=cabe){tela.texto(conteudo,x,y,tamanho,cor,new raster::Area(x,y,largura,tamanho),false);return;}
+    // Corta em fronteira de ponto de código.
+    let n:int=0;let i:int=0;
+    while(i<len(conteudo) && n<cabe-3){i++;while(i<len(conteudo) && (int(conteudo[i])&0xc0)==0x80){i++;}n++;}
+    val usado:int=tela.texto(slice_of(conteudo,0,i),x,y,tamanho,cor,new raster::Area(x,y,largura,tamanho),false);
+    tela.texto(utf8("..."),x+usado,y,tamanho,cor,new raster::Area(x,y,largura,tamanho),false);
+}
+
+/// Desenha a moldura. `local` diz se o endereço é um arquivo da máquina;
+/// `bloqueado` marca um endereço de rede recusado.
+public safe fn desenhar(borrow mut tela:raster::Tela,borrow titulo:slice<byte>,borrow endereco:slice<byte>,local:bool,bloqueado:bool):void{
+    val w:int=tela.largura();val tudo:raster::Area=tela.inteira();
+    // Faixa de abas com uma aba ativa.
+    tela.retangulo(new raster::Area(0,0,w,ALTURA_ABAS),tudo,COR_FUNDO_ABAS);
+    val aba_l:int=raster::menor(260,raster::maior(80,w-120));
+    tela.retangulo(new raster::Area(8,6,aba_l,ALTURA_ABAS-6),tudo,COR_ABA);
+    tela.retangulo(new raster::Area(8,6,aba_l,2),tudo,COR_LOCAL);
+    texto_cabe(tela,titulo,20,14,14,COR_TEXTO,aba_l-44);
+    tela.texto(utf8("✕"),8+aba_l-20,14,14,COR_TEXTO_FRACO,tudo,false);
+    tela.texto(utf8("+"),8+aba_l+12,13,16,COR_TEXTO_FRACO,tudo,false);
+    // Barra de navegação.
+    val y:int=ALTURA_ABAS;
+    tela.retangulo(new raster::Area(0,y,w,ALTURA_BARRA),tudo,COR_ABA);
+    tela.texto(utf8("←"),12,y+11,20,COR_TEXTO_FRACO,tudo,false);
+    tela.texto(utf8("→"),36,y+11,20,COR_TEXTO_FRACO,tudo,false);
+    tela.texto(utf8("↻"),60,y+11,20,COR_TEXTO_FRACO,tudo,false);
+    val campo:raster::Area=new raster::Area(90,y+7,raster::maior(40,w-90-110),ALTURA_BARRA-14);
+    tela.retangulo(campo,tudo,COR_CAMPO);tela.contorno(campo,tudo,COR_BORDA,1);
+    let selo_cor:int=COR_LOCAL;if(bloqueado){selo_cor=COR_ALERTA;}
+    let selo_l:int=0;
+    if(local){selo_l=tela.texto(utf8("local"),campo.x+10,y+15,14,selo_cor,tudo,true);}
+    else if(bloqueado){selo_l=tela.texto(utf8("bloqueado"),campo.x+10,y+15,14,selo_cor,tudo,true);}
+    texto_cabe(tela,endereco,campo.x+20+selo_l,y+15,14,COR_TEXTO,campo.largura-30-selo_l);
+    // Selo de privacidade: sem telemetria, sem rede nesta versão.
+    val px:int=campo.x+campo.largura+12;
+    tela.retangulo(new raster::Area(px,y+9,90,ALTURA_BARRA-18),tudo,0xe3f4eaff);
+    tela.texto(utf8("privado"),px+17,y+15,14,COR_LOCAL,tudo,true);
+    tela.retangulo(new raster::Area(0,ALTURA-1,w,1),tudo,COR_BORDA);
+}
+
+/// Página de erro desenhada pelo próprio navegador.
+public safe fn erro(borrow mut tela:raster::Tela,borrow titulo:slice<byte>,borrow explicacao:slice<byte>):void{
+    val area:raster::Area=conteudo(tela.largura(),tela.altura());
+    tela.retangulo(area,tela.inteira(),0xffffffff);
+    tela.texto(titulo,area.x+32,area.y+40,24,COR_ALERTA,area,true);
+    tela.texto(explicacao,area.x+32,area.y+80,16,COR_TEXTO,area,false);
+}

@@ -1,0 +1,54 @@
+namespace pintor;
+import "std/pageframe.assis";
+import "raster.assis";
+
+// Pinta o quadro (pageframe::Frame) já diagramado numa raster::Tela.
+// Segue a mesma ordem de pintura do pagepresent do AssisScript: fundo da
+// caixa, marcador de lista, depois as linhas de texto da própria caixa.
+
+/// Altura da linha para uma fonte de `tamanho` pixels.
+public pure fn linha(tamanho:int):int{return tamanho+tamanho/4;}
+
+/// Métrica de texto entregue ao layout: (altura<<32) + largura, em pixels.
+/// Usa os mesmos avanços que raster::Tela.texto, então o que o layout mede
+/// é o que a tela desenha.
+public safe fn medir(borrow conteudo:slice<byte>,tamanho:int,peso:int):int{
+    val px:int=pageframe::pixels(tamanho);
+    return (linha(px)<<32)+raster::caracteres(conteudo)*raster::avanco(px);
+}
+
+pure fn area(r:pageframe::Rect,dx:int,dy:int):raster::Area{return new raster::Area(r.x+dx,r.y+dy,r.width,r.height);}
+
+/// Desenha o quadro em `tela`, deslocado para (dx,dy) e limitado a `janela`.
+/// Devolve quantos comandos de desenho foram emitidos.
+public safe fn pintar(borrow frame:pageframe::Frame,borrow mut tela:raster::Tela,dx:int,dy:int,janela:raster::Area):int{
+    let comandos:int=0;
+    for(let i:int=0;i<frame.size();i++){
+        val b:pageframe::Box=frame.box(i);
+        val recorte:raster::Area=raster::cortar(area(pageframe::intersect(b.bounds,b.clip),dx,dy),janela);
+        if(recorte.largura==0){continue;}
+        val fundo:int=pagepresent_alpha(b.background,b.opacity);
+        if((fundo&255)!=0){tela.retangulo(area(b.bounds,dx,dy),recorte,fundo);comandos++;}
+        // Botão com a cor padrão do motor ganha borda discreta; com folha própria, o autor decide.
+        if(b.kind==9 && b.background==0xd9e6e4ff){tela.contorno(area(b.bounds,dx,dy),recorte,0x8a9a98ff,1);comandos++;}
+        val tinta:int=pagepresent_alpha(b.foreground,b.opacity);
+        val negrito:bool=pageframe::pixels(b.weight)>=600 || b.kind==8;
+        val px:int=pageframe::pixels(b.text_size);
+        val conteudo:raster::Area=raster::cortar(area(frame.content_clip(i),dx,dy),janela);
+        if(len(frame.marker(i))>0){
+            val m:pageframe::Rect=frame.marker_bounds(i);
+            tela.texto(frame.marker(i),m.x+dx,m.y+dy,px,tinta,conteudo,negrito);comandos++;
+        }
+        for(let j:int=0;j<frame.run_count();j++){
+            val r:pageframe::Run=frame.run(j);if(r.box!=i){continue;}
+            val y:int=r.bounds.y+dy+(r.bounds.height-px)/2;
+            // Links: sublinhado na cor do texto.
+            tela.texto(frame.run_text(j),r.bounds.x+dx,y,px,tinta,conteudo,negrito);comandos++;
+            if(b.kind==17){tela.retangulo(new raster::Area(r.bounds.x+dx,y+px-1,r.bounds.width,1),conteudo,tinta);}
+        }
+    }
+    return comandos;
+}
+
+/// Mesma regra de opacidade do pagepresent: multiplica o alfa da cor (Q16).
+pure fn pagepresent_alpha(cor:int,opacidade:int):int{return (cor&0xffffff00)|(((cor&255)*opacidade+32768)>>16);}

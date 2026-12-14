@@ -1,0 +1,53 @@
+// Testes de unidade do rasterizador: assis test tests/teste-raster.assis
+import "../motor/raster.assis";
+import "../motor/pintor.assis";
+import "std/binary.assis";
+
+safe fn test_cortar_areas():void{
+    val a:raster::Area=raster::cortar(new raster::Area(0,0,10,10),new raster::Area(5,5,10,10));
+    assert(a.x==5 && a.y==5 && a.largura==5 && a.altura==5);
+    val vazio:raster::Area=raster::cortar(new raster::Area(0,0,4,4),new raster::Area(10,10,4,4));
+    assert(vazio.largura==0 && vazio.altura==0);
+}
+safe fn test_caracteres_utf8():void{
+    assert(raster::caracteres(utf8("ação"))==4);
+    assert(raster::caracteres(utf8("—"))==1);
+}
+safe fn test_retangulo_e_mistura():void{
+    own t:raster::Tela=new raster::Tela(20,10);assert(t.is_open());
+    assert(t.pixel(0,0)==0xffffff);
+    t.retangulo(new raster::Area(2,2,4,4),t.inteira(),0xff0000ff);
+    assert(t.pixel(3,3)==0xff0000);assert(t.pixel(1,1)==0xffffff);
+    // Metade de alfa sobre branco.
+    t.retangulo(new raster::Area(10,0,2,2),t.inteira(),0x00000080);
+    assert(t.pixel(10,0)==0x7f7f7f);
+    // Fora da tela não quebra nada.
+    t.retangulo(new raster::Area(-5,-1,100,3),new raster::Area(0,0,3,3),0x0000ffff);
+    assert(t.pixel(0,0)==0x0000ff);assert(t.pixel(5,0)==0xffffff);
+    assert(t.pixel(-1,0)== -1);
+}
+safe fn test_texto_mede_como_layout():void{
+    own t:raster::Tela=new raster::Tela(200,40);
+    val usado:int=t.texto(utf8("Olá"),0,0,16,0x000000ff,t.inteira(),false);
+    assert(usado==3*raster::avanco(16));
+    val medida:int=pintor::medir(utf8("Olá"),16*65536,400*65536);
+    assert(medida%4294967296==usado);assert((medida>>32)==pintor::linha(16));
+    let tinta:bool=false;
+    for(let y:int=0;y<16;y++){for(let x:int=0;x<usado;x++){if(t.pixel(x,y)!=0xffffff){tinta=true;}}}
+    assert(tinta);
+}
+safe fn test_sublinhado_nao_some_ao_reduzir():void{
+    own t:raster::Tela=new raster::Tela(20,20);
+    t.texto(utf8("_"),0,0,12,0x000000ff,t.inteira(),false);
+    let tinta:bool=false;
+    for(let y:int=0;y<12;y++){for(let x:int=0;x<6;x++){if(t.pixel(x,y)!=0xffffff){tinta=true;}}}
+    assert(tinta);
+}
+safe fn test_ppm_e_png():void{
+    own t:raster::Tela=new raster::Tela(3,2);
+    own ppm:binary::Buffer=new binary::Buffer();t.ppm(ppm);
+    assert(ppm.size()==len(utf8("P6\n3 2\n255\n"))+18);
+    own png:binary::Buffer=new binary::Buffer();t.png(png);
+    assert(png.get(0)==byte(0x89));assert(png.get(1)==byte(80));
+    assert(png.get(png.size()-8)==byte(73));// "IEND"
+}

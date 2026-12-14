@@ -1,0 +1,8 @@
+assisbrowser
+assisbrowser.exe
+*.ppm
+/.assisscript/
+/.htdl/
+/.fluxstyle/
+/.sanscript/
+__pycache__/

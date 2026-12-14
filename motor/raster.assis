@@ -1,0 +1,159 @@
+namespace raster;
+import "std/binary.assis";
+import "std/hash.assis";
+import "fonte.assis";
+
+// Rasterizador por software: o navegador desenha em memória em qualquer
+// sistema e só depois entrega os pixels a uma janela nativa ou a um arquivo.
+// Cores seguem o formato do motor: 0xRRGGBBAA.
+
+public value struct Area{let x:int;let y:int;let largura:int;let altura:int;}
+
+public pure fn menor(a:int,b:int):int{if(a<b){return a;}return b;}
+public pure fn maior(a:int,b:int):int{if(a>b){return a;}return b;}
+public pure fn cortar(a:Area,b:Area):Area{
+    val x:int=maior(a.x,b.x);val y:int=maior(a.y,b.y);
+    val l:int=menor(a.x+a.largura,b.x+b.largura)-x;val h:int=menor(a.y+a.altura,b.y+b.altura)-y;
+    if(l<=0 || h<=0){return new Area(0,0,0,0);}return new Area(x,y,l,h);
+}
+/// Avanço horizontal de um caractere para uma fonte de `tamanho` pixels.
+public pure fn avanco(tamanho:int):int{return maior(1,(tamanho+1)/2);}
+
+/// Quantos pontos de código UTF-8 existem em `texto` (bytes de continuação não contam).
+public safe fn caracteres(borrow texto:slice<byte>):int{
+    let n:int=0;for(let i:int=0;i<len(texto);i++){if((int(texto[i])&0xc0)!=0x80){n++;}}return n;
+}
+
+public final class Tela{
+    private own pixels:*byte;private own glifos:*byte;
+    private let largura_px:int;private let altura_px:int;private let aberta:bool;
+
+    fn init(borrow mut self,largura:int,altura:int):void{
+        if(largura<1 || altura<1 || largura>8192 || altura>8192){return;}
+        self.pixels=try_alloc<byte>(largura*altura*3);
+        self.glifos=try_alloc<byte>(fonte::GLIFOS*fonte::LARGURA*fonte::ALTURA);
+        if(self.pixels==null || self.glifos==null){return;}
+        own glifos:*byte=move(self.glifos);val pronto:bool=fonte::preencher(glifos);self.glifos=move(glifos);
+        if(!pronto){return;}
+        self.largura_px=largura;self.altura_px=altura;self.aberta=true;
+        self.limpar(0xffffffff);
+    }
+    fn is_open(borrow self):bool{return self.aberta;}
+    fn largura(borrow self):int{return self.largura_px;}
+    fn altura(borrow self):int{return self.altura_px;}
+    fn inteira(borrow self):Area{return new Area(0,0,self.largura_px,self.altura_px);}
+
+    fn limpar(borrow mut self,cor:int):void{
+        for(let i:int=0;i<self.largura_px*self.altura_px;i++){
+            val p:int=i*3;self.pixels[p]=byte((cor>>24)&255);self.pixels[p+1]=byte((cor>>16)&255);self.pixels[p+2]=byte((cor>>8)&255);
+        }
+    }
+    /// Mistura `cor` no pixel com cobertura extra `cobertura` (0..255).
+    private fn misturar(borrow mut self,x:int,y:int,cor:int,cobertura:int):void{
+        val a:int=((cor&255)*cobertura+127)/255;if(a==0){return;}
+        val p:int=(y*self.largura_px+x)*3;
+        for(let k:int=0;k<3;k++){
+            val fonte_c:int=(cor>>(24-8*k))&255;val atual:int=int(self.pixels[p+k]);
+            self.pixels[p+k]=byte((fonte_c*a+atual*(255-a)+127)/255);
+        }
+    }
+    /// Pinta um retângulo, limitado a `recorte` e à tela.
+    fn retangulo(borrow mut self,area:Area,recorte:Area,cor:int):void{
+        val r:Area=cortar(cortar(area,recorte),self.inteira());
+        for(let y:int=r.y;y<r.y+r.altura;y++){for(let x:int=r.x;x<r.x+r.largura;x++){self.misturar(x,y,cor,255);}}
+    }
+    /// Contorno de `espessura` pixels por dentro da área.
+    fn contorno(borrow mut self,area:Area,recorte:Area,cor:int,espessura:int):void{
+        val e:int=menor(espessura,menor(area.largura,area.altura));
+        self.retangulo(new Area(area.x,area.y,area.largura,e),recorte,cor);
+        self.retangulo(new Area(area.x,area.y+area.altura-e,area.largura,e),recorte,cor);
+        self.retangulo(new Area(area.x,area.y,e,area.altura),recorte,cor);
+        self.retangulo(new Area(area.x+area.largura-e,area.y,e,area.altura),recorte,cor);
+    }
+    /// Nível 0..3 do glifo na faixa de pixels de origem [x0,x1)x[y0,y1): o
+    /// máximo, para que traços finos (como "_") não sumam ao reduzir.
+    private fn amostra(borrow self,base:int,x0:int,x1:int,y0:int,y1:int):int{
+        let nivel:int=0;
+        for(let gy:int=y0;gy<y1 && gy<fonte::ALTURA;gy++){for(let gx:int=x0;gx<x1 && gx<fonte::LARGURA;gx++){
+            nivel=maior(nivel,int(self.glifos[base+gy*fonte::LARGURA+gx]));
+        }}
+        return nivel;
+    }
+    private fn glifo(borrow mut self,codigo:int,x0:int,y0:int,tamanho:int,cor:int,recorte:Area,negrito:bool):void{
+        val base:int=fonte::indice(codigo)*fonte::LARGURA*fonte::ALTURA;
+        val w:int=avanco(tamanho);val r:Area=cortar(cortar(new Area(x0,y0,w+1,tamanho),recorte),self.inteira());
+        for(let y:int=r.y;y<r.y+r.altura;y++){
+            val gy0:int=(y-y0)*fonte::ALTURA/tamanho;val gy1:int=maior(gy0+1,(y-y0+1)*fonte::ALTURA/tamanho);
+            for(let x:int=r.x;x<r.x+r.largura;x++){
+                val gx0:int=(x-x0)*fonte::LARGURA/w;val gx1:int=maior(gx0+1,(x-x0+1)*fonte::LARGURA/w);
+                let nivel:int=self.amostra(base,gx0,gx1,gy0,gy1);
+                if(negrito && x>x0){
+                    val bx0:int=(x-1-x0)*fonte::LARGURA/w;
+                    nivel=maior(nivel,self.amostra(base,bx0,maior(bx0+1,(x-x0)*fonte::LARGURA/w),gy0,gy1));
+                }
+                if(nivel>0){self.misturar(x,y,cor,nivel*85);}
+            }
+        }
+    }
+    /// Escreve texto UTF-8 numa linha a partir de (x,y); devolve a largura usada.
+    fn texto(borrow mut self,borrow conteudo:slice<byte>,x:int,y:int,tamanho:int,cor:int,recorte:Area,negrito:bool):int{
+        if(tamanho<4){return 0;}
+        let cx:int=x;let i:int=0;
+        while(i<len(conteudo)){
+            val b:int=int(conteudo[i]);let codigo:int=b;let n:int=1;
+            if(b>=0xf0){codigo=b&7;n=4;}else if(b>=0xe0){codigo=b&15;n=3;}else if(b>=0xc0){codigo=b&31;n=2;}
+            for(let k:int=1;k<n && i+k<len(conteudo);k++){codigo=(codigo<<6)|(int(conteudo[i+k])&63);}
+            self.glifo(codigo,cx,y,tamanho,cor,recorte,negrito);cx+=avanco(tamanho);i+=n;
+        }
+        return cx-x;
+    }
+    /// Cor 0xRRGGBB do pixel, para testes e inspeção.
+    fn pixel(borrow self,x:int,y:int):int{
+        if(x<0 || y<0 || x>=self.largura_px || y>=self.altura_px){return -1;}
+        val p:int=(y*self.largura_px+x)*3;
+        return (int(self.pixels[p])<<16)|(int(self.pixels[p+1])<<8)|int(self.pixels[p+2]);
+    }
+    /// Imagem PPM binária (P6), lida por quase todo visualizador.
+    fn ppm(borrow self,borrow mut saida:binary::Buffer):void{
+        saida.append(utf8("P6\n"));decimal(saida,self.largura_px);saida.append(utf8(" "));
+        decimal(saida,self.altura_px);saida.append(utf8("\n255\n"));
+        saida.append(slice_of(self.pixels,0,self.largura_px*self.altura_px*3));
+    }
+    /// PNG RGB sem compressão (deflate "stored"): simples e sem dependências.
+    fn png(borrow self,borrow mut saida:binary::Buffer):void{
+        saida.push(byte(0x89));saida.append(utf8("PNG\r\n\x1a\n"));
+        own cabecalho:binary::Buffer=new binary::Buffer();
+        cabecalho.append(utf8("IHDR"));cabecalho.push_u32_be(self.largura_px);cabecalho.push_u32_be(self.altura_px);
+        cabecalho.push(byte(8));cabecalho.push(byte(2));cabecalho.push(byte(0));cabecalho.push(byte(0));cabecalho.push(byte(0));
+        bloco(saida,cabecalho);
+        val linha:int=self.largura_px*3+1;val total:int=linha*self.altura_px;
+        own z:binary::Buffer=new binary::Buffer();z.reserve(total+total/65535*5+16);
+        z.append(utf8("IDAT"));z.push(byte(0x78));z.push(byte(0x01));
+        let a:int=1;let b:int=0;let feito:int=0;let restante:int=0;
+        while(feito<total){
+            val n:int=menor(65535,total-feito);
+            if(feito+n==total){z.push(byte(1));}else{z.push(byte(0));}
+            z.push_u16_le(n);z.push_u16_le(n^0xffff);
+            for(let i:int=feito;i<feito+n;i++){
+                val y:int=i/linha;val c:int=i%linha;let v:int=0;
+                if(c>0){v=int(self.pixels[y*self.largura_px*3+c-1]);}
+                z.push(byte(v));a=(a+v)%65521;b=(b+a)%65521;
+            }
+            feito+=n;
+        }
+        z.push_u32_be((b<<16)|a);
+        bloco(saida,z);
+        own fim:binary::Buffer=new binary::Buffer();fim.append(utf8("IEND"));bloco(saida,fim);
+    }
+    fn close(borrow mut self):void{self.aberta=false;own p:*byte=move(self.pixels);own g:*byte=move(self.glifos);}
+}
+
+/// Um bloco PNG: tamanho, tipo+dados (em `corpo`) e CRC.
+safe fn bloco(borrow mut saida:binary::Buffer,borrow corpo:binary::Buffer):void{
+    saida.push_u32_be(corpo.size()-4);saida.append(corpo.as_slice());saida.push_u32_be(hash::crc32(corpo.as_slice()));
+}
+
+/// Escreve um inteiro não negativo em decimal ASCII.
+public safe fn decimal(borrow mut saida:binary::Buffer,valor:int):void{
+    if(valor>=10){decimal(saida,valor/10);}saida.push(byte(48+valor%10));
+}
