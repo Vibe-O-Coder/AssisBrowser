@@ -42,15 +42,19 @@ jobs:
         run: python3 tests/test-navegador.py
       - name: Página inicial renderizada
         run: |
-          export ASSIS_PATH=$PWD/.htdl:$PWD/.fluxstyle:$PWD/.sanscript
+          export ASSIS_PATH=$PWD:$PWD/.htdl:$PWD/.fluxstyle:$PWD/.sanscript
+          python3 tools/gerar-padrao.py && git diff --exit-code motor/padrao.assis
           .assisscript/bin/assis build assisbrowser.assis -o assisbrowser
           ./assisbrowser exemplos/inicio.htdl --png inicio.png
           ./assisbrowser exemplos/inicio.htdl --texto
+          ./assisbrowser exemplos/html-parecido.htdl --png html-parecido.png --altura 1100
           .assisscript/bin/assis build --target windows-x64 assisbrowser.assis -o assisbrowser.exe
       - uses: actions/upload-artifact@v4
         with:
           name: inicio-png
-          path: inicio.png
+          path: |
+            inicio.png
+            html-parecido.png
       - uses: actions/upload-artifact@v4
         with:
           name: assisbrowser-windows

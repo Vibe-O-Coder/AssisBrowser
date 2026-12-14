@@ -16,9 +16,10 @@ ORIGEM = sys.argv[1] if len(sys.argv) > 1 else '/usr/share/fonts/truetype/dejavu
 SAIDA = Path(__file__).resolve().parent.parent / 'motor' / 'fonte.assis'
 LARGURA, ALTURA = 8, 16
 # Fora do Latin-1, só o que aparece muito em texto e na interface:
-# travessões, aspas curvas, marcador, reticências, euro, setas, recarregar, ok, fechar.
+# travessões, aspas curvas, marcador, reticências, euro, setas, recarregar, ok, fechar,
+# triângulos de abrir/fechar (details, select).
 EXTRAS = [0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2026, 0x20AC,
-          0x2190, 0x2192, 0x21BB, 0x2713, 0x2715]
+          0x2190, 0x2192, 0x21BB, 0x2713, 0x2715, 0x25B8, 0x25BE]
 CODIGOS = list(range(0x20, 0x7F)) + list(range(0xA0, 0x100)) + EXTRAS
 
 fonte = ImageFont.truetype(ORIGEM, 13)

@@ -20,7 +20,8 @@ Precisa do compilador [AssisScript](https://github.com/Vibe-O-Coder/AssisScript)
 (`make -B bin/assis` no checkout).
 
 ```sh
-assis build assisbrowser.assis -o assisbrowser
+python3 tools/construir.py                                # gera ./assisbrowser
+python3 tools/construir.py --windows                      # gera assisbrowser.exe
 ./assisbrowser exemplos/inicio.htdl --janela              # janela nativa
 ./assisbrowser exemplos/inicio.htdl --png inicio.png      # janela desenhada num PNG
 ./assisbrowser exemplos/inicio.htdl --texto               # página como texto
@@ -31,20 +32,27 @@ assis build assisbrowser.assis -o assisbrowser
 Na janela: roda do mouse, setas, Page Up/Down, Espaço, Home e End rolam;
 Ctrl+roda, Ctrl++ e Ctrl+- mudam o zoom (degraus do Firefox), Ctrl+0 volta a
 100%; F5 ou Ctrl+R recarregam; clicar num link interno (`href="#id"`) rola até
-o destino; Esc, Ctrl+W ou Ctrl+Q fecham. Para Windows, compile com
-`assis build --target windows-x64 assisbrowser.assis -o assisbrowser.exe`.
+o destino; Esc, Ctrl+W ou Ctrl+Q fecham.
 
 A folha de estilo é `--estilo arquivo.fs` ou, se omitida, o `.fs` com o mesmo
 nome ao lado do `.htdl`. Endereços de rede (`https://...`) são recusados nesta
 versão, sem nenhuma conexão; `file://` e caminhos locais abrem.
 
-Para usar as versões mais novas de HTDL, FluxStyle e SansSCript em vez das
-cópias distribuídas com o compilador, ponha as raízes dos repositórios no
-`ASSIS_PATH`:
+O motor de página (`std/page*`, `frame*`, `viewer`, `reader`, `window`)
+mora em `std/` deste repositório. HTDL, FluxStyle e SansSCript vêm dos
+repositórios próprios. `tools/construir.py` monta o `ASSIS_PATH` sozinho
+(este repositório primeiro, depois os irmãos). Para chamar `assis` direto:
 
 ```sh
-export ASSIS_PATH=../Hypertext-Div-Language-HTDL-:../FluxStyle-FS-:../SansSCript-SSC-
+export ASSIS_PATH=$PWD:../Hypertext-Div-Language-HTDL-:../FluxStyle-FS-:../SansSCript-SSC-
+assis build assisbrowser.assis -o assisbrowser
 ```
+
+Páginas HTDL 0.2 (`version="0.2"`) abrem com tabelas, citação, código
+pré-formatado, figura, detalhes, seleção e área de texto. A folha padrão do
+navegador fica em `motor/padrao.fs` (FluxStyle 0.2); depois de editá-la, rode
+`python3 tools/gerar-padrao.py`. A folha do autor vence a padrão propriedade
+por propriedade, sem cascata.
 
 ## Testes
 
@@ -73,6 +81,9 @@ teclado e o mouse falsos vêm de `tests/ferramentas/x11-entrada.assis`.
 | `plataforma/janela.assis` | janela nativa: Xlib (Linux) e user32/gdi32 (Windows) |
 | `motor/raster.assis` | rasterizador por software, PNG e PPM |
 | `motor/fonte.assis` | fonte bitmap 8x16 gerada por `tools/gerar-fonte.py` |
+| `motor/padrao.fs` | folha padrão do navegador (gera `motor/padrao.assis`) |
+| `std/` | motor de página trazido do AssisScript (layout, FluxStyle, leitura) |
+| `tools/` | construir, gerar fonte e folha padrão |
 | `exemplos/` | páginas de exemplo |
 | `docs/` | arquitetura, lacunas encontradas no AssisScript |
 

@@ -121,21 +121,32 @@ safe fn mostrar_texto(borrow guia:aba::Aba):void{
     own linha:binary::Buffer=new binary::Buffer();
     linha.append(utf8("== "));linha.append(q.title());linha.append(utf8(" =="));print(linha.as_slice());
     // Caixas em ordem de documento; o marcador de um item vai na primeira linha seguinte.
-    let marcador:int= -1;
+    // Células da mesma linha de tabela saem juntas: "| a | b |".
+    let marcador:int= -1;own tabela:binary::Buffer=new binary::Buffer();let linha_y:int= -1;
     for(let i:int=0;i<q.size();i++){
         val b:pageframe::Box=q.box(i);if(len(q.marker(i))>0){marcador=i;}
+        val celula:bool=b.kind==pageframe::CELL || b.kind==pageframe::HEADER_CELL;
+        if(tabela.size()>0 && (!celula || b.bounds.y!=linha_y)){tabela.append(utf8("|"));print(tabela.as_slice());tabela.clear();}
+        if(celula){
+            linha_y=b.bounds.y;tabela.append(utf8("| "));
+            for(let j:int=0;j<q.run_count();j++){if(q.run(j).box==i){tabela.append(q.run_text(j));tabela.append(utf8(" "));}}
+            continue;
+        }
+        if(b.kind==pageframe::SEPARATOR){print("----");}
         let primeira:bool=true;
         for(let j:int=0;j<q.run_count();j++){
             if(q.run(j).box!=i){continue;}linha.clear();
             if(primeira && b.kind==8){linha.append(utf8("# "));}
-            else if(b.kind==9){if(primeira){linha.append(utf8("[ "));}else{linha.append(utf8("  "));}}
+            else if(b.kind==9 || b.kind==pageframe::SELECT){if(primeira){linha.append(utf8("[ "));}else{linha.append(utf8("  "));}}
             if(marcador>=0){linha.append(q.marker(marcador));linha.append(utf8(" "));marcador= -1;}
             linha.append(q.run_text(j));
             if(b.kind==9){linha.append(utf8(" ]"));}
+            if(b.kind==pageframe::SELECT){linha.append(utf8(" ▾ ]"));}
             if(b.kind==17){linha.append(utf8(" (link)"));}
             print(linha.as_slice());primeira=false;
         }
     }
+    if(tabela.size()>0){tabela.append(utf8("|"));print(tabela.as_slice());}
 }
 
 /// Desenha a janela inteira (moldura + página ou página de erro) na tela.
