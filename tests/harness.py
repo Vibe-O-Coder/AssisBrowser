@@ -36,7 +36,8 @@ for variavel, pasta, irmao, marcador in [
         IRMAOS.append(raiz)
 
 AMBIENTE = dict(os.environ)
-AMBIENTE['ASSIS_PATH'] = os.pathsep.join([str(p) for p in IRMAOS] +
+# Este repositório primeiro: std/ daqui é a fonte oficial do motor de página.
+AMBIENTE['ASSIS_PATH'] = os.pathsep.join([str(REPO)] + [str(p) for p in IRMAOS] +
                                          [p for p in os.environ.get('ASSIS_PATH', '').split(os.pathsep) if p])
 
 

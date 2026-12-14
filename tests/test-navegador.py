@@ -97,6 +97,60 @@ class Navegador(unittest.TestCase):
         self.assertIn('# Documento sem folha', r.stdout)
         self.assertIn('• primeiro item', r.stdout)
 
+    def test_htdl_02_como_texto(self):
+        r = rodar('exemplos/html-parecido.htdl', '--texto')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        linhas = r.stdout.splitlines()
+        self.assertIn('Texto com ênfase forte, ênfase e htdl::load_catalog no meio.', linhas)  # inline coletado
+        self.assertIn('Esta linha veio depois de um break. Veja o exemplo de tabela.', linhas)  # break
+        self.assertIn('----', linhas)                                                         # separator
+        self.assertIn('    print("olá");', linhas)                                            # pre preserva espaços
+        self.assertIn('| Linguagem | Papel | Arquivo |', linhas)                               # tabela
+        self.assertIn('| SansSCript, complemento de movimento do FluxStyle | .sscr |', linhas)
+        self.assertIn('▾ Detalhes abertos', linhas)
+        self.assertIn('Este texto aparece porque o details está aberto.', linhas)
+        self.assertIn('▸ Detalhes fechados', linhas)
+        self.assertNotIn('Este texto não aparece.', r.stdout)                                 # details fechado
+        self.assertIn('[ Escuro ▾ ]', linhas)                                                 # option selected
+
+    def test_htdl_02_desenho_e_folha_padrao(self):
+        saida = TMP / 'html-parecido.png'
+        r = rodar('exemplos/html-parecido.htdl', '--png', saida, '--largura', 800, '--altura', 1100)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        _, _, pixel = ler_png(saida)
+        cores = {pixel(x, y) for x in range(0, 800, 3) for y in range(80, 1100, 3)}
+        self.assertIn(0xeef1f4, cores)   # header-cell
+        self.assertIn(0xf3f5f7, cores)   # preformatted
+        self.assertIn(0xc5ccd3, cores)   # bordas e separator
+        # A folha padrão dá 30px ao heading de nível 1: o título ocupa mais de 24 linhas de pixels.
+        linhas_com_tinta = [y for y in range(80, 160) if any(pixel(x, y) != 0xffffff for x in range(16, 300))]
+        self.assertGreater(len(linhas_com_tinta), 24)
+
+    def test_folha_do_autor_substitui_a_padrao(self):
+        pagina = TMP / 'autor.htdl'
+        pagina.write_text('<div type="document" version="0.2" lang="pt-BR"><div type="head"><div type="title">t</div></div>'
+                          '<div type="body"><div type="heading" level="1" id="t">Título</div></div></div>', encoding='utf-8')
+        (TMP / 'autor.fs').write_text('flow T{12px -> text.size;} bind #t to T;', encoding='utf-8')
+        com_autor = rodar(pagina, '--texto', '--largura', 240).stdout
+        (TMP / 'autor.fs').write_text('', encoding='utf-8')
+        so_padrao = rodar(pagina, '--texto', '--largura', 240).stdout
+        self.assertIn('# Título', com_autor)
+        saida_a, saida_p = TMP / 'autor-a.png', TMP / 'autor-p.png'
+        (TMP / 'autor.fs').write_text('flow T{12px -> text.size;} bind #t to T;', encoding='utf-8')
+        rodar(pagina, '--png', saida_a, '--largura', 300, '--altura', 200)
+        (TMP / 'autor.fs').write_text('', encoding='utf-8')
+        rodar(pagina, '--png', saida_p, '--largura', 300, '--altura', 200)
+        def altura_tinta(caminho):
+            _, _, pixel = ler_png(caminho)
+            return len([y for y in range(80, 200) if any(pixel(x, y) != 0xffffff for x in range(16, 280))])
+        self.assertLess(altura_tinta(saida_a), altura_tinta(saida_p))
+        self.assertIn('# Título', so_padrao)
+
+    def test_folha_padrao_gerada_esta_em_dia(self):
+        antes = (REPO / 'motor' / 'padrao.assis').read_bytes()
+        subprocess.run([sys.executable, str(REPO / 'tools' / 'gerar-padrao.py')], check=True, capture_output=True)
+        self.assertEqual((REPO / 'motor' / 'padrao.assis').read_bytes(), antes)
+
     def test_zoom_reorganiza_linhas(self):
         normal = rodar('exemplos/inicio.htdl', '--texto').stdout.splitlines()
         grande = rodar('exemplos/inicio.htdl', '--texto', '--zoom', 200).stdout.splitlines()

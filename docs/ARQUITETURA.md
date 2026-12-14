@@ -54,20 +54,23 @@ Decisões:
 ## De onde vem cada parte do motor
 
 O motor de página (documentos, FluxStyle, layout, leitura, edição, worker) foi
-construído dentro do AssisScript (`stdlib/page*`, `frame*`, `viewer`,
-`reader`, `window`, `providers/`). Nesta etapa o AssisBrowser o **usa** pelo
-`import "std/..."`; HTDL, FluxStyle e SansSCript vêm dos repositórios próprios
-pelo `ASSIS_PATH`. A mudança desses módulos para cá é a etapa B abaixo, feita
-com cuidado porque os testes e exemplos do AssisScript ainda dependem deles.
+construído dentro do AssisScript e agora mora em `std/` deste repositório
+(22 módulos). O AssisScript guarda uma cópia sincronizada por
+`tools/sync-ecosystem.py` (raiz `ASSISBROWSER_ROOT`), porque os testes e
+exemplos de lá ainda os usam; a fonte oficial é aqui. HTDL, FluxStyle e
+SansSCript vêm dos repositórios próprios pelo `ASSIS_PATH`, com este
+repositório na frente para que `import "std/pageframe.assis"` ache a versão
+daqui.
 
 ## Limites conhecidos do esqueleto
 
-- Layout herdado do `pageframe`: até 256 caixas e 256 nós estilizados por
-  página, sem `paint.radius`, sem os elementos novos do HTDL 0.2 (abrem com
-  "Página não suportada").
-- Sem folha padrão do navegador: o FluxStyle só seleciona por `#id` e
-  `.classe`, então não dá para dizer "todo heading de nível 1 tem 32px". Pedido
-  feito ao FluxStyle (seletor por tipo).
+- Layout do `pageframe`: até 256 caixas e 256 nós estilizados por página,
+  sem `paint.radius` e sem as propriedades 16..26 do FluxStyle 0.2.
+- Elementos em linha do HTDL 0.2 (`emphasis`, `strong`, `code`, `span`,
+  links dentro de parágrafo) viram texto corrido do bloco: ainda não há
+  trechos com estilo próprio dentro de uma linha.
+- Tabela simples: colunas de largura igual (com `columns` para juntar
+  células), sem largura pelo conteúdo.
 - Fonte bitmap 8x16 ampliada por amostragem: legível, mas serrilhada em
   tamanhos grandes. Precisa de atlas em vários tamanhos ou rasterização de
   contornos.
@@ -82,13 +85,15 @@ A. **Janela nativa** (feito em 0.2.0 para Linux X11 e Windows, sem DLL em C:
    apresenta a tela inteira como bitmap; o Windows usa o procedimento padrão
    e lê tudo da fila de mensagens, sem callback de C para AssisScript.
    Falta: macOS, Wayland, cursores, foco por Tab, Ctrl+L/T e Alt+setas.
-B. **Motor no repositório próprio.** Mover `page*`, `frame*`, `viewer`,
-   `reader`, `window` e `providers/` do AssisScript para cá, mantendo cópia
-   sincronizada lá até os testes de lá migrarem (mesmo modelo de HTDL/FS/SSC).
-C. **HTDL 0.2 no layout**: ênfase, código, citação, tabela, figura, detalhes,
-   seleção e área de texto, junto com o repositório do HTDL.
-D. **Folha padrão do navegador** em FluxStyle, quando houver seletor por tipo,
-   com temas claro/escuro/alto contraste escolhidos pelo usuário.
+B. **Motor no repositório próprio** (feito em 0.2.0): `std/` com 22 módulos;
+   `providers/` (MSAA, IME do Windows) continua no AssisScript por enquanto.
+C. **HTDL 0.2 no layout** (feito em 0.2.0 para blocos): citação, código
+   pré-formatado, tabela, figura, detalhes, seleção, área de texto,
+   separador e quebra de linha. Falta: trechos em linha com estilo.
+D. **Folha padrão do navegador** (feito em 0.2.0): `motor/padrao.fs` em
+   FluxStyle 0.2, avaliada como programa separado; o valor do autor vence
+   quando ele define a propriedade (doc 14 §3). Falta: temas claro, escuro e
+   alto contraste escolhidos pelo usuário.
 E. **Abas, histórico, favoritos e configurações** (personalização da moldura em
    FluxStyle), perfil local, limpeza de dados por site.
 F. **Rede com permissões**: HTTP(S) do AssisScript (`std/http`) por trás de uma

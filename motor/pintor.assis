@@ -32,6 +32,16 @@ public safe fn pintar(borrow frame:pageframe::Frame,borrow mut tela:raster::Tela
         // Botão com a cor padrão do motor ganha borda discreta; com folha própria, o autor decide.
         if(b.kind==9 && b.background==0xd9e6e4ff){tela.contorno(area(b.bounds,dx,dy),recorte,0x8a9a98ff,1);comandos++;}
         val tinta:int=pagepresent_alpha(b.foreground,b.opacity);
+        val caixa:raster::Area=area(b.bounds,dx,dy);
+        // Elementos do HTDL 0.2 que o navegador desenha por conta própria.
+        if(b.kind==pageframe::SEPARATOR){tela.retangulo(new raster::Area(caixa.x,caixa.y+caixa.altura/2,caixa.largura,1),recorte,0xc5ccd3ff);comandos++;}
+        if(b.kind==pageframe::QUOTE){tela.retangulo(new raster::Area(caixa.x+4,caixa.y,3,caixa.altura),recorte,0xc5ccd3ff);comandos++;}
+        if(b.kind==pageframe::CELL || b.kind==pageframe::HEADER_CELL || b.kind==pageframe::TEXTAREA){tela.contorno(caixa,recorte,0xc5ccd3ff,1);comandos++;}
+        if(b.kind==pageframe::SELECT){
+            tela.contorno(caixa,recorte,0x8a9a98ff,1);
+            val px:int=pageframe::pixels(b.text_size);
+            tela.texto(utf8("▾"),caixa.x+caixa.largura-px,caixa.y+(caixa.altura-px)/2,px,tinta,recorte,false);comandos++;
+        }
         val negrito:bool=pageframe::pixels(b.weight)>=600 || b.kind==8;
         val px:int=pageframe::pixels(b.text_size);
         val conteudo:raster::Area=raster::cortar(area(frame.content_clip(i),dx,dy),janela);
@@ -43,6 +53,7 @@ public safe fn pintar(borrow frame:pageframe::Frame,borrow mut tela:raster::Tela
             val r:pageframe::Run=frame.run(j);if(r.box!=i){continue;}
             val y:int=r.bounds.y+dy+(r.bounds.height-px)/2;
             // Links: sublinhado na cor do texto.
+            // O texto termina antes da quebra forçada (byte 10), que não se desenha.
             tela.texto(frame.run_text(j),r.bounds.x+dx,y,px,tinta,conteudo,negrito);comandos++;
             if(b.kind==17){tela.retangulo(new raster::Area(r.bounds.x+dx,y+px-1,r.bounds.width,1),conteudo,tinta);}
         }

@@ -4,6 +4,7 @@ import "std/fs.assis";
 import "std/binary.assis";
 import "std/str.assis";
 import "pintor.assis";
+import "padrao.assis";
 
 // Uma aba: documento HTDL, folha FluxStyle e o quadro diagramado.
 // Nesta etapa só abre arquivos locais. Endereços de rede são recusados de
@@ -70,6 +71,9 @@ public final class Aba{
         own entradas:fluxstyle::Inputs=try_new fluxstyle::Inputs(64);
         if(loja==null || pagina==null || entradas==null){self.codigo=SEM_MEMORIA;return self.codigo;}
         if(!pagina.is_open()){self.codigo=ESTILO_INVALIDO;self.detalhe=pagina.diagnostic().code;return self.codigo;}
+        // A folha padrão do navegador entra antes de avaliar a do autor.
+        val padrao_codigo:int=padrao::aplicar(pagina);
+        if(padrao_codigo!=0){self.codigo=ESTILO_INVALIDO;self.detalhe=padrao_codigo;return self.codigo;}
         val diagnostico:htdl::Diagnostic=htdl::load_catalog(loja,1,fonte.as_slice());
         if(diagnostico.code!=0){self.codigo=HTDL_INVALIDO;self.detalhe=diagnostico.code;return self.codigo;}
         val estilos:int=pagina.refresh(loja.active_document(),entradas);

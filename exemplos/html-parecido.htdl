@@ -1,0 +1,48 @@
+<div type="document" version="0.2" lang="pt-BR">
+  <div type="head">
+    <div type="title">HTDL 0.2 no AssisBrowser</div>
+  </div>
+  <div type="body">
+    <div type="main">
+      <div type="heading" level="1">Elementos do HTDL 0.2</div>
+      <div type="paragraph">Texto com <div type="strong">ênfase forte</div>, <div type="emphasis">ênfase</div> e
+        <div type="code" language="assis">htdl::load_catalog</div> no meio.<div type="break"></div>Esta linha veio depois de um break.
+        Veja o <div type="link" href="#tabela">exemplo de tabela</div>.</div>
+      <div type="separator"></div>
+      <div type="quote" cite="https://example.com/">
+        <div type="paragraph">Uma citação recuada, como o blockquote do HTML.</div>
+      </div>
+      <div type="preformatted" language="assis">safe fn main():int{
+    print("olá");
+    return 0;
+}</div>
+      <div type="table" id="tabela" a11y-label="Linguagens do ecossistema">
+        <div type="caption">Linguagens do ecossistema</div>
+        <div type="row"><div type="header-cell">Linguagem</div><div type="header-cell">Papel</div><div type="header-cell">Arquivo</div></div>
+        <div type="row"><div type="cell">HTDL</div><div type="cell">estrutura</div><div type="cell">.htdl</div></div>
+        <div type="row"><div type="cell">FluxStyle</div><div type="cell">estilo e layout</div><div type="cell">.fs</div></div>
+        <div type="row"><div type="cell" columns="2">SansSCript, complemento de movimento do FluxStyle</div><div type="cell">.sscr</div></div>
+      </div>
+      <div type="figure">
+        <div type="paragraph">Conteúdo de uma figura.</div>
+        <div type="caption">Legenda da figura</div>
+      </div>
+      <div type="details" open="true">
+        <div type="summary">Detalhes abertos</div>
+        <div type="paragraph">Este texto aparece porque o details está aberto.</div>
+      </div>
+      <div type="details">
+        <div type="summary">Detalhes fechados</div>
+        <div type="paragraph">Este texto não aparece.</div>
+      </div>
+      <div type="aside" a11y-label="Nota"><div type="paragraph">Um aside com uma nota lateral.</div></div>
+      <div type="form" id="f">
+        <div type="select" name="tema" a11y-label="Tema">
+          <div type="option" value="claro">Claro</div>
+          <div type="option" value="escuro" selected="true">Escuro</div>
+        </div>
+        <div type="textarea" name="nota" a11y-label="Nota">Escreva aqui.</div>
+      </div>
+    </div>
+  </div>
+</div>
