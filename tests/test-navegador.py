@@ -146,6 +146,76 @@ class Navegador(unittest.TestCase):
         self.assertLess(altura_tinta(saida_a), altura_tinta(saida_p))
         self.assertIn('# Título', so_padrao)
 
+    def test_trechos_em_linha_com_estilo(self):
+        saida = TMP / 'trechos.png'
+        r = rodar('exemplos/html-parecido.htdl', '--png', saida, '--largura', 800, '--altura', 300)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        _, _, pixel = ler_png(saida)
+        cores = {pixel(x, y) for x in range(0, 800) for y in range(140, 200)}
+        self.assertIn(0xe8ecf0, cores)   # fundo do code em linha
+        self.assertIn(0x006d77, cores)   # link em linha: cor e sublinhado
+        # strong desenha mais tinta que o mesmo texto comum; emphasis desloca os pixels (itálico).
+        def tinta(trecho):
+            pagina = TMP / 'peso.htdl'
+            pagina.write_text('<div type="document" version="0.2" lang="pt-BR"><div type="head"><div type="title">t</div></div>'
+                              '<div type="body"><div type="paragraph">' + trecho + '</div></div></div>', encoding='utf-8')
+            png = TMP / 'peso.png'
+            self.assertEqual(rodar(pagina, '--png', png, '--largura', 300, '--altura', 140).returncode, 0)
+            _, _, px = ler_png(png)
+            return [(x, y) for x in range(300) for y in range(80, 140) if px(x, y) < 0x808080]
+        comum = tinta('mmmm HTDL')
+        self.assertGreater(len(tinta('<div type="strong">mmmm HTDL</div>')), len(comum))
+        self.assertNotEqual(tinta('<div type="emphasis">mmmm HTDL</div>'), comum)
+
+    def test_trecho_em_linha_com_folha_do_autor(self):
+        pagina = TMP / 'trecho.htdl'
+        pagina.write_text('<div type="document" version="0.2" lang="pt-BR"><div type="head"><div type="title">t</div></div>'
+                          '<div type="body"><div type="paragraph">Um <div type="strong" class="alerta">aviso</div> '
+                          'e <div type="emphasis">fim</div>.</div></div></div>', encoding='utf-8')
+        (TMP / 'trecho.fs').write_text('flow A{#c0392b -> paint.text;#fff3c4 -> paint.background;} bind .alerta to A;',
+                                       encoding='utf-8')
+        saida = TMP / 'trecho.png'
+        r = rodar(pagina, '--png', saida, '--largura', 300, '--altura', 160)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, _, pixel = ler_png(saida)
+        cores = {pixel(x, y) for x in range(0, 300) for y in range(80, 160)}
+        self.assertIn(0xfff3c4, cores)
+        self.assertIn(0xc0392b, cores)
+        self.assertIn('Um aviso e fim.', rodar(pagina, '--texto').stdout)
+        # Tamanho de texto num trecho em linha ainda pede layout próprio: recusado.
+        (TMP / 'trecho.fs').write_text('flow A{30px -> text.size;} bind .alerta to A;', encoding='utf-8')
+        self.assertNotEqual(rodar(pagina, '--texto').returncode, 0)
+
+    def test_fluxstyle_02_layout_e_cantos(self):
+        saida = TMP / 'layout-fs02.png'
+        r = rodar('exemplos/layout-fs02.htdl', '--png', saida, '--largura', 600, '--altura', 420)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, _, pixel = ler_png(saida)
+        self.assertEqual(pixel(180, 113), 0x1f4fa0)   # paint.borderWidth/borderColor
+        self.assertEqual(pixel(33, 113), 0xffffff)    # paint.radius: canto fora do arredondado
+        self.assertEqual(pixel(300, 182), 0xfde2c4)   # layout.grow: "Dois" ocupa a sobra da row
+        self.assertEqual(pixel(100, 242), 0xe3f4ea)   # layout.wrap: D na segunda linha
+        self.assertEqual(pixel(270, 242), 0xe3f4ea)   # justify spaceBetween: E no fim da linha
+        self.assertEqual(pixel(150, 242), 0xffffff)
+        self.assertEqual(pixel(45, 290), 0xffffff)    # layout.margin de 20px
+        self.assertEqual(pixel(52, 290), 0xf0e0f0)
+        self.assertEqual(pixel(60, 283), 0xffffff)    # text.lineHeight 2: caixa de 40px
+        self.assertEqual(pixel(60, 284), 0xf0e0f0)
+
+    def test_fluxstyle_03_escala_rotacao_opacidade(self):
+        saida = TMP / 'apresentacao-fs03.png'
+        r = rodar('exemplos/apresentacao-fs03.htdl', '--png', saida, '--largura', 600, '--altura', 300)
+        if r.returncode != 0 and 'FluxStyle' in r.stdout + r.stderr:
+            self.skipTest('FluxStyle 0.3 ainda não está no ASSIS_PATH')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, _, pixel = ler_png(saida)
+        self.assertEqual(pixel(30, 140), 0xffffff)    # target.rotate: canto da caixa original ficou vazio
+        self.assertEqual(pixel(170, 170), 0x1f4fa0)   # ... e a caixa girada passa abaixo dela
+        self.assertEqual(pixel(205, 150), 0x1f7a4d)   # target.scale 1.5: além da caixa original
+        self.assertEqual(pixel(395, 150), 0x1f7a4d)
+        self.assertEqual(pixel(495, 150), 0xe6b0ab)   # target.opacity 0.4 sobre branco
+        self.assertEqual(pixel(100, 234), 0xeef3f8)   # sem reflow: o parágrafo de baixo não se moveu
+
     def test_folha_padrao_gerada_esta_em_dia(self):
         antes = (REPO / 'motor' / 'padrao.assis').read_bytes()
         subprocess.run([sys.executable, str(REPO / 'tools' / 'gerar-padrao.py')], check=True, capture_output=True)
@@ -364,6 +434,23 @@ class JanelaX11(unittest.TestCase):
                                                             'clicar:40,20', 'esperar:500'])
         self.assertEqual(codigo, 0, texto)
         self.assertEqual(self.pagina(final), self.pagina(self.png_sem_janela(self.INICIO)))
+
+    def test_link_em_linha_rola_ate_o_destino(self):
+        origem = (REPO / 'exemplos' / 'longo.htdl').read_text(encoding='utf-8')
+        pagina = TMP / 'longo-em-linha.htdl'
+        pagina.write_text(origem.replace('version="0.1"', 'version="0.2"').replace('<div type="link" href="#fim">Ir para o fim</div>',
+                                         '<div type="paragraph">Veja <div type="link" href="#fim">o fim</div> da página.</div>'),
+                          encoding='utf-8')
+        shutil.copy(REPO / 'exemplos' / 'longo.fs', TMP / 'longo-em-linha.fs')
+        _, _, pixel = ler_png(self.png_sem_janela(pagina))
+        alvo = [(x, y) for y in range(80, 140) for x in range(0, 700) if pixel(x, y) == 0x006d77]
+        self.assertTrue(alvo, 'link em linha não foi desenhado')
+        x, y = alvo[len(alvo) // 2]
+        codigo, _, final, texto = self.janela(pagina, ['esperar:200', 'clicar:%d,%d' % (x, y), 'esperar:400'])
+        self.assertEqual(codigo, 0, texto)
+        _, _, pixel = ler_png(final)
+        cores = {pixel(x, y) for x in range(0, 700, 5) for y in range(80, 400, 3)}
+        self.assertIn(0xe3f4ea, cores)
 
     def test_esc_fecha(self):
         codigo, segundos, _, texto = self.janela('exemplos/inicio.htdl', ['esperar:200', 'tecla:ff1b'], fechar=20000)

@@ -24,6 +24,25 @@ public safe fn caracteres(borrow texto:slice<byte>):int{
     let n:int=0;for(let i:int=0;i<len(texto);i++){if((int(texto[i])&0xc0)!=0x80){n++;}}return n;
 }
 
+pure fn floor_div(a:int,b:int):int{val q:int=a/b;if(a%b!=0 && (a<0)!=(b<0)){return q-1;}return q;}
+/// Quantas de 16 amostras (4x4) do pixel (x,y) caem dentro do retângulo
+/// `a` com cantos de raio `r`.
+pure fn cobertura(a:Area,r:int,x:int,y:int):int{
+    if(x<a.x || y<a.y || x>=a.x+a.largura || y>=a.y+a.altura){return 0;}
+    if(r<=0){return 16;}
+    // Coordenadas em quartos de pixel; o centro de cada amostra fica em 1/8.
+    let n:int=0;
+    for(let sy:int=0;sy<4;sy++){for(let sx:int=0;sx<4;sx++){
+        val px:int=x*8+sx*2+1;val py:int=y*8+sy*2+1;
+        let cx:int=px;let cy:int=py;
+        if(px<(a.x+r)*8){cx=(a.x+r)*8;}else if(px>(a.x+a.largura-r)*8){cx=(a.x+a.largura-r)*8;}
+        if(py<(a.y+r)*8){cy=(a.y+r)*8;}else if(py>(a.y+a.altura-r)*8){cy=(a.y+a.altura-r)*8;}
+        val dx:int=px-cx;val dy:int=py-cy;
+        if(dx*dx+dy*dy<=r*r*64){n++;}
+    }}
+    return n;
+}
+
 public final class Tela{
     private own pixels:*byte;private own glifos:*byte;
     private let largura_px:int;private let altura_px:int;private let aberta:bool;
@@ -68,6 +87,62 @@ public final class Tela{
         val r:Area=cortar(cortar(area,recorte),self.inteira());
         for(let y:int=r.y;y<r.y+r.altura;y++){for(let x:int=r.x;x<r.x+r.largura;x++){self.misturar(x,y,cor,255);}}
     }
+    /// Retângulo de cantos arredondados (raio em pixels), ou só o anel de
+    /// `espessura` pixels por dentro dele. Borda suavizada com 4x4 amostras.
+    fn forma(borrow mut self,area:Area,recorte:Area,cor:int,raio:int,espessura:int):void{
+        val e:int=maior(0,espessura);
+        val r:int=menor(maior(0,raio),menor(area.largura,area.altura)/2);
+        val dentro:Area=new Area(area.x+e,area.y+e,maior(0,area.largura-2*e),maior(0,area.altura-2*e));
+        val ri:int=menor(maior(0,r-e),menor(dentro.largura,dentro.altura)/2);
+        val alvo:Area=cortar(cortar(area,recorte),self.inteira());
+        for(let y:int=alvo.y;y<alvo.y+alvo.altura;y++){for(let x:int=alvo.x;x<alvo.x+alvo.largura;x++){
+            let c:int=cobertura(area,r,x,y);
+            if(c>0 && dentro.largura>0 && dentro.altura>0){c-=cobertura(dentro,ri,x,y);}
+            if(c>0){self.misturar(x,y,cor,(c*255+8)/16);}
+        }}
+    }
+    /// Compõe uma camada (desenhada duas vezes: sobre preto e sobre branco, o
+    /// que dá cor e alfa sem canal alfa na tela) com escala e rotação em torno
+    /// de (cx,cy) e opacidade. Tudo em Q16; (ox,oy) = canto da camada na tela.
+    fn compor(borrow mut self,borrow preto:Tela,borrow branco:Tela,ox:int,oy:int,cx:int,cy:int,
+            escala:int,seno:int,cosseno:int,opacidade:int,recorte:Area):void{
+        if(escala<=0 || opacidade<=0){return;}
+        val lw:int=preto.largura();val lh:int=preto.altura();
+        // Caixa envolvente dos quatro cantos transformados.
+        let x0:int=2147483647;let y0:int=2147483647;let x1:int= -2147483647;let y1:int= -2147483647;
+        for(let k:int=0;k<4;k++){
+            let px:int=ox*65536;if(k==1 || k==2){px=(ox+lw)*65536;}
+            let py:int=oy*65536;if(k>=2){py=(oy+lh)*65536;}
+            val dx:int=(px-cx)*escala/65536;val dy:int=(py-cy)*escala/65536;
+            val tx:int=cx+(dx*cosseno-dy*seno)/65536;val ty:int=cy+(dx*seno+dy*cosseno)/65536;
+            x0=menor(x0,tx/65536-1);y0=menor(y0,ty/65536-1);x1=maior(x1,tx/65536+2);y1=maior(y1,ty/65536+2);
+        }
+        val alvo:Area=cortar(cortar(new Area(x0,y0,x1-x0,y1-y0),recorte),self.inteira());
+        for(let y:int=alvo.y;y<alvo.y+alvo.altura;y++){for(let x:int=alvo.x;x<alvo.x+alvo.largura;x++){
+            // Volta do pixel da tela para a camada (rotação inversa, escala inversa).
+            val qx:int=(x*65536+32768)-cx;val qy:int=(y*65536+32768)-cy;
+            val rx:int=(qx*cosseno+qy*seno)/65536;val ry:int=(qy*cosseno-qx*seno)/65536;
+            val lx:int=cx+rx*65536/escala-ox*65536-32768;val ly:int=cy+ry*65536/escala-oy*65536-32768;
+            if(lx< -65536 || ly< -65536 || lx>=lw*65536 || ly>=lh*65536){continue;}
+            val ix:int=floor_div(lx,65536);val iy:int=floor_div(ly,65536);val fx:int=lx-ix*65536;val fy:int=ly-iy*65536;
+            let alfa:int=0;let soma0:int=0;let soma1:int=0;let soma2:int=0;
+            for(let k:int=0;k<4;k++){
+                val sx:int=ix+(k%2);val sy:int=iy+(k/2);
+                if(sx<0 || sy<0 || sx>=lw || sy>=lh){continue;}
+                let peso:int=65536-fx;if(k%2==1){peso=fx;}
+                if(k/2==1){peso=peso*fy/65536;}else{peso=peso*(65536-fy)/65536;}
+                val b:int=preto.pixel(sx,sy);val w:int=branco.pixel(sx,sy);
+                val a:int=255-(((w>>8)&255)-((b>>8)&255));
+                alfa+=a*peso;soma0+=((b>>16)&255)*peso;soma1+=((b>>8)&255)*peso;soma2+=(b&255)*peso;
+            }
+            val a:int=(alfa/65536)*opacidade/65536;if(a<=0){continue;}
+            val p:int=(y*self.largura_px+x)*3;
+            val c0:int=(soma0/65536)*opacidade/65536;val c1:int=(soma1/65536)*opacidade/65536;val c2:int=(soma2/65536)*opacidade/65536;
+            self.pixels[p]=byte(menor(255,c0+(int(self.pixels[p])*(255-a)+127)/255));
+            self.pixels[p+1]=byte(menor(255,c1+(int(self.pixels[p+1])*(255-a)+127)/255));
+            self.pixels[p+2]=byte(menor(255,c2+(int(self.pixels[p+2])*(255-a)+127)/255));
+        }}
+    }
     /// Contorno de `espessura` pixels por dentro da área.
     fn contorno(borrow mut self,area:Area,recorte:Area,cor:int,espessura:int):void{
         val e:int=menor(espessura,menor(area.largura,area.altura));
@@ -85,17 +160,33 @@ public final class Tela{
         }}
         return nivel;
     }
-    private fn glifo(borrow mut self,codigo:int,x0:int,y0:int,tamanho:int,cor:int,recorte:Area,negrito:bool):void{
+    private fn glifo(borrow mut self,codigo:int,x0:int,y0:int,tamanho:int,cor:int,recorte:Area,negrito:bool,italico:bool):void{
+        if(italico){
+            // Itálico sintético: cada faixa de linhas desliza para a direita conforme sobe
+            // (inclinação de ~1/5, como as fontes oblíquas).
+            val faixas:int=maior(1,tamanho/4);
+            for(let f:int=0;f<faixas;f++){
+                val topo:int=y0+f*tamanho/faixas;val fim:int=y0+(f+1)*tamanho/faixas;
+                val desvio:int=(tamanho-(topo-y0+fim-y0)/2)/5;
+                self.glifo_faixa(codigo,x0,y0,tamanho,cor,cortar(recorte,new Area(x0-tamanho,topo,3*tamanho,fim-topo)),negrito,desvio);
+            }
+            return;
+        }
+        self.glifo_faixa(codigo,x0,y0,tamanho,cor,recorte,negrito,0);
+    }
+    private fn glifo_faixa(borrow mut self,codigo:int,x0:int,y0:int,tamanho:int,cor:int,recorte:Area,negrito:bool,desvio:int):void{
         val base:int=fonte::indice(codigo)*fonte::LARGURA*fonte::ALTURA;
-        val w:int=avanco(tamanho);val r:Area=cortar(cortar(new Area(x0,y0,w+1,tamanho),recorte),self.inteira());
+        val w:int=avanco(tamanho);
+        val r:Area=cortar(cortar(new Area(x0+desvio,y0,w+1,tamanho),recorte),self.inteira());
         for(let y:int=r.y;y<r.y+r.altura;y++){
             val gy0:int=(y-y0)*fonte::ALTURA/tamanho;val gy1:int=maior(gy0+1,(y-y0+1)*fonte::ALTURA/tamanho);
             for(let x:int=r.x;x<r.x+r.largura;x++){
-                val gx0:int=(x-x0)*fonte::LARGURA/w;val gx1:int=maior(gx0+1,(x-x0+1)*fonte::LARGURA/w);
+                val gx:int=x-desvio;
+                val gx0:int=(gx-x0)*fonte::LARGURA/w;val gx1:int=maior(gx0+1,(gx-x0+1)*fonte::LARGURA/w);
                 let nivel:int=self.amostra(base,gx0,gx1,gy0,gy1);
-                if(negrito && x>x0){
-                    val bx0:int=(x-1-x0)*fonte::LARGURA/w;
-                    nivel=maior(nivel,self.amostra(base,bx0,maior(bx0+1,(x-x0)*fonte::LARGURA/w),gy0,gy1));
+                if(negrito && gx>x0){
+                    val bx0:int=(gx-1-x0)*fonte::LARGURA/w;
+                    nivel=maior(nivel,self.amostra(base,bx0,maior(bx0+1,(gx-x0)*fonte::LARGURA/w),gy0,gy1));
                 }
                 if(nivel>0){self.misturar(x,y,cor,nivel*85);}
             }
@@ -103,13 +194,17 @@ public final class Tela{
     }
     /// Escreve texto UTF-8 numa linha a partir de (x,y); devolve a largura usada.
     fn texto(borrow mut self,borrow conteudo:slice<byte>,x:int,y:int,tamanho:int,cor:int,recorte:Area,negrito:bool):int{
+        return self.texto_estilo(conteudo,x,y,tamanho,cor,recorte,negrito,false);
+    }
+    /// Como texto, com itálico opcional (inclinado, mesma largura de avanço).
+    fn texto_estilo(borrow mut self,borrow conteudo:slice<byte>,x:int,y:int,tamanho:int,cor:int,recorte:Area,negrito:bool,italico:bool):int{
         if(tamanho<4){return 0;}
         let cx:int=x;let i:int=0;
         while(i<len(conteudo)){
             val b:int=int(conteudo[i]);let codigo:int=b;let n:int=1;
             if(b>=0xf0){codigo=b&7;n=4;}else if(b>=0xe0){codigo=b&15;n=3;}else if(b>=0xc0){codigo=b&31;n=2;}
             for(let k:int=1;k<n && i+k<len(conteudo);k++){codigo=(codigo<<6)|(int(conteudo[i+k])&63);}
-            self.glifo(codigo,cx,y,tamanho,cor,recorte,negrito);cx+=avanco(tamanho);i+=n;
+            self.glifo(codigo,cx,y,tamanho,cor,recorte,negrito,italico);cx+=avanco(tamanho);i+=n;
         }
         return cx-x;
     }
