@@ -164,19 +164,21 @@ public final class Frame{
         let node:doctree::NodeId=htdl::query(tree,0,utf8(""),new doctree::NodeId());
         while(!doctree::absent(node)){
             let kind:int=htdl::kind(tree,node);
+            // Inline (e links dentro de texto), presentation e option não viram
+            // caixas: o texto deles é coletado pelo bloco ancestral. O teste usa
+            // o tipo HTDL, antes de os campos editáveis virarem 24/25.
+            let skip:bool=kind==24 || kind==44 || inline_kind(kind);
             if(kind==21){
                 val field:int=pageedit::kind(tree,node);
                 if(field>1){kind=22+field;}
             }
-            // Inline (e links dentro de texto), presentation e option não viram
-            // caixas: o texto deles é coletado pelo bloco ancestral.
-            let skip:bool=kind==24 || kind==44 || inline_kind(kind);
             if(kind==17 && !doctree::absent(tree.parent(node)) && text_container(htdl::kind(tree,tree.parent(node)))){skip=true;}
             if(skip){
                 for(let k:int=1;k<=15;k++){if(page.has(document,node,k)){self.fail(203,node);return;}}
                 node=htdl::query(tree,0,utf8(""),node);continue;
             }
-            if(kind>=25 && kind<=45){kind=100+kind;}
+            // Só tipos HTDL 25..45 passam a 100+tipo; os campos 24/25 ficam como estão.
+            if(htdl::kind(tree,node)>=25 && htdl::kind(tree,node)<=45){kind=100+kind;}
             if(kind>=4 && kind!=10 && kind!=11 && !self.hidden(tree,node)){
                 if(kind==7){
                     // Mixed inline author styles need shaped runs, outside this profile.
