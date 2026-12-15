@@ -15,11 +15,13 @@ value struct Field {
 public pure fn byte_limit():int {return 1024;}
 pure fn field_limit():int {return 64;}
 
-/// 0 other, 1 checkbox, 2 text (including the default), 3 number.
+/// 0 other (range), 1 toggle (checkbox, radio), 2 text (including the default
+/// and the HTDL 0.3 text kinds), 3 number.
 public safe fn kind(borrow tree:doctree::Tree,node:doctree::NodeId):int {
     if(htdl::kind(tree,node)!=21){return 0;}
     val type:doctree::NodeId=htdl::attribute(tree,node,18);
-    if(htdl::value_equals(tree,type,utf8("checkbox"))){return 1;}
+    if(htdl::value_equals(tree,type,utf8("checkbox")) || htdl::value_equals(tree,type,utf8("radio"))){return 1;}
+    if(htdl::value_equals(tree,type,utf8("range"))){return 0;}
     if(htdl::value_equals(tree,type,utf8("number"))){return 3;}
     return 2;
 }

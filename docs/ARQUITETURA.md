@@ -7,7 +7,7 @@ organiza, o que já existe e a ordem das próximas etapas.
 
 | Papel na web | No AssisBrowser | Repositório |
 | --- | --- | --- |
-| HTML | **HTDL** (`<div type="...">`), 0.1 e 0.2 | [Hypertext-Div-Language-HTDL-](https://github.com/Vibe-O-Coder/Hypertext-Div-Language-HTDL-) |
+| HTML | **HTDL** (`<div type="...">`), 0.1, 0.2 e 0.3 | [Hypertext-Div-Language-HTDL-](https://github.com/Vibe-O-Coder/Hypertext-Div-Language-HTDL-) |
 | CSS | **FluxStyle** (`.fs`): fluxos, `bind`, layout e pintura | [FluxStyle-FS-](https://github.com/Vibe-O-Coder/FluxStyle-FS-) |
 | animação/transições do CSS | **SansSCript** (`.sscr`), complemento do FluxStyle: movimento, molas, física | [SansSCript-SSC-](https://github.com/Vibe-O-Coder/SansSCript-SSC-) |
 | JavaScript | **AssisWeb**: o AssisScript com sintaxe parecida com JS, rodando isolado por página | (a criar, etapa 5) |
@@ -80,6 +80,17 @@ daqui.
   `paint.text` e `text.weight` na folha; tamanho de texto, margens ou
   layout num trecho são recusados (203). Links em linha respondem ao clique,
   mas ainda não entram na ordem de foco do Tab.
+- HTDL 0.3: `video` e `audio` não tocam (sem decodificador nem rede); a caixa
+  mostra o nome acessível e um símbolo de tocar, e `poster` e `track` não são
+  baixados. `progress`, `meter` e `input kind="range"` são desenhados com o
+  valor do documento; o range ainda não responde a mouse ou teclado, e
+  checkbox e radio também não respondem ao clique na janela do navegador
+  (o quadro já marca o radio e desmarca os outros do grupo, para quando a
+  janela tratar formulários). `dialog` só aparece com `open="true"`.
+  `small`, `subscript` e `superscript` usam o tamanho do texto da caixa (um
+  pedaço de linha ainda não muda a métrica): `small` sai em cor mais fraca, e
+  sub/sobrescrito sem deslocamento. `input kind="password"` é um campo de texto
+  como os outros; mascarar o valor fica com a etapa de formulários.
 - Tabela simples: colunas de largura igual (com `columns` para juntar
   células), sem largura pelo conteúdo.
 - Fonte bitmap 8x16 ampliada por amostragem: legível, mas serrilhada em
@@ -104,7 +115,13 @@ C. **HTDL 0.2 no layout** (feito em 0.2.0 para blocos): citação, código
    guarda cada trecho (`TextSpan`) e divide as linhas em pedaços de estilo
    único (`Piece`, com posição relativa à linha); o pintor desenha negrito,
    itálico sintético, fundo do `code` e link sublinhado, e `hit` acha links
-   em linha.
+   em linha. HTDL 0.3 (feito): mídia como área com o nome acessível,
+   `definitions`, `dialog`, `group` com `legend` (e `disabled` passa para os
+   campos), `progress`, `meter`, inputs `radio` e `range` e os trechos
+   `mark`, `small`, `abbreviation` (sublinhado pontilhado), `time`,
+   `subscript`, `superscript` e `keyboard`. Campos de texto agora entram no
+   quadro com contorno e placeholder (antes o tipo interno 24/25 deles
+   coincidia com `span`/`emphasis` e eles sumiam).
 D. **Folha padrão do navegador** (feito em 0.2.0): `motor/padrao.fs` em
    FluxStyle 0.2, avaliada como programa separado; o valor do autor vence
    quando ele define a propriedade (doc 14 §3). Falta: temas claro, escuro e

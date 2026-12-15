@@ -136,10 +136,15 @@ safe fn mostrar_texto(borrow guia:aba::Aba):void{
             continue;
         }
         if(b.kind==pageframe::SEPARATOR){print("----");}
+        if(b.kind==pageframe::PROGRESS || b.kind==pageframe::METER || b.kind==21 || pageframe::editable(b.kind)){
+            linha.clear();controle_texto(q,i,linha);print(linha.as_slice());continue;
+        }
         let primeira:bool=true;
         for(let j:int=0;j<q.run_count();j++){
             if(q.run(j).box!=i){continue;}linha.clear();
             if(primeira && b.kind==8){linha.append(utf8("# "));}
+            else if(primeira && b.kind==pageframe::VIDEO){linha.append(utf8("[vídeo] "));}
+            else if(primeira && b.kind==pageframe::AUDIO){linha.append(utf8("[áudio] "));}
             else if(b.kind==9 || b.kind==pageframe::SELECT){if(primeira){linha.append(utf8("[ "));}else{linha.append(utf8("  "));}}
             if(marcador>=0){linha.append(q.marker(marcador));linha.append(utf8(" "));marcador= -1;}
             linha.append(q.run_text(j));
@@ -150,6 +155,26 @@ safe fn mostrar_texto(borrow guia:aba::Aba):void{
         }
     }
     if(tabela.size()>0){tabela.append(utf8("|"));print(tabela.as_slice());}
+}
+
+/// Uma linha de texto para medidores e controles de formulário (HTDL 0.2 e 0.3).
+safe fn controle_texto(borrow q:pageframe::Frame,i:int,borrow mut linha:binary::Buffer):void{
+    val b:pageframe::Box=q.box(i);
+    if(pageframe::editable(b.kind)){
+        linha.append(utf8("[ "));if(len(q.placeholder(i))>0){linha.append(q.placeholder(i));}else{linha.append(utf8("____"));}
+        linha.append(utf8(" ]"));return;
+    }
+    val tipo:int=q.control(i);
+    if(b.kind==21 && tipo!=pageframe::CONTROL_RANGE){
+        val marcado:bool=q.checked(b.node)==1;
+        if(tipo==pageframe::CONTROL_RADIO){if(marcado){linha.append(utf8("(•)"));}else{linha.append(utf8("( )"));}}
+        else{if(marcado){linha.append(utf8("[x]"));}else{linha.append(utf8("[ ]"));}}
+        if(!q.labelled(i)){linha.append(utf8(" "));linha.append(q.name(i));}return;
+    }
+    linha.append(utf8("[ "));if(len(q.name(i))>0){linha.append(q.name(i));linha.append(utf8(": "));}
+    val parte:int=q.gauge(i);
+    if(parte==pageframe::GAUGE_UNKNOWN){linha.append(utf8("…"));}else{raster::decimal(linha,(parte*100+32768)>>16);linha.append(utf8("%"));}
+    linha.append(utf8(" ]"));
 }
 
 /// Desenha a janela inteira (moldura + página ou página de erro) na tela.
