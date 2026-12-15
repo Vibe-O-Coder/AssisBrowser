@@ -1,5 +1,6 @@
 namespace pintor;
 import "std/pageframe.assis";
+import "std/pageedit.assis";
 import "raster.assis";
 import "std/math.assis";
 
@@ -21,9 +22,11 @@ public safe fn medir(borrow conteudo:slice<byte>,tamanho:int,peso:int):int{
 pure fn area(r:pageframe::Rect,dx:int,dy:int):raster::Area{return new raster::Area(r.x+dx,r.y+dy,r.width,r.height);}
 
 /// Desenha o quadro em `tela`, deslocado para (dx,dy) e limitado a `janela`.
-/// Devolve quantos comandos de desenho foram emitidos.
-public safe fn pintar(borrow frame:pageframe::Frame,borrow mut tela:raster::Tela,dx:int,dy:int,janela:raster::Area):int{
-    return faixa(frame,tela,dx,dy,janela,0,frame.size(),-1);
+/// `campos` dá o valor dos campos de texto; `foco` ganha um contorno e, num
+/// campo, o cursor. Devolve quantos comandos de desenho foram emitidos.
+public safe fn pintar(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:doctree::NodeId,
+        borrow mut tela:raster::Tela,dx:int,dy:int,janela:raster::Area):int{
+    return faixa(frame,campos,foco,tela,dx,dy,janela,0,frame.size(),-1);
 }
 
 /// A caixa tem escala, rotação ou opacidade de apresentação (FS 0.3).
@@ -32,17 +35,17 @@ pure fn transformada(v:pageframe::Look):bool{return v.scale!=65536 || v.rotate!=
 /// Pinta as caixas [inicio,fim). Uma caixa transformada (que não seja `raiz`)
 /// vai com a subárvore inteira para uma camada, composta depois com escala e
 /// rotação em torno do centro da caixa e com a opacidade. Nada muda de layout.
-safe fn faixa(borrow frame:pageframe::Frame,borrow mut tela:raster::Tela,dx:int,dy:int,janela:raster::Area,inicio:int,fim:int,raiz:int):int{
+safe fn faixa(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:doctree::NodeId,borrow mut tela:raster::Tela,dx:int,dy:int,janela:raster::Area,inicio:int,fim:int,raiz:int):int{
     let comandos:int=0;let i:int=inicio;
     while(i<fim){
-        if(i!=raiz && transformada(frame.look(i))){comandos+=camada(frame,tela,dx,dy,janela,i);i=frame.subtree_end(i);continue;}
-        comandos+=caixa(frame,tela,dx,dy,janela,i);i++;
+        if(i!=raiz && transformada(frame.look(i))){comandos+=camada(frame,campos,foco,tela,dx,dy,janela,i);i=frame.subtree_end(i);continue;}
+        comandos+=caixa(frame,campos,foco,tela,dx,dy,janela,i);i++;
     }
     return comandos;
 }
 
 /// Desenha a subárvore de `i` numa camada e a compõe transformada em `tela`.
-safe fn camada(borrow frame:pageframe::Frame,borrow mut tela:raster::Tela,dx:int,dy:int,janela:raster::Area,i:int):int{
+safe fn camada(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:doctree::NodeId,borrow mut tela:raster::Tela,dx:int,dy:int,janela:raster::Area,i:int):int{
     val v:pageframe::Look=frame.look(i);if(v.scale==0 || v.opacity==0){return 0;}
     val b:pageframe::Box=frame.box(i);val fim:int=frame.subtree_end(i);
     // A camada cobre a caixa e os descendentes visíveis (limitados ao recorte de cada um).
@@ -55,7 +58,7 @@ safe fn camada(borrow frame:pageframe::Frame,borrow mut tela:raster::Tela,dx:int
     if(preto==null || branco==null || !preto.is_open() || !branco.is_open()){return 0;}
     preto.limpar(0x000000ff);branco.limpar(0xffffffff);
     val inteira:raster::Area=new raster::Area(0,0,largura,altura);
-    let comandos:int=faixa(frame,preto,-x0,-y0,inteira,i,fim,i);faixa(frame,branco,-x0,-y0,inteira,i,fim,i);
+    let comandos:int=faixa(frame,campos,foco,preto,-x0,-y0,inteira,i,fim,i);faixa(frame,campos,foco,branco,-x0,-y0,inteira,i,fim,i);
     val graus:f64=f64(v.rotate)/65536.0;val rad:f64=graus*PI/180.0;
     val seno:int=int(round(sin(rad)*65536.0));val cosseno:int=int(round(cos(rad)*65536.0));
     val cx:int=(b.bounds.x+dx)*65536+b.bounds.width*32768;val cy:int=(b.bounds.y+dy)*65536+b.bounds.height*32768;
@@ -65,7 +68,7 @@ safe fn camada(borrow frame:pageframe::Frame,borrow mut tela:raster::Tela,dx:int
 }
 
 /// Desenha uma caixa: fundo (com cantos), borda, marcador e as linhas de texto.
-safe fn caixa(borrow frame:pageframe::Frame,borrow mut tela:raster::Tela,dx:int,dy:int,janela:raster::Area,i:int):int{
+safe fn caixa(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:doctree::NodeId,borrow mut tela:raster::Tela,dx:int,dy:int,janela:raster::Area,i:int):int{
         let comandos:int=0;
         val b:pageframe::Box=frame.box(i);val v:pageframe::Look=frame.look(i);
         val recorte:raster::Area=raster::cortar(area(pageframe::intersect(b.bounds,b.clip),dx,dy),janela);
@@ -96,11 +99,7 @@ safe fn caixa(borrow frame:pageframe::Frame,borrow mut tela:raster::Tela,dx:int,
         if(b.kind==pageframe::VIDEO || b.kind==pageframe::AUDIO){comandos+=midia(frame,i,b,tela,caixa,recorte,tinta);}
         if(b.kind==pageframe::PROGRESS || b.kind==pageframe::METER){comandos+=medidor(frame,i,b,tela,dx,dy,recorte);}
         if(b.kind==21){comandos+=controle(frame,i,b,tela,dx,dy,recorte);}
-        if(pageframe::editable(b.kind)){
-            tela.contorno(caixa,recorte,cinza(b.disabled),1);comandos++;
-            val e:pageframe::Rect=frame.edit_bounds(i);
-            if(len(frame.placeholder(i))>0){tela.texto(frame.placeholder(i),e.x+dx,e.y+dy,pageframe::pixels(b.text_size),0x8a9a98ff,raster::cortar(area(e,dx,dy),recorte),false);comandos++;}
-        }
+        if(pageframe::editable(b.kind)){comandos+=campo(frame,campos,foco,i,b,tela,dx,dy,recorte,tinta);}
         val negrito:bool=pageframe::pixels(b.weight)>=600 || b.kind==8;
         val px:int=pageframe::pixels(b.text_size);
         val conteudo:raster::Area=raster::cortar(area(frame.content_clip(i),dx,dy),janela);
@@ -124,7 +123,54 @@ safe fn caixa(borrow frame:pageframe::Frame,borrow mut tela:raster::Tela,dx:int,
                 comandos+=trecho(frame,k,b,tela,dx,dy,y,px,tinta,conteudo,negrito);
             }
         }
+        // Foco (Tab ou clique): contorno por fora da caixa.
+        if(pageframe::same(b.node,foco)){
+            val fora:raster::Area=new raster::Area(caixa.x-3,caixa.y-3,caixa.largura+6,caixa.altura+6);
+            tela.contorno(fora,raster::cortar(fora,janela),COR_FOCO,2);comandos++;
+        }
         return comandos;
+}
+
+public const COR_FOCO:int=0x006d77ff;
+public const COR_SELECAO:int=0xb3d4fcff;
+
+/// Campo de texto: contorno, valor (pontos numa senha) ou placeholder, seleção
+/// e cursor. Com foco, o texto corre para a esquerda para o cursor ficar à vista.
+safe fn campo(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:doctree::NodeId,i:int,b:pageframe::Box,
+        borrow mut tela:raster::Tela,dx:int,dy:int,recorte:raster::Area,tinta:int):int{
+    let comandos:int=1;
+    val focado:bool=pageframe::same(b.node,foco) && !b.disabled;
+    let borda:int=cinza(b.disabled);if(focado){borda=COR_FOCO;}
+    tela.contorno(area(b.bounds,dx,dy),recorte,borda,1);
+    val e:pageframe::Rect=frame.edit_bounds(i);val dentro:raster::Area=raster::cortar(area(e,dx,dy),recorte);
+    val px:int=pageframe::pixels(b.text_size);
+    if(!campos.has(b.node) || len(campos.value(b.node))==0){
+        if(len(frame.placeholder(i))>0){tela.texto(frame.placeholder(i),e.x+dx,e.y+dy,px,0x8a9a98ff,dentro,false);comandos++;}
+        if(focado){tela.retangulo(new raster::Area(e.x+dx,e.y+dy,1,px+2),dentro,tinta);comandos++;}
+        return comandos;
+    }
+    borrow valor:slice<byte>=campos.value(b.node);
+    // A métrica é a mesma do layout; numa senha cada ponto ocupa o lugar de um caractere.
+    let deslocado:int=0;let cursor:int=0;
+    if(focado){
+        val s:pageedit::Selection=campos.selection(b.node);
+        cursor=medir(slice_of(valor,0,s.caret),b.text_size,b.weight)%4294967296;
+        val ancora:int=medir(slice_of(valor,0,s.anchor),b.text_size,b.weight)%4294967296;
+        deslocado=raster::maior(0,cursor-e.width+1);
+        if(ancora!=cursor){
+            val de:int=raster::menor(ancora,cursor);
+            tela.retangulo(new raster::Area(e.x+dx-deslocado+de,e.y+dy,raster::maior(ancora,cursor)-de,px+2),dentro,COR_SELECAO);comandos++;
+        }
+    }
+    let cor:int=tinta;if(b.disabled){cor=0xaab4beff;}
+    if(frame.masked(i)){
+        own pontos:binary::Buffer=new binary::Buffer();
+        for(let k:int=0;k<raster::caracteres(valor);k++){pontos.append(utf8("•"));}
+        tela.texto(pontos.as_slice(),e.x+dx-deslocado,e.y+dy,px,cor,dentro,false);
+    }else{tela.texto(valor,e.x+dx-deslocado,e.y+dy,px,cor,dentro,false);}
+    comandos++;
+    if(focado){tela.retangulo(new raster::Area(e.x+dx-deslocado+cursor,e.y+dy,1,px+2),dentro,tinta);comandos++;}
+    return comandos;
 }
 
 /// Desenha um pedaço de linha com o próprio estilo; devolve os comandos emitidos.

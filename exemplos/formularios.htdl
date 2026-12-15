@@ -1,0 +1,29 @@
+<div type="document" version="0.3" lang="pt-BR">
+  <div type="head">
+    <div type="title">Formulário de teste</div>
+  </div>
+  <div type="body">
+    <div type="main">
+      <div type="heading" level="1">Cadastro</div>
+      <div type="form" a11y-label="Cadastro">
+        <div type="label" for="nome">Nome</div>
+        <div type="input" id="nome" name="nome" placeholder="Seu nome"></div>
+        <div type="label" for="senha">Senha</div>
+        <div type="input" id="senha" kind="password" name="senha"></div>
+        <div type="input" id="aviso" kind="checkbox" name="aviso" a11y-label="Quero receber avisos"></div>
+        <div type="label" for="termos">Li as regras</div>
+        <div type="input" id="termos" kind="checkbox" name="termos"></div>
+        <div type="input" id="manha" kind="radio" name="turno" value="manha" checked="true" a11y-label="Manhã"></div>
+        <div type="input" id="noite" kind="radio" name="turno" value="noite" a11y-label="Noite"></div>
+        <div type="input" id="nivel" kind="range" name="nivel" min="0" max="4" value="1" a11y-label="Nível"></div>
+        <div type="group" disabled="true">
+          <div type="legend">Desativado</div>
+          <div type="input" id="bloqueado" kind="checkbox" name="bloqueado" a11y-label="Não muda"></div>
+        </div>
+        <div type="button" action="submit">Enviar</div>
+      </div>
+      <div type="link" href="#fim">Ir para o fim</div>
+      <div type="paragraph" id="fim">Fim do formulário.</div>
+    </div>
+  </div>
+</div>

@@ -49,6 +49,9 @@ safe fn ajuda():void{
     print("Ctrl+roda, Ctrl++ e Ctrl+- dão zoom, Ctrl+0 volta a 100%; F5 ou Ctrl+R recarrega;");
     print("clique em link segue para a página ou rola até o #id; Alt+← e Alt+→ voltam e avançam;");
     print("Ctrl+L edita o endereço (Enter abre, Esc cancela); Esc, Ctrl+W ou Ctrl+Q fecham.");
+    print("Formulários: clique marca checkbox e radio e move o range; Tab e Shift+Tab passam");
+    print("o foco; num campo, digite, Backspace/Delete apagam e Ctrl+A seleciona tudo;");
+    print("Espaço marca, setas movem o range, Enter segue o link em foco e Esc tira o foco.");
     print("");
     print("Nesta versão só arquivos locais abrem; endereços de rede são recusados.");
 }
@@ -137,7 +140,7 @@ safe fn mostrar_texto(borrow guia:aba::Aba):void{
         }
         if(b.kind==pageframe::SEPARATOR){print("----");}
         if(b.kind==pageframe::PROGRESS || b.kind==pageframe::METER || b.kind==21 || pageframe::editable(b.kind)){
-            linha.clear();controle_texto(q,i,linha);print(linha.as_slice());continue;
+            linha.clear();controle_texto(q,guia.valores(),i,linha);print(linha.as_slice());continue;
         }
         let primeira:bool=true;
         for(let j:int=0;j<q.run_count();j++){
@@ -158,10 +161,16 @@ safe fn mostrar_texto(borrow guia:aba::Aba):void{
 }
 
 /// Uma linha de texto para medidores e controles de formulário (HTDL 0.2 e 0.3).
-safe fn controle_texto(borrow q:pageframe::Frame,i:int,borrow mut linha:binary::Buffer):void{
+safe fn controle_texto(borrow q:pageframe::Frame,borrow campos:pageedit::Fields,i:int,borrow mut linha:binary::Buffer):void{
     val b:pageframe::Box=q.box(i);
     if(pageframe::editable(b.kind)){
-        linha.append(utf8("[ "));if(len(q.placeholder(i))>0){linha.append(q.placeholder(i));}else{linha.append(utf8("____"));}
+        linha.append(utf8("[ "));
+        // Campo com valor mostra o valor (numa senha, pontos); vazio, o placeholder.
+        if(campos.has(b.node) && len(campos.value(b.node))>0){
+            if(q.masked(i)){for(let k:int=0;k<raster::caracteres(campos.value(b.node));k++){linha.append(utf8("•"));}}
+            else{linha.append(campos.value(b.node));}
+        }
+        else if(len(q.placeholder(i))>0){linha.append(q.placeholder(i));}else{linha.append(utf8("____"));}
         linha.append(utf8(" ]"));return;
     }
     val tipo:int=q.control(i);
@@ -184,7 +193,7 @@ safe fn desenhar(borrow guia:aba::Aba,borrow mut tela:raster::Tela,borrow url:sl
     tela.limpar(0xffffffff);
     if(codigo==aba::OK){
         interface::desenhar_barra(tela,guia.titulo(),barra,aba::local(url),false,editando,voltar,avancar);
-        pintor::pintar(guia.quadro(),tela,area.x+m,area.y+m,area);
+        pintor::pintar(guia.quadro(),guia.valores(),guia.em_foco(),tela,area.x+m,area.y+m,area);
     }else{
         interface::desenhar_barra(tela,utf8("Erro"),barra,aba::local(url),codigo==aba::REDE_DESLIGADA,editando,voltar,avancar);
         explicar(guia,tela,true);
@@ -358,6 +367,17 @@ safe fn navegar(o:Opcoes,borrow url:slice<byte>,borrow estilo:slice<byte>):int{
         }
         if(alt && ev.a==janela::ESQUERDA){if(historicos.get_mut(atual).voltar()){ir=2;}continue;}
         if(alt && ev.a==janela::DIREITA){if(historicos.get_mut(atual).avancar()){ir=2;}continue;}
+        // Formulários: com foco num elemento da página, Tab, texto, Espaço, setas e Esc vão para ele.
+        let seguir:bool=false;let botao_link:int=1;
+        if(codigo==aba::OK && !alt && (ev.tipo==janela::TECLA || ev.tipo==janela::TEXTO)){
+            val r:int=guias.get_mut(atual).tecla(ev.tipo,ev.a,ev.b);
+            if(r==aba::SEGUIR){seguir=guias.get(atual).link_do_foco(href);}
+            else if(r==aba::MUDOU){
+                e=so_redesenhar(e);val alvo:int=guias.get(atual).rolagem_do_foco();
+                if(alvo>=0){e=rolar_para(e,raster::menor(alvo,maximo));}
+                continue;
+            }
+        }
         if(ev.tipo==janela::CLIQUE && ev.b<interface::ALTURA_ABAS){
             val ponto:interface::PontoAba=interface::ponto_aba(e.largura,guias.size(),ev.a,ev.b);
             if(ponto.nova && ev.c==1){nova=true;}
@@ -373,9 +393,15 @@ safe fn navegar(o:Opcoes,borrow url:slice<byte>,borrow estilo:slice<byte>):int{
             else if(botao==interface::CAMPO){editando=true;digitado.clear();digitado.append(historicos.get(atual).endereco());e=so_redesenhar(e);}
             continue;
         }
+        if(ev.tipo==janela::CLIQUE && ev.c==1 && codigo==aba::OK && guias.get_mut(atual).clicar(ev.a-area.x-m,ev.b-area.y-m)==aba::MUDOU){
+            e=so_redesenhar(e);continue;
+        }
         if(ev.tipo==janela::CLIQUE && (ev.c==1 || ev.c==2) && codigo==aba::OK && guias.get(atual).link_em(ev.a-area.x-m,ev.b-area.y-m,href)){
+            seguir=true;botao_link=ev.c;
+        }
+        if(seguir){
             val tipo:int=navegacao::resolver(historicos.get(atual).endereco(),href.as_slice(),destino,fragmento);
-            if(ev.c==2){
+            if(botao_link==2){
                 // Botão do meio: aba nova em segundo plano (o #fragmento fica para quando abrir).
                 if(tipo==navegacao::PAGINA || tipo==navegacao::REDE){nova=true;nova_destino=true;}
                 fragmento.clear();
@@ -420,7 +446,7 @@ safe fn main():int{
         if(o.texto){mostrar_texto(guia);}
         if(com_tela){
             interface::desenhar(tela,guia.titulo(),url,aba::local(url),false);
-            pintor::pintar(guia.quadro(),tela,area.x+m,area.y+m,area);
+            pintor::pintar(guia.quadro(),guia.valores(),guia.em_foco(),tela,area.x+m,area.y+m,area);
         }
     }else{
         if(com_tela){interface::desenhar(tela,utf8("Erro"),url,aba::local(url),codigo==aba::REDE_DESLIGADA);}

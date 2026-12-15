@@ -1,5 +1,7 @@
 namespace aba;
 import "std/pageframe.assis";
+import "std/pageedit.assis";
+import "../plataforma/janela.assis";
 import "std/fs.assis";
 import "std/binary.assis";
 import "std/str.assis";
@@ -19,6 +21,12 @@ public const SEM_MEMORIA:int=13;
 public const HTDL_INVALIDO:int=20;
 public const ESTILO_INVALIDO:int=21;
 public const LAYOUT_FALHOU:int=22;
+
+// Resposta de clicar e tecla: nada a fazer, algo mudou (redesenhar), seguir o link em foco.
+public const IGNORADO:int=0;public const MUDOU:int=1;public const SEGUIR:int=2;
+
+// O que é um elemento para a interação.
+const NENHUM:int=0;const LINK:int=1;const BOTAO:int=2;const MARCAR:int=3;const FAIXA:int=4;const CAMPO:int=5;const OUTRO:int=6;
 
 public const LIMITE_BYTES:int=16000000;
 public const LIMITE_NOS:int=20000;
@@ -44,7 +52,9 @@ public safe fn estilo_vizinho(borrow documento:slice<byte>,borrow mut saida:bina
 
 public final class Aba{
     private own loja:documents::Store;private own pagina:flowpage::Page;private own entradas:fluxstyle::Inputs;
-    private own atual:pageframe::Frame;
+    private own atual:pageframe::Frame;private own campos:pageedit::Fields;
+    // Elemento com o foco (Tab ou clique) e o tamanho do último layout, para refazê-lo.
+    private let foco:doctree::NodeId;private let largura:int;private let altura:int;private let rolagem:int;private let escala:int;
     private own url:binary::Buffer;private own estilo_usado:binary::Buffer;
     private let codigo:int;private let detalhe:int;private let revisao:int;private let aberta:bool;
 
@@ -79,21 +89,156 @@ public final class Aba{
         if(diagnostico.code!=0){self.codigo=HTDL_INVALIDO;self.detalhe=diagnostico.code;return self.codigo;}
         val estilos:int=pagina.refresh(loja.active_document(),entradas);
         if(estilos!=0){self.codigo=ESTILO_INVALIDO;self.detalhe=estilos;return self.codigo;}
-        self.loja=move(loja);self.pagina=move(pagina);self.entradas=move(entradas);
+        // Valores dos campos de texto: ficam na aba e sobrevivem a cada novo layout.
+        own campos:pageedit::Fields=try_new pageedit::Fields(loja.active_document().nodes());
+        if(campos==null){self.codigo=SEM_MEMORIA;return self.codigo;}
+        self.loja=move(loja);self.pagina=move(pagina);self.entradas=move(entradas);self.campos=move(campos);
+        self.foco=new doctree::NodeId();
         return self.diagramar(largura,altura,rolagem,escala);
     }
     /// Refaz o layout (janela redimensionada, rolagem ou zoom) sem recarregar.
     fn diagramar(borrow mut self,largura:int,altura:int,rolagem:int,escala:int):int{
-        self.aberta=false;
+        self.largura=largura;self.altura=altura;self.rolagem=rolagem;self.escala=escala;
+        return self.refazer(new doctree::NodeId(),new doctree::NodeId(),0);
+    }
+    /// Novo layout com o mesmo tamanho. As marcas de checkbox/radio e a posição dos
+    /// ranges passam do quadro anterior; `alternar` troca a marca de um input e
+    /// `faixa` põe um range na posição `posicao` (Q16).
+    private fn refazer(borrow mut self,alternar:doctree::NodeId,faixa:doctree::NodeId,posicao:int):int{
+        val tinha:bool=self.aberta;self.aberta=false;
         if(self.loja==null || self.pagina==null){self.codigo=LAYOUT_FALHOU;return self.codigo;}
         self.revisao++;
         own loja:documents::Store=move(self.loja);own pagina:flowpage::Page=move(self.pagina);
-        own quadro:pageframe::Frame=try_new pageframe::Frame(loja.active_document(),pagina,self.revisao,largura,altura,rolagem,escala,LIMITE_BYTES,pintor::medir);
+        own quadro:pageframe::Frame=try_new pageframe::Frame(loja.active_document(),pagina,self.revisao,self.largura,self.altura,self.rolagem,self.escala,LIMITE_BYTES,pintor::medir);
+        if(quadro!=null && quadro.is_open() && tinha){
+            if(!quadro.prepare_checks(loja.active_document(),self.atual,alternar)){quadro.prepare_checks(loja.active_document(),self.atual,new doctree::NodeId());}
+        }
+        if(quadro!=null && quadro.is_open() && !doctree::absent(faixa)){quadro.set_range(loja.active_document(),faixa,posicao);}
         self.loja=move(loja);self.pagina=move(pagina);
         if(quadro==null){self.codigo=SEM_MEMORIA;return self.codigo;}
         if(!quadro.is_open()){self.codigo=LAYOUT_FALHOU;self.detalhe=quadro.status();return self.codigo;}
-        self.atual=move(quadro);self.codigo=OK;self.aberta=true;return OK;
+        self.atual=move(quadro);self.codigo=OK;self.aberta=true;
+        if(!doctree::absent(self.foco) && self.atual.box_index(self.foco)<0){self.foco=new doctree::NodeId();}
+        return OK;
     }
+    /// O que o nó é para a interação (LINK, BOTAO, MARCAR, FAIXA, CAMPO, OUTRO).
+    private fn tipo(borrow self,no:doctree::NodeId):int{
+        if(doctree::absent(no)){return NENHUM;}
+        borrow arvore:doctree::Tree=self.loja.active_document().nodes();
+        val k:int=htdl::kind(arvore,no);
+        if(k==17){return LINK;}if(k==9){return BOTAO;}
+        if(k==21){
+            val campo:int=pageedit::kind(arvore,no);
+            if(campo==1){return MARCAR;}if(campo>1){return CAMPO;}
+            val i:int=self.atual.box_index(no);if(i>=0 && self.atual.control(i)==pageframe::CONTROL_RANGE){return FAIXA;}
+        }
+        return OUTRO;
+    }
+    /// Elemento que um clique em (x,y) ativa: o próprio input, o input de um label ou um link.
+    private fn alvo_em(borrow self,x:int,y:int):doctree::NodeId{
+        borrow documento:documents::Document=self.loja.active_document();
+        val no:doctree::NodeId=self.atual.hit(documento,self.atual.version(),x,y);
+        if(doctree::absent(no)){return no;}
+        val alvo:doctree::NodeId=self.atual.activation_target(documento,no);
+        if(!doctree::absent(alvo)){return alvo;}
+        return no;
+    }
+    /// Posição (Q16) de um range para um clique em x, como o pintor desenha o trilho.
+    private fn posicao_em(borrow self,no:doctree::NodeId,x:int):int{
+        val i:int=self.atual.box_index(no);if(i<0){return 0;}
+        val r:pageframe::Rect=self.atual.gauge_bounds(i);
+        val lado:int=pageframe::maximum(6,r.height);val trilho:int=r.width-lado;
+        if(trilho<=0){return 0;}
+        return ((x-r.x-lado/2)*65536+trilho/2)/trilho;
+    }
+    /// Clique do botão esquerdo em (x,y), coordenadas do quadro. Marca checkbox e
+    /// radio (também pelo label), move o range, põe o cursor no campo de texto e
+    /// muda o foco. Links ficam com quem chamou (IGNORADO).
+    fn clicar(borrow mut self,x:int,y:int):int{
+        if(!self.aberta){return IGNORADO;}
+        val alvo:doctree::NodeId=self.alvo_em(x,y);val t:int=self.tipo(alvo);
+        if(t==NENHUM){
+            if(doctree::absent(self.foco)){return IGNORADO;}
+            self.foco=new doctree::NodeId();return MUDOU;
+        }
+        if(t==LINK){self.foco=new doctree::NodeId();return IGNORADO;}
+        val antes:bool=pageframe::same(alvo,self.foco);self.foco=alvo;
+        if(t==MARCAR){self.refazer(alvo,new doctree::NodeId(),0);}
+        else if(t==FAIXA){self.refazer(new doctree::NodeId(),alvo,self.posicao_em(alvo,x));}
+        else if(t==CAMPO && self.campos.has(alvo)){
+            val ponto:int=self.atual.edit_point(self.campos,alvo,x,antes,pintor::medir);
+            if(ponto>=0){self.campos.apply(alvo,new pageedit::Edit(9,ponto,false));}
+        }
+        return MUDOU;
+    }
+    /// Tecla ou texto digitado (eventos da janela). Tab e Shift+Tab passam o foco;
+    /// com o foco num campo, o texto vai para ele; Espaço marca checkbox e radio;
+    /// setas, Home e End movem o range; Enter num link pede SEGUIR; Esc tira o foco.
+    fn tecla(borrow mut self,tipo_evento:int,a:int,b:int):int{
+        if(!self.aberta){return IGNORADO;}
+        val ctrl:bool=(b&janela::CTRL)!=0;val shift:bool=(b&janela::SHIFT)!=0;
+        val tecla:bool=tipo_evento==janela::TECLA;val texto:bool=tipo_evento==janela::TEXTO;
+        if(tecla && a==janela::TAB && !ctrl){
+            self.foco=self.atual.next_focus(self.loja.active_document(),self.foco,shift);return MUDOU;
+        }
+        if(doctree::absent(self.foco)){return IGNORADO;}
+        if(tecla && a==janela::ESC){self.foco=new doctree::NodeId();return MUDOU;}
+        val t:int=self.tipo(self.foco);val no:doctree::NodeId=self.foco;
+        if(t==CAMPO && self.campos.has(no)){
+            if(texto){self.campos.apply(no,new pageedit::Edit(1,a,false));return MUDOU;}
+            if(!tecla){return IGNORADO;}
+            let comando:int=0;
+            if(ctrl && a==65){comando=8;}
+            else if(!ctrl){
+                if(a==janela::APAGAR){comando=2;}if(a==janela::SUPRIMIR){comando=3;}
+                if(a==janela::ESQUERDA){comando=4;}if(a==janela::DIREITA){comando=5;}
+                if(a==janela::INICIO){comando=6;}if(a==janela::FIM){comando=7;}
+                if(a==janela::ENTER){return MUDOU;}
+            }
+            if(comando==0){return IGNORADO;}
+            self.campos.apply(no,new pageedit::Edit(comando,0,shift && comando>=4));return MUDOU;
+        }
+        if(t==MARCAR && texto && a==32){self.refazer(no,new doctree::NodeId(),0);return MUDOU;}
+        if(t==FAIXA && tecla && !ctrl){
+            val agora:int=self.atual.range_position(no);
+            val passo:int=self.atual.range_step(self.loja.active_document(),no);
+            let nova:int=agora;let mexeu:bool=true;
+            if(a==janela::ESQUERDA || a==janela::BAIXO){nova=agora-passo;}
+            else if(a==janela::DIREITA || a==janela::CIMA){nova=agora+passo;}
+            else if(a==janela::INICIO){nova=0;}else if(a==janela::FIM){nova=65536;}
+            else{mexeu=false;}
+            if(!mexeu){return IGNORADO;}
+            self.refazer(new doctree::NodeId(),no,nova);return MUDOU;
+        }
+        if(t==LINK && tecla && a==janela::ENTER){return SEGUIR;}
+        if((t==BOTAO || t==MARCAR) && ((texto && a==32) || (tecla && a==janela::ENTER))){return MUDOU;}
+        return IGNORADO;
+    }
+    /// Rolagem que deixa o foco à vista, ou -1 se ele já está na tela.
+    fn rolagem_do_foco(borrow self):int{
+        if(!self.aberta || doctree::absent(self.foco)){return -1;}
+        val i:int=self.atual.box_index(self.foco);if(i<0){return -1;}
+        val b:pageframe::Box=self.atual.box(i);
+        if(b.bounds.y<0){return pageframe::maximum(0,self.rolagem+b.bounds.y-8);}
+        if(b.bounds.y+b.bounds.height>self.altura){
+            return self.rolagem+pageframe::minimum(b.bounds.y,b.bounds.y+b.bounds.height-self.altura+8);
+        }
+        return -1;
+    }
+    /// Copia o href do link em foco (Enter).
+    fn link_do_foco(borrow self,borrow mut href:binary::Buffer):bool{
+        href.clear();if(!self.aberta || self.tipo(self.foco)!=LINK){return false;}
+        return self.copiar_href(self.foco,href);
+    }
+    private fn copiar_href(borrow self,no:doctree::NodeId,borrow mut href:binary::Buffer):bool{
+        borrow arvore:doctree::Tree=self.loja.active_document().nodes();
+        val valor:doctree::NodeId=htdl::attribute(arvore,no,15);if(doctree::absent(valor)){return false;}
+        val n:int=htdl::value_size(arvore,valor);if(n<=0 || n>navegacao::LIMITE_ENDERECO){return false;}
+        for(let i:int=0;i<n;i++){href.push(htdl::value_byte(arvore,valor,i));}
+        return true;
+    }
+    fn em_foco(borrow self):doctree::NodeId{return self.foco;}
+    fn valores(borrow self):borrow(self) pageedit::Fields{assert(self.aberta);return self.campos;}
     /// Clique na página em (x,y), coordenadas do quadro. Se acertar um link,
     /// copia o href dele para `href` e devolve true.
     fn link_em(borrow self,x:int,y:int,borrow mut href:binary::Buffer):bool{
@@ -103,10 +248,7 @@ public final class Aba{
         // O acerto pode cair no texto dentro do link: sobe até achar o link.
         for(let passos:int=0;passos<4 && !doctree::absent(no) && htdl::kind(arvore,no)!=17;passos++){no=arvore.parent(no);}
         if(doctree::absent(no) || htdl::kind(arvore,no)!=17){return false;}
-        val valor:doctree::NodeId=htdl::attribute(arvore,no,15);if(doctree::absent(valor)){return false;}
-        val n:int=htdl::value_size(arvore,valor);if(n<=0 || n>navegacao::LIMITE_ENDERECO){return false;}
-        for(let i:int=0;i<n;i++){href.push(htdl::value_byte(arvore,valor,i));}
-        return true;
+        return self.copiar_href(no,href);
     }
     /// Rolagem que mostra o elemento com este id, ou -1.
     fn rolagem_do_id(borrow self,borrow id:slice<byte>):int{
