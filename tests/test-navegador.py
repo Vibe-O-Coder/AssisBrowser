@@ -343,6 +343,29 @@ class Navegador(unittest.TestCase):
         self.assertEqual(r.returncode, 3)
         self.assertIn('folha FluxStyle inválida', r.stdout)
 
+    def test_temas_escuro_e_alto_contraste(self):
+        def png(pagina, tema):
+            saida = TMP / ('tema-%s-%s.png' % (Path(pagina).stem, tema))
+            r = rodar(pagina, '--png', saida, '--largura', 800, '--altura', 500, '--tema', tema)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            return ler_png(saida)[2]
+        escuro = png('exemplos/sem-estilo.htdl', 'escuro')
+        self.assertEqual(escuro(2, 2), 0x16191d)          # moldura escura
+        self.assertEqual(escuro(400, 490), 0x1b1e23)      # página sem cores próprias fica escura
+        self.assertIn(0xe4e8ed, {escuro(x, y) for x in range(16, 300) for y in range(148, 164)})   # texto claro
+        autor = png('exemplos/inicio.htdl', 'escuro')
+        self.assertEqual(autor(2, 2), 0x16191d)
+        self.assertEqual(autor(400, 490), 0xffffff)       # a página escolhe cores: fica como o autor fez
+        contraste = png('exemplos/sem-estilo.htdl', 'alto-contraste')
+        self.assertEqual(contraste(2, 2), 0x000000)
+        self.assertEqual(contraste(400, 490), 0x000000)
+        self.assertIn(0xffff00, {contraste(x, y) for x in range(16, 130) for y in range(234, 252)})  # link amarelo
+        self.assertIn(0xffffff, {contraste(x, y) for x in range(16, 300) for y in range(148, 164)})  # texto branco
+        claro = png('exemplos/inicio.htdl', 'claro')
+        self.assertEqual(claro(2, 2), 0xdde3ea)
+        r = rodar('exemplos/inicio.htdl', '--texto', '--tema', 'roxo')
+        self.assertNotEqual(r.returncode, 0)
+
     def test_opcao_invalida(self):
         self.assertEqual(rodar('exemplos/inicio.htdl', '--zoom', 9000).returncode, 2)
         self.assertEqual(rodar('exemplos/inicio.htdl', '--desconhecida', 'x').returncode, 2)
@@ -361,6 +384,10 @@ class Unidades(unittest.TestCase):
 
     def test_formularios(self):
         r = harness.assis('test', REPO / 'tests' / 'teste-formularios.assis')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_temas(self):
+        r = harness.assis('test', REPO / 'tests' / 'teste-temas.assis')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
@@ -454,6 +481,15 @@ class JanelaX11(unittest.TestCase):
         _, _, pixel = ler_png(final)
         self.assertIn(0x006d77, {pixel(x, y) for x in range(20, 35) for y in range(324, 339)})   # Espaço marcou
         self.assertIn(0x006d77, {pixel(x, 318) for x in range(10, 690)})                          # contorno do foco
+
+    def test_f7_troca_o_tema(self):
+        pagina = 'exemplos/sem-estilo.htdl'
+        codigo, _, final, texto = self.janela(pagina, ['esperar:200', 'tecla:ffc4', 'esperar:400'], fechar=2000)
+        self.assertEqual(codigo, 0, texto)
+        self.assertEqual(final.read_bytes(), self.png_sem_janela(pagina, '--tema', 'escuro').read_bytes())
+        codigo, _, final, texto = self.janela(pagina, ['esperar:200', 'tecla:ffc4', 'tecla:ffc4', 'tecla:ffc4', 'esperar:400'], fechar=2000)
+        self.assertEqual(codigo, 0, texto)
+        self.assertEqual(final.read_bytes(), self.png_sem_janela(pagina).read_bytes())   # três vezes volta ao claro
 
     def test_end_rola_ate_o_fim(self):
         pagina = REPO / 'exemplos' / 'longo.htdl'

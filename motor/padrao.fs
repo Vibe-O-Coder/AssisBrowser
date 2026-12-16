@@ -16,7 +16,7 @@ style heading[level=2] { fontSize: 24px; fontWeight: 700; }
 style heading[level=3] { fontSize: 20px; fontWeight: 700; }
 style heading[level=4], heading[level=5], heading[level=6] { fontSize: 16px; fontWeight: 700; }
 
-// Texto secundário.
-style caption { fontSize: 14px; color: #52606d; }
-style quote { color: #3e4c59; }
+// Texto secundário. As cores da legenda e da citação ficam no motor
+// (pageframe), para cada tema do navegador trocá-las junto com o resto.
+style caption { fontSize: 14px; }
 style preformatted { fontSize: 14px; }

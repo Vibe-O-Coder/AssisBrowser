@@ -1,0 +1,127 @@
+namespace tema;
+import "std/pageframe.assis";
+
+// Temas do navegador: claro (o padrão), escuro e alto contraste.
+//
+// O tema troca só as cores que o próprio navegador escolhe: a moldura, o fundo
+// da página e os padrões do motor (texto, links, campos, bordas, controles).
+// No escuro, a cor que a folha da página definiu fica como está. No alto
+// contraste, como o modo de contraste do Windows e o "substituir cores" do
+// Firefox, o navegador decide todas as cores: fundo preto, texto branco, links e
+// foco em amarelo, desativados em verde. Nada aqui é exposto à página.
+
+public const CLARO:int=0;
+public const ESCURO:int=1;
+public const CONTRASTE:int=2;
+public const TOTAL:int=3;
+
+/// Próximo tema na volta claro → escuro → alto contraste → claro.
+public pure fn proximo(t:int):int{return (t+1)%TOTAL;}
+
+/// Cores da moldura (abas, barra de endereço, selo) e do fundo da página.
+public value struct Paleta{
+    let tema:int;
+    let fundo_abas:int;let aba:int;let aba_inativa:int;let texto:int;let texto_fraco:int;
+    let campo:int;let borda:int;let destaque:int;let alerta:int;let selo:int;let pagina:int;
+}
+
+public pure fn paleta(t:int):Paleta{
+    if(t==ESCURO){
+        return new Paleta(ESCURO,0x16191dff,0x262b31ff,0x1e2227ff,0xe4e8edff,0x9aa5b1ff,
+            0x1b1e23ff,0x3a414aff,0x4fbf8fff,0xff7b72ff,0x1d3a2cff,0x1b1e23ff);
+    }
+    if(t==CONTRASTE){
+        return new Paleta(CONTRASTE,0x000000ff,0x000000ff,0x000000ff,0xffffffff,0xffffffff,
+            0x000000ff,0xffffffff,0xffff00ff,0xff8080ff,0x000000ff,0x000000ff);
+    }
+    return new Paleta(CLARO,0xdde3eaff,0xffffffff,0xeef1f4ff,0x1f2933ff,0x52606dff,
+        0xf0f3f6ff,0xc5ccd3ff,0x1f7a4dff,0xb42318ff,0xe3f4eaff,0xffffffff);
+}
+
+// Cores fixas que o pintor usa nos controles e molduras da página.
+public const BORDA:int=0xc5ccd3ff;          // separador, tabela, grupo, trilho do range
+public const BORDA_FORTE:int=0x8a9a98ff;    // select, diálogo, botão padrão, placeholder
+public const CONTROLE:int=0x5a6b7dff;       // borda de checkbox, radio e campo
+public const DESATIVADO:int=0xaab4beff;     // marca e texto desativados
+public const TRILHO:int=0xdfe5ebff;         // trilho de progress e meter
+public const MEDIDOR:int=0x2a7f62ff;        // parte cheia do meter
+public const INDEFINIDO:int=0x9fc9cdff;     // progress sem valor
+public const BRANCO:int=0xffffffff;         // fundo de campo, checkbox, radio e botão do range
+public const FOCO:int=0x006d77ff;           // contorno de foco e marca de controle
+public const SELECAO:int=0xb3d4fcff;        // texto selecionado num campo
+
+/// Uma cor padrão do navegador (do motor ou do pintor) no tema `t`.
+/// Cores que não são padrão passam como estão.
+public pure fn padrao(t:int,c:int):int{
+    if(t==ESCURO){
+        if(c==pageframe::TEXT_COLOR){return 0xe4e8edff;}
+        if(c==pageframe::LINK_COLOR){return 0x5cc8d0ff;}            // link, foco e marca
+        if(c==pageframe::CAPTION_COLOR || c==pageframe::SMALL_COLOR){return 0xa3afbcff;}  // small e borda de controle
+        if(c==pageframe::QUOTE_COLOR){return 0xc3ccd6ff;}
+        if(c==pageframe::CODE_BACKGROUND){return 0x2d333bff;}
+        if(c==pageframe::MARK_BACKGROUND){return 0x6b5d1aff;}
+        if(c==0xd9e6e4ff){return 0x2e3d3cff;}                       // botão e select
+        if(c==0xeef1f4ff){return 0x2a2f36ff;}                       // célula de cabeçalho e áudio
+        if(c==0xf3f5f7ff){return 0x23272dff;}                       // texto pré-formatado
+        if(c==0x1f2933ff){return 0x0e1114ff;}                       // vídeo
+        if(c==BRANCO){return 0x22262cff;}
+        if(c==BORDA){return 0x48515bff;}
+        if(c==BORDA_FORTE){return 0x6f7d7bff;}
+        if(c==DESATIVADO){return 0x5d6670ff;}
+        if(c==TRILHO){return 0x3a414aff;}
+        if(c==MEDIDOR){return 0x4fbf8fff;}
+        if(c==INDEFINIDO){return 0x3b6e72ff;}
+        if(c==SELECAO){return 0x2f5a8aff;}
+        return c;
+    }
+    if(t==CONTRASTE){
+        if(c==pageframe::LINK_COLOR || c==MEDIDOR || c==INDEFINIDO){return 0xffff00ff;}
+        if(c==DESATIVADO){return 0x3ff23fff;}
+        if(c==TRILHO){return 0x7f7f7fff;}
+        if(c==SELECAO){return 0x1aebffff;}
+        if(c==BRANCO || c==pageframe::CODE_BACKGROUND || c==0xd9e6e4ff || c==0xeef1f4ff || c==0xf3f5f7ff || c==0x1f2933ff){return 0x000000ff;}
+        if(c==pageframe::MARK_BACKGROUND){return 0x000000ff;}
+        // Texto e bordas: branco.
+        return 0xffffffff;
+    }
+    return c;
+}
+
+/// Realce de sistema no alto contraste (mark), com texto preto.
+public const REALCE:int=0x1aebffff;
+
+/// Cor do texto de exemplo (placeholder) de um campo vazio.
+public pure fn dica(t:int):int{
+    if(t==CONTRASTE){return 0x3ff23fff;}
+    return padrao(t,BORDA_FORTE);
+}
+
+/// Mantém o alfa de `c` (opacidade da caixa) na cor `nova`.
+pure fn com_alfa(nova:int,c:int):int{return (nova&0xffffff00)|(c&255);}
+
+/// Fundo de uma caixa ou trecho. `autor` diz se a folha da página escolheu a cor.
+public pure fn fundo(t:int,c:int,autor:bool):int{
+    if((c&255)==0 || t==CLARO){return c;}
+    if(t==CONTRASTE){return com_alfa(0x000000ff,c);}
+    if(autor){return c;}
+    return com_alfa(padrao(t,c|255),c);
+}
+
+/// Cor do texto. `link` e `desativado` dão a cor de sistema no alto contraste.
+public pure fn texto(t:int,c:int,autor:bool,link:bool,desativado:bool):int{
+    if(t==CLARO){return c;}
+    if(t==CONTRASTE){
+        let nova:int=0xffffffff;if(link){nova=0xffff00ff;}if(desativado){nova=0x3ff23fff;}
+        return com_alfa(nova,c);
+    }
+    if(autor){return c;}
+    return com_alfa(padrao(t,c|255),c);
+}
+
+/// Cor de borda definida em FluxStyle (paint.borderColor) ou o padrão do motor.
+public pure fn borda(t:int,c:int,autor:bool):int{
+    if(t==CLARO){return c;}
+    if(t==CONTRASTE){return com_alfa(0xffffffff,c);}
+    if(autor){return c;}
+    return com_alfa(padrao(t,c|255),c);
+}

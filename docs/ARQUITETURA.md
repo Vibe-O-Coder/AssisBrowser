@@ -130,8 +130,16 @@ C. **HTDL 0.2 no layout** (feito em 0.2.0 para blocos): citação, código
    coincidia com `span`/`emphasis` e eles sumiam).
 D. **Folha padrão do navegador** (feito em 0.2.0): `motor/padrao.fs` em
    FluxStyle 0.2, avaliada como programa separado; o valor do autor vence
-   quando ele define a propriedade (doc 14 §3). Falta: temas claro, escuro e
-   alto contraste escolhidos pelo usuário.
+   quando ele define a propriedade (doc 14 §3). Temas (feito): claro, escuro
+   e alto contraste (`motor/tema.assis`), escolhidos com `--tema` ou trocados
+   com F7. O quadro marca quais cores de fundo, texto e borda vieram da folha
+   do autor. No escuro, a moldura e as páginas sem cores próprias escurecem; a
+   página que escolhe qualquer cor fica como o autor fez, para não haver texto
+   claro em fundo claro. No alto contraste, como o modo de contraste do Windows,
+   o navegador decide todas as cores (fundo preto, texto branco, links e foco
+   amarelos, desativados em verde, `mark` em realce). Falta: guardar o tema
+   entre sessões e entregar `env.colorScheme`/`env.contrast` do FluxStyle à
+   página (a biblioteca não lista as entradas por origem ainda).
 E. **Abas, histórico, favoritos e configurações.** Feito em 0.3.0: links entre
    páginas locais, histórico por aba (50 entradas, como o Firefox descarta o que
    estava à frente), barra de endereço editável e até 8 abas. Cada aba guarda

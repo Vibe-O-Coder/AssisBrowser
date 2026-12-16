@@ -3,6 +3,7 @@ import "std/flowpage.assis";
 import "std/graphemes.assis";
 import "std/motionpage.assis";
 import "std/pageedit.assis";
+import "std/math.assis";
 
 public value struct Rect{let x:int;let y:int;let width:int;let height:int;}
 public value struct Box{
@@ -27,9 +28,15 @@ public value struct Piece{
 public const INLINE_ITALIC:int=1;public const INLINE_CODE:int=2;public const INLINE_LINK:int=4;
 /// Sublinhado pontilhado (abbreviation do HTDL 0.3).
 public const INLINE_DOTTED:int=8;
+/// A cor (16) ou o fundo (32) do trecho vêm da folha do autor, não do padrão do navegador.
+public const INLINE_AUTHOR_FOREGROUND:int=16;public const INLINE_AUTHOR_BACKGROUND:int=32;
+/// Bits de `authored`: fundo (7), cor do texto (8) e cor da borda (23) definidos pela folha da página.
+public const AUTHOR_BACKGROUND:int=1;public const AUTHOR_FOREGROUND:int=2;public const AUTHOR_BORDER:int=4;
 /// Padrões do navegador para trechos em linha; a folha do autor substitui.
 public const LINK_COLOR:int=0x006d77ff;public const CODE_BACKGROUND:int=0xe8ecf0ff;
 public const MARK_BACKGROUND:int=0xfff1a8ff;public const SMALL_COLOR:int=0x5a6b7dff;
+/// Cor padrão do texto, da legenda (caption) e da citação (quote).
+public const TEXT_COLOR:int=0x223143ff;public const CAPTION_COLOR:int=0x52606dff;public const QUOTE_COLOR:int=0x3e4c59ff;
 /// Palavras por caixa em Frame.data.
 const STRIDE:int=64;
 // FluxStyle 0.2 (16..26), paint.radius (9) e FluxStyle 0.3 (27..29) por caixa.
@@ -235,7 +242,9 @@ public final class Frame{
             // HTDL 0.3: mark com fundo de marca-texto, small em cor mais fraca.
             // O tamanho do texto é o da caixa (um pedaço não muda a métrica da linha).
             if(k==57){background=MARK_BACKGROUND;}if(k==58){foreground=SMALL_COLOR;}
-            self.inlines[i]=new TextSpan(t.box,t.start,t.end,t.flags,self.property(page,document,node,8,foreground),
+            let flags:int=t.flags;
+            if(page.has(document,node,8)){flags|=INLINE_AUTHOR_FOREGROUND;}if(page.has(document,node,7)){flags|=INLINE_AUTHOR_BACKGROUND;}
+            self.inlines[i]=new TextSpan(t.box,t.start,t.end,flags,self.property(page,document,node,8,foreground),
                 self.property(page,document,node,7,background),self.property(page,document,node,12,weight),node);
         }
     }
@@ -302,8 +311,12 @@ public final class Frame{
                     if(kind==HEADER_CELL){background=0xeef1f4ff;}if(kind==PREFORMATTED){background=0xf3f5f7ff;}
                     if(kind==VIDEO){background=0x1f2933ff;}if(kind==AUDIO){background=0xeef1f4ff;}
                     if(kind==DIALOG || editable(kind)){background=0xffffffff;}
-                    let foreground:int=0x223143ff;if(kind==17){foreground=0x006d77ff;}if(kind==VIDEO){foreground=0xf5f7faff;}
+                    let foreground:int=TEXT_COLOR;if(kind==17){foreground=LINK_COLOR;}if(kind==VIDEO){foreground=0xf5f7faff;}
+                    if(kind==CAPTION){foreground=CAPTION_COLOR;}if(kind==QUOTE){foreground=QUOTE_COLOR;}
                     self.data[p+15]=self.property(page,document,node,7,background);self.data[p+16]=self.property(page,document,node,8,foreground);
+                    // Quem escolheu as cores: o navegador troca as próprias num tema, as do autor ficam.
+                    if(page.has(document,node,7)){self.data[p+5]|=AUTHOR_BACKGROUND<<1;}
+                    if(page.has(document,node,8)){self.data[p+5]|=AUTHOR_FOREGROUND<<1;}
                     // FluxStyle 0.2/0.3: cantos, borda, limites, margem, grow, linha, justify,
                     // wrap e os destinos de apresentação (escala, rotação, opacidade).
                     if(!self.read_box_style(page,document,node,p)){return;}
@@ -532,7 +545,8 @@ public final class Frame{
     private fn read_box_style(borrow mut self,borrow page:flowpage::Page,borrow document:documents::Document,node:doctree::NodeId,p:int):bool{
         self.data[p+P_RADIUS]=pixels(self.property(page,document,node,9,0));
         self.data[p+P_BORDER]=pixels(self.property(page,document,node,22,0));
-        self.data[p+P_BORDER_COLOR]=self.property(page,document,node,23,0x223143ff);
+        self.data[p+P_BORDER_COLOR]=self.property(page,document,node,23,TEXT_COLOR);
+        if(page.has(document,node,23)){self.data[p+5]|=AUTHOR_BORDER<<1;}
         self.data[p+10]+=self.data[p+P_BORDER];
         self.data[p+P_MIN_WIDTH]=pixels(self.property(page,document,node,16,0));
         self.data[p+P_MAX_WIDTH]= -1;if(page.has(document,node,17)){self.data[p+P_MAX_WIDTH]=pixels(self.property(page,document,node,17,0));}
@@ -725,7 +739,7 @@ public final class Frame{
         self.first_piece[line]=self.piece_total;
         let at:int=r.start;let x:int=0;
         while(at<stop){
-            let next:int=stop;let flags:int=0;let foreground:int=0;let background:int=0;let weight:int=0;
+            let next:int=stop;let flags:int=0;let foreground:int=0;let background:int=0;let weight:int=0;let author:int=0;
             let link:doctree::NodeId=new doctree::NodeId();
             // Trechos internos vêm depois dos externos, então o último que cobre vence.
             for(let i:int=self.data[p+35];i<self.inline_total;i++){val t:TextSpan=self.inlines[i];
@@ -733,8 +747,11 @@ public final class Frame{
                 if(t.start>at && t.start<next){next=t.start;}
                 if(t.end>at && t.end<next){next=t.end;}
                 if(t.start<=at && t.end>at){
-                    flags=flags|t.flags;if(t.foreground!=0){foreground=t.foreground;}
-                    if(t.background!=0){background=t.background;}if(t.weight!=0){weight=t.weight;}
+                    // A marca de autor acompanha a cor que venceu.
+                    flags=flags|(t.flags&15);
+                    if(t.foreground!=0){foreground=t.foreground;author=(author&INLINE_AUTHOR_BACKGROUND)|(t.flags&INLINE_AUTHOR_FOREGROUND);}
+                    if(t.background!=0){background=t.background;author=(author&INLINE_AUTHOR_FOREGROUND)|(t.flags&INLINE_AUTHOR_BACKGROUND);}
+                    if(t.weight!=0){weight=t.weight;}
                     if((t.flags&INLINE_LINK)!=0){link=t.node;}
                 }
             }
@@ -742,7 +759,7 @@ public final class Frame{
             val m:int=metric(slice_of(self.content,r.start,next-r.start),self.data[p+18],self.data[p+19]);
             if(m<0){self.fail(304,self.node(index));return false;}
             val right:int=m%4294967296;
-            self.pieces[self.piece_total]=new Piece(line,at,next-at,x,maximum(0,right-x),flags,foreground,background,weight,link);
+            self.pieces[self.piece_total]=new Piece(line,at,next-at,x,maximum(0,right-x),flags|author,foreground,background,weight,link);
             self.piece_total++;x=right;at=next;
         }
         return true;
@@ -786,10 +803,14 @@ public final class Frame{
     fn max_scroll(borrow self):int{return maximum(0,self.extent-self.height);}
     fn box(borrow self,index:int):Box{
         assert(self.active && index>=0 && index<self.count);val p:int=index*STRIDE;
-        return new Box(self.node(index),self.data[p+4],self.data[p+5]!=0,
+        return new Box(self.node(index),self.data[p+4],(self.data[p+5]&1)!=0,
             new Rect(self.data[p+6],self.data[p+7],self.data[p+8],self.data[p+9]),
             new Rect(self.data[p+31],self.data[p+32],self.data[p+33],self.data[p+34]),
             self.data[p+15],self.data[p+16],self.data[p+17],self.data[p+18],self.data[p+19]);
+    }
+    /// Que cores da caixa a folha da página definiu (bits AUTHOR_*).
+    fn authored(borrow self,index:int):int{
+        assert(self.active && index>=0 && index<self.count);return self.data[index*STRIDE+5]>>1;
     }
     /// Cantos, borda e destinos de apresentação (FS 0.3) da caixa.
     fn look(borrow self,index:int):Look{
