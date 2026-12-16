@@ -196,6 +196,20 @@ class Navegador(unittest.TestCase):
         self.assertIn('[ seu nome ]', linhas)
         self.assertIn('[ ____ ]', linhas)
 
+    def test_formulario_como_texto(self):
+        # Campo com value mostra o valor; senha mostra pontos.
+        pagina = TMP / 'valores.htdl'
+        pagina.write_text('<div type="document" version="0.3" lang="pt-BR"><div type="head"><div type="title">t</div></div>'
+                          '<div type="body"><div type="form" a11y-label="f">'
+                          '<div type="input" name="n" value="Bia" a11y-label="Nome"></div>'
+                          '<div type="input" kind="password" name="s" value="xyz" a11y-label="Senha"></div></div></div></div>', encoding='utf-8')
+        r = rodar(pagina, '--texto')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        linhas = r.stdout.splitlines()
+        self.assertIn('[ Bia ]', linhas)
+        self.assertIn('[ ••• ]', linhas)
+        self.assertNotIn('xyz', r.stdout)
+
     def test_folha_do_autor_substitui_a_padrao(self):
         pagina = TMP / 'autor.htdl'
         pagina.write_text('<div type="document" version="0.2" lang="pt-BR"><div type="head"><div type="title">t</div></div>'
@@ -345,6 +359,10 @@ class Unidades(unittest.TestCase):
         r = harness.assis('test', REPO / 'tests' / 'teste-navegacao.assis')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_formularios(self):
+        r = harness.assis('test', REPO / 'tests' / 'teste-formularios.assis')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
 
 def _xvfb():
     """Sobe um Xvfb próprio; None se não houver (os testes de janela pulam)."""
@@ -407,6 +425,35 @@ class JanelaX11(unittest.TestCase):
         codigo, _, final, texto = self.janela('exemplos/inicio.htdl', [], fechar=1200)
         self.assertEqual(codigo, 0, texto)
         self.assertEqual(final.read_bytes(), self.png_sem_janela('exemplos/inicio.htdl').read_bytes())
+
+    # exemplos/formularios.htdl na janela 700x400: campo Nome em y=198, Senha em
+    # y=286 e o checkbox "Quero receber avisos" em (27,331).
+    FORMULARIO = 'exemplos/formularios.htdl'
+
+    def test_formulario_clique_e_digitacao(self):
+        codigo, segundos, final, texto = self.janela(self.FORMULARIO, [
+            'esperar:200', 'clicar:200,198', 'esperar:100', 'digitar:ana', 'esperar:100',
+            'tecla:ff09', 'esperar:100', 'digitar:abc', 'esperar:100', 'clicar:27,331', 'esperar:200',
+            'tecla:ff1b', 'esperar:300'], fechar=3000)
+        self.assertEqual(codigo, 0, texto)
+        self.assertGreater(segundos, 2.5)   # Esc com foco só tira o foco, não fecha o navegador
+        _, _, pixel = ler_png(final)
+        _, _, antes = ler_png(self.png_sem_janela(self.FORMULARIO))
+        self.assertIn(0x006d77, {pixel(x, y) for x in range(20, 35) for y in range(324, 339)})   # marcado
+        def escuro(c):
+            return (c >> 16) < 0x50 and ((c >> 8) & 255) < 0x50 and (c & 255) < 0x60
+        self.assertTrue(any(escuro(pixel(x, y)) for x in range(24, 120) for y in range(188, 208)))   # "ana"
+        self.assertFalse(any(escuro(antes(x, y)) for x in range(24, 120) for y in range(188, 208)))  # antes, só o placeholder
+        self.assertNotEqual([pixel(x, y) for x in range(24, 80) for y in range(276, 296)],
+                            [antes(x, y) for x in range(24, 80) for y in range(276, 296)])      # pontos da senha
+
+    def test_formulario_tab_e_espaco(self):
+        codigo, _, final, texto = self.janela(self.FORMULARIO, [
+            'esperar:200', 'tecla:ff09', 'tecla:ff09', 'tecla:ff09', 'esperar:100', 'digitar: ', 'esperar:300'], fechar=2000)
+        self.assertEqual(codigo, 0, texto)
+        _, _, pixel = ler_png(final)
+        self.assertIn(0x006d77, {pixel(x, y) for x in range(20, 35) for y in range(324, 339)})   # Espaço marcou
+        self.assertIn(0x006d77, {pixel(x, 318) for x in range(10, 690)})                          # contorno do foco
 
     def test_end_rola_ate_o_fim(self):
         pagina = REPO / 'exemplos' / 'longo.htdl'

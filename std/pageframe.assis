@@ -408,6 +408,8 @@ public final class Frame{
                         if(sample<0 || (sample>>32)<1 || (sample>>32)>1024){self.fail(304,node);return;}
                         self.data[p+37]=(sample>>32)+8;
                         val hint:doctree::NodeId=htdl::attribute(tree,node,20);
+                        // Senha: quem desenha mostra pontos no lugar do valor.
+                        self.data[p+44]=0;if(htdl::value_equals(tree,htdl::attribute(tree,node,18),utf8("password"))){self.data[p+44]=1;}
                         self.data[p+42]=self.used;
                         if(!doctree::absent(hint)){
                             val size:int=htdl::value_size(tree,hint);
@@ -912,6 +914,7 @@ public final class Frame{
             val node:doctree::NodeId=self.node(i);val checked:int=previous.checked(node);
             if(checked>=0){self.data[p+44]=checked;}
             if(same(node,toggle)){self.data[p+44]=1-self.data[p+44];}
+            if(self.data[p+43]==CONTROL_RANGE){val position:int=previous.range_position(node);if(position>=0){self.data[p+42]=position;}}
         }
         // Botão de opção (HTDL 0.3): clicar marca este e desmarca os outros do
         // mesmo grupo (mesmo name no mesmo form); clicar de novo não desmarca.
@@ -921,6 +924,44 @@ public final class Frame{
             for(let i:int=0;i<self.count;i++){val p:int=i*STRIDE;
                 if(i!=chosen && self.data[p+4]==21 && self.data[p+43]==CONTROL_RADIO && self.radio_group(tree,self.node(i),toggle)){self.data[p+44]=0;}}
         }
+        return true;
+    }
+    /// Índice da caixa deste nó, ou -1.
+    fn box_index(borrow self,node:doctree::NodeId):int{if(!self.active){return -1;}return self.find(node);}
+    /// Campo de senha: o valor não aparece.
+    fn masked(borrow self,index:int):bool{
+        assert(self.active && index>=0 && index<self.count);val p:int=index*STRIDE;
+        return editable(self.data[p+4]) && self.data[p+44]==1;
+    }
+    /// Posição (Q16) de um range, ou -1.
+    fn range_position(borrow self,node:doctree::NodeId):int{
+        if(!self.active){return -1;}val index:int=self.find(node);
+        if(index<0 || self.data[index*STRIDE+4]!=21 || self.data[index*STRIDE+43]!=CONTROL_RANGE){return -1;}
+        return self.data[index*STRIDE+42];
+    }
+    /// Um passo do range (step, padrão 1) em Q16 da faixa entre min e max.
+    fn range_step(borrow self,borrow document:documents::Document,node:doctree::NodeId):int{
+        if(self.range_position(node)<0 || !self.current(document)){return 0;}
+        borrow tree:doctree::Tree=document.nodes();
+        val low:int=self.decimal(tree,node,42,0);val high:int=self.decimal(tree,node,43,100*65536);
+        let step:int=self.decimal(tree,node,44,65536);if(step<=0){step=65536;}
+        if(high<=low){return 65536;}
+        return maximum(1,self.part(low+step,low,high));
+    }
+    /// Põe um range na posição `position` (Q16), presa aos passos do step. Antes de selar.
+    fn set_range(borrow mut self,borrow document:documents::Document,node:doctree::NodeId,position:int):bool{
+        if(!self.current(document) || self.sealed || self.composed){return false;}
+        val index:int=self.find(node);
+        if(!self.eligible(document,index) || self.data[index*STRIDE+4]!=21 || self.data[index*STRIDE+43]!=CONTROL_RANGE){return false;}
+        borrow tree:doctree::Tree=document.nodes();
+        val low:int=self.decimal(tree,node,42,0);val high:int=self.decimal(tree,node,43,100*65536);
+        let step:int=self.decimal(tree,node,44,65536);if(step<=0){step=65536;}
+        let at:int=position;if(at<0){at=0;}if(at>65536){at=65536;}
+        if(high<=low){self.data[index*STRIDE+42]=0;return true;}
+        val offset:f64=f64(at)/65536.0*(f64(high)-f64(low));
+        let value:f64=round(offset/f64(step))*f64(step);
+        if(value>f64(high)-f64(low)){value=value-f64(step);}
+        self.data[index*STRIDE+42]=self.part(low+int(value),low,high);
         return true;
     }
     fn activation_target(borrow self,borrow document:documents::Document,node:doctree::NodeId):doctree::NodeId{

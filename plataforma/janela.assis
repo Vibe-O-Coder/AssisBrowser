@@ -41,6 +41,7 @@ public const PAGINA_BAIXO:int=1006;
 public const INICIO:int=1007;
 public const FIM:int=1008;
 public const F5:int=1009;
+public const SUPRIMIR:int=1010;  // Delete
 
 public value struct Evento{let tipo:int;let a:int;let b:int;let c:int;}
 
@@ -111,11 +112,11 @@ safe fn nativo_abrir(largura:int,altura:int,borrow titulo:slice<byte>,borrow mut
 }
 
 safe fn tecla_x11(keysym:int):int{
-    if(keysym==0xff1b){return ESC;}if(keysym==0xff0d || keysym==0xff8d){return ENTER;}if(keysym==0xff09){return TAB;}
+    if(keysym==0xff1b){return ESC;}if(keysym==0xff0d || keysym==0xff8d){return ENTER;}if(keysym==0xff09 || keysym==0xfe20){return TAB;}
     if(keysym==0xff08){return APAGAR;}if(keysym==0xff51){return ESQUERDA;}if(keysym==0xff52){return CIMA;}
     if(keysym==0xff53){return DIREITA;}if(keysym==0xff54){return BAIXO;}if(keysym==0xff55){return PAGINA_CIMA;}
     if(keysym==0xff56){return PAGINA_BAIXO;}if(keysym==0xff50){return INICIO;}if(keysym==0xff57){return FIM;}
-    if(keysym==0xffc2){return F5;}if(keysym==0xffab){return 43;}if(keysym==0xffad){return 45;}
+    if(keysym==0xffc2){return F5;}if(keysym==0xffff){return SUPRIMIR;}if(keysym==0xffab){return 43;}if(keysym==0xffad){return 45;}
     if(keysym>=97 && keysym<=122){return keysym-32;}
     if(keysym>=32 && keysym<127){return keysym;}
     return 0;
@@ -266,7 +267,7 @@ safe fn tecla_win(vk:int):int{
     if(vk==0x1b){return ESC;}if(vk==0x0d){return ENTER;}if(vk==0x09){return TAB;}if(vk==0x08){return APAGAR;}
     if(vk==0x25){return ESQUERDA;}if(vk==0x26){return CIMA;}if(vk==0x27){return DIREITA;}if(vk==0x28){return BAIXO;}
     if(vk==0x21){return PAGINA_CIMA;}if(vk==0x22){return PAGINA_BAIXO;}if(vk==0x24){return INICIO;}if(vk==0x23){return FIM;}
-    if(vk==0x74){return F5;}if(vk==0xbb || vk==0x6b){return 43;}if(vk==0xbd || vk==0x6d){return 45;}
+    if(vk==0x74){return F5;}if(vk==0x2e){return SUPRIMIR;}if(vk==0xbb || vk==0x6b){return 43;}if(vk==0xbd || vk==0x6d){return 45;}
     if((vk>=0x30 && vk<=0x39) || (vk>=0x41 && vk<=0x5a)){return vk;}
     return 0;
 }

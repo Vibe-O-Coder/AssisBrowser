@@ -83,14 +83,18 @@ daqui.
 - HTDL 0.3: `video` e `audio` não tocam (sem decodificador nem rede); a caixa
   mostra o nome acessível e um símbolo de tocar, e `poster` e `track` não são
   baixados. `progress`, `meter` e `input kind="range"` são desenhados com o
-  valor do documento; o range ainda não responde a mouse ou teclado, e
-  checkbox e radio também não respondem ao clique na janela do navegador
-  (o quadro já marca o radio e desmarca os outros do grupo, para quando a
-  janela tratar formulários). `dialog` só aparece com `open="true"`.
+  valor do documento. `dialog` só aparece com `open="true"`.
   `small`, `subscript` e `superscript` usam o tamanho do texto da caixa (um
   pedaço de linha ainda não muda a métrica): `small` sai em cor mais fraca, e
-  sub/sobrescrito sem deslocamento. `input kind="password"` é um campo de texto
-  como os outros; mascarar o valor fica com a etapa de formulários.
+  sub/sobrescrito sem deslocamento.
+- Formulários: checkbox, radio (pelo grupo de mesmo `name` no mesmo `form`),
+  label, range e campos de texto respondem a clique e teclado, e os valores
+  ficam na aba enquanto ela está aberta (sobrevivem a rolagem e zoom, não a
+  recarregar). Ainda não há envio de formulário (`button action="submit"` não
+  faz nada), validação visível, `select` e `textarea` editáveis, seleção com o
+  mouse arrastando, copiar e colar, IME, nem caracteres fora do Latin-1 pelo
+  teclado no X11. O texto do campo ainda não tem limite de largura além da
+  caixa: com foco, ele corre para o cursor ficar à vista.
 - Tabela simples: colunas de largura igual (com `columns` para juntar
   células), sem largura pelo conteúdo.
 - Fonte bitmap 8x16 ampliada por amostragem: legível, mas serrilhada em
@@ -106,7 +110,9 @@ A. **Janela nativa** (feito em 0.2.0 para Linux X11 e Windows, sem DLL em C:
    o AssisScript chama Xlib e user32/gdi32 direto pela ABI C). A janela
    apresenta a tela inteira como bitmap; o Windows usa o procedimento padrão
    e lê tudo da fila de mensagens, sem callback de C para AssisScript.
-   Falta: macOS, Wayland, cursores, foco por Tab, Ctrl+L/T e Alt+setas.
+   Falta: macOS, Wayland e cursores. Foco por Tab (feito em 0.3.0): Tab e
+   Shift+Tab passam por links em bloco, botões e inputs; o foco ganha
+   contorno, a página rola até ele e Esc tira o foco antes de fechar.
 B. **Motor no repositório próprio** (feito em 0.2.0): `std/` com 22 módulos;
    `providers/` (MSAA, IME do Windows) continua no AssisScript por enquanto.
 C. **HTDL 0.2 no layout** (feito em 0.2.0 para blocos): citação, código

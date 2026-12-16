@@ -1,0 +1,140 @@
+// Formulários na aba (clique, foco, teclado): assis test tests/teste-formularios.assis
+import "../motor/aba.assis";
+import "../plataforma/janela.assis";
+
+const CAMPO:int= -1;const ROTULO:int= -2;
+
+safe fn abrir(borrow mut g:aba::Aba):void{
+    val r:int=g.abrir(utf8("exemplos/formularios.htdl"),utf8(""),600,2000,0,65536);
+    if(r!=aba::OK){print("abrir:",r,g.erro_detalhe());}
+    assert(r==aba::OK);
+}
+/// Índice da n-ésima caixa de um tipo: CONTROL_*, CAMPO (texto) ou ROTULO (label).
+safe fn caixa(borrow g:aba::Aba,tipo:int,n:int):int{
+    borrow q:pageframe::Frame=g.quadro();let visto:int=0;
+    for(let i:int=0;i<q.size();i++){
+        val b:pageframe::Box=q.box(i);let ok:bool=false;
+        if(tipo==CAMPO){ok=pageframe::editable(b.kind);}
+        else if(tipo==ROTULO){ok=b.kind==20;}
+        else{ok=b.kind==21 && q.control(i)==tipo;}
+        if(ok){if(visto==n){return i;}visto++;}
+    }
+    assert(false);return -1;
+}
+safe fn no(borrow g:aba::Aba,i:int):doctree::NodeId{return g.quadro().box(i).node;}
+safe fn meio_x(borrow g:aba::Aba,i:int):int{val b:pageframe::Box=g.quadro().box(i);return b.bounds.x+b.bounds.width/2;}
+safe fn meio_y(borrow g:aba::Aba,i:int):int{val b:pageframe::Box=g.quadro().box(i);return b.bounds.y+b.bounds.height/2;}
+safe fn marca_x(borrow g:aba::Aba,i:int):int{val r:pageframe::Rect=g.quadro().checkbox_mark(i);return r.x+r.width/2;}
+safe fn marca_y(borrow g:aba::Aba,i:int):int{val r:pageframe::Rect=g.quadro().checkbox_mark(i);return r.y+r.height/2;}
+safe fn marcado(borrow g:aba::Aba,i:int):int{return g.quadro().checked(no(g,i));}
+safe fn clicar_marca(borrow mut g:aba::Aba,i:int):int{val x:int=marca_x(g,i);val y:int=marca_y(g,i);return g.clicar(x,y);}
+safe fn valor(borrow g:aba::Aba,i:int):borrow(g) slice<byte>{return g.valores().value(no(g,i));}
+safe fn digitar(borrow mut g:aba::Aba,borrow texto:slice<byte>):void{
+    for(let k:int=0;k<len(texto);k++){assert(g.tecla(janela::TEXTO,int(texto[k]),0)==aba::MUDOU);}
+}
+
+safe fn test_checkbox_e_label():void{
+    own g:aba::Aba=new aba::Aba();abrir(g);
+    val aviso:int=caixa(g,pageframe::CONTROL_CHECKBOX,0);
+    assert(marcado(g,aviso)==0);
+    assert(clicar_marca(g,aviso)==aba::MUDOU);
+    assert(marcado(g,aviso)==1 && pageframe::same(g.em_foco(),no(g,aviso)));
+    assert(clicar_marca(g,aviso)==aba::MUDOU);assert(marcado(g,aviso)==0);
+    // Clicar no label "Li as regras" marca o checkbox dele.
+    val termos:int=caixa(g,pageframe::CONTROL_CHECKBOX,1);val rotulo:int=caixa(g,ROTULO,2);
+    val x:int=meio_x(g,rotulo);val y:int=meio_y(g,rotulo);
+    assert(g.clicar(x,y)==aba::MUDOU);assert(marcado(g,termos)==1);
+}
+safe fn test_radio_desmarca_o_grupo():void{
+    own g:aba::Aba=new aba::Aba();abrir(g);
+    val manha:int=caixa(g,pageframe::CONTROL_RADIO,0);val noite:int=caixa(g,pageframe::CONTROL_RADIO,1);
+    assert(marcado(g,manha)==1 && marcado(g,noite)==0);
+    clicar_marca(g,noite);assert(marcado(g,manha)==0 && marcado(g,noite)==1);
+    clicar_marca(g,noite);assert(marcado(g,noite)==1);           // de novo não desmarca
+}
+safe fn test_range_por_clique_e_teclado():void{
+    own g:aba::Aba=new aba::Aba();abrir(g);
+    val nivel:int=caixa(g,pageframe::CONTROL_RANGE,0);
+    assert(g.quadro().range_position(no(g,nivel))==16384);       // value 1 entre 0 e 4
+    val r:pageframe::Rect=g.quadro().gauge_bounds(nivel);
+    assert(g.clicar(r.x+r.width-1,r.y+r.height/2)==aba::MUDOU);
+    assert(g.quadro().range_position(no(g,nivel))==65536);
+    g.clicar(r.x+r.width/2+2,r.y+r.height/2);
+    assert(g.quadro().range_position(no(g,nivel))==32768);       // preso ao passo
+    assert(g.tecla(janela::TECLA,janela::ESQUERDA,0)==aba::MUDOU);
+    assert(g.quadro().range_position(no(g,nivel))==16384);
+    g.tecla(janela::TECLA,janela::INICIO,0);assert(g.quadro().range_position(no(g,nivel))==0);
+    g.tecla(janela::TECLA,janela::ESQUERDA,0);assert(g.quadro().range_position(no(g,nivel))==0);
+    g.tecla(janela::TECLA,janela::FIM,0);assert(g.quadro().range_position(no(g,nivel))==65536);
+}
+safe fn test_campo_de_texto():void{
+    own g:aba::Aba=new aba::Aba();abrir(g);
+    val nome:int=caixa(g,CAMPO,0);
+    val x:int=meio_x(g,nome);val y:int=meio_y(g,nome);
+    assert(g.clicar(x,y)==aba::MUDOU && pageframe::same(g.em_foco(),no(g,nome)));
+    digitar(g,utf8("Oi"));assert(str::equals(valor(g,nome),utf8("Oi")));
+    g.tecla(janela::TECLA,janela::APAGAR,0);assert(str::equals(valor(g,nome),utf8("O")));
+    g.tecla(janela::TECLA,janela::INICIO,0);digitar(g,utf8("X"));assert(str::equals(valor(g,nome),utf8("XO")));
+    g.tecla(janela::TECLA,janela::SUPRIMIR,0);assert(str::equals(valor(g,nome),utf8("X")));
+    assert(g.tecla(janela::TECLA,65,janela::CTRL)==aba::MUDOU);digitar(g,utf8("z"));
+    assert(str::equals(valor(g,nome),utf8("z")));
+    // Espaço vai para o campo, não rola a página; setas para cima e para baixo rolam.
+    assert(g.tecla(janela::TEXTO,32,0)==aba::MUDOU);assert(str::equals(valor(g,nome),utf8("z ")));
+    assert(g.tecla(janela::TECLA,janela::BAIXO,0)==aba::IGNORADO);
+    // Clique fora tira o foco.
+    assert(g.clicar(590,1990)==aba::MUDOU && doctree::absent(g.em_foco()));
+    assert(g.tecla(janela::TEXTO,97,0)==aba::IGNORADO);
+}
+safe fn test_senha_mascarada():void{
+    own g:aba::Aba=new aba::Aba();abrir(g);
+    val senha:int=caixa(g,CAMPO,1);assert(g.quadro().masked(senha) && !g.quadro().masked(caixa(g,CAMPO,0)));
+}
+safe fn test_desativado_nao_muda():void{
+    own g:aba::Aba=new aba::Aba();abrir(g);
+    val bloqueado:int=caixa(g,pageframe::CONTROL_CHECKBOX,2);
+    clicar_marca(g,bloqueado);assert(marcado(g,bloqueado)==0);
+}
+safe fn test_tab_espaco_enter_e_esc():void{
+    own g:aba::Aba=new aba::Aba();abrir(g);
+    val nome:int=caixa(g,CAMPO,0);val senha:int=caixa(g,CAMPO,1);val aviso:int=caixa(g,pageframe::CONTROL_CHECKBOX,0);
+    assert(g.tecla(janela::TECLA,janela::TAB,0)==aba::MUDOU && pageframe::same(g.em_foco(),no(g,nome)));
+    g.tecla(janela::TECLA,janela::TAB,0);assert(pageframe::same(g.em_foco(),no(g,senha)));
+    g.tecla(janela::TECLA,janela::TAB,janela::SHIFT);assert(pageframe::same(g.em_foco(),no(g,nome)));
+    g.tecla(janela::TECLA,janela::TAB,0);g.tecla(janela::TECLA,janela::TAB,0);
+    assert(pageframe::same(g.em_foco(),no(g,aviso)));
+    assert(g.tecla(janela::TEXTO,32,0)==aba::MUDOU);assert(marcado(g,aviso)==1);
+    // Ctrl+Tab é das abas do navegador.
+    assert(g.tecla(janela::TECLA,janela::TAB,janela::CTRL)==aba::IGNORADO);
+    // Shift+Tab desde o começo dá a volta até o link do fim; Enter nele pede para seguir.
+    assert(g.tecla(janela::TECLA,janela::ESC,0)==aba::MUDOU && doctree::absent(g.em_foco()));
+    assert(g.tecla(janela::TECLA,janela::ESC,0)==aba::IGNORADO);  // sem foco, o Esc é do navegador
+    g.tecla(janela::TECLA,janela::TAB,janela::SHIFT);
+    assert(g.tecla(janela::TECLA,janela::ENTER,0)==aba::SEGUIR);
+    own href:binary::Buffer=new binary::Buffer();
+    assert(g.link_do_foco(href) && str::equals(href.as_slice(),utf8("#fim")));
+}
+safe fn test_estado_sobrevive_a_novo_layout():void{
+    own g:aba::Aba=new aba::Aba();abrir(g);
+    val aviso:int=caixa(g,pageframe::CONTROL_CHECKBOX,0);val nome:int=caixa(g,CAMPO,0);
+    val nivel:int=caixa(g,pageframe::CONTROL_RANGE,0);val noite:int=caixa(g,pageframe::CONTROL_RADIO,1);
+    clicar_marca(g,aviso);clicar_marca(g,noite);
+    g.tecla(janela::TECLA,janela::TAB,0);
+    val x:int=meio_x(g,nome);val y:int=meio_y(g,nome);g.clicar(x,y);digitar(g,utf8("Ana"));
+    val r:pageframe::Rect=g.quadro().gauge_bounds(nivel);g.clicar(r.x+r.width-1,r.y+r.height/2);
+    g.clicar(x,y);
+    // Rolagem e zoom refazem o layout; marcas, range, texto e foco continuam.
+    assert(g.diagramar(500,300,20,72000)==aba::OK);
+    assert(marcado(g,caixa(g,pageframe::CONTROL_CHECKBOX,0))==1);
+    assert(marcado(g,caixa(g,pageframe::CONTROL_RADIO,1))==1 && marcado(g,caixa(g,pageframe::CONTROL_RADIO,0))==0);
+    assert(g.quadro().range_position(no(g,caixa(g,pageframe::CONTROL_RANGE,0)))==65536);
+    assert(str::equals(valor(g,caixa(g,CAMPO,0)),utf8("Ana")));
+    assert(pageframe::same(g.em_foco(),no(g,caixa(g,CAMPO,0))));
+}
+safe fn test_rolagem_mostra_o_foco():void{
+    own g:aba::Aba=new aba::Aba();
+    assert(g.abrir(utf8("exemplos/formularios.htdl"),utf8(""),600,120,0,65536)==aba::OK);
+    assert(g.rolagem_do_foco()== -1);
+    g.tecla(janela::TECLA,janela::TAB,janela::SHIFT);              // o link, lá embaixo
+    val alvo:int=g.rolagem_do_foco();assert(alvo>0);
+    assert(g.diagramar(600,120,alvo,65536)==aba::OK);assert(g.rolagem_do_foco()== -1);
+}
