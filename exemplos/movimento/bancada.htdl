@@ -1,0 +1,16 @@
+<div type="document" version="0.2" lang="pt-BR">
+  <div type="head">
+    <div type="title">Movimento: bancada</div>
+  </div>
+  <div type="body">
+    <div type="main">
+      <div type="heading" level="1">Bancada com física</div>
+      <div type="paragraph">Os cartões caem e se empilham. Arraste um cartão com o mouse e solte para arremessar.</div>
+      <div type="section" class="bancada" id="workbench">
+        <div type="section" class="card azul" id="azul"><div type="paragraph">Azul</div></div>
+        <div type="section" class="card verde" id="verde"><div type="paragraph">Verde</div></div>
+        <div type="section" class="weight" id="peso"><div type="paragraph">Peso</div></div>
+      </div>
+    </div>
+  </div>
+</div>

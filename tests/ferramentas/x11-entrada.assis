@@ -2,6 +2,7 @@
 // testar a janela do navegador no Xvfb. Cada argumento é um comando:
 //   esperar:<ms>   tecla:<keysym hex>   ctrl:<keysym hex>   alt:<keysym hex>
 //   roda:<n>   clicar:<x>,<y>   meio:<x>,<y>   mover:<x>,<y>   digitar:<texto ASCII>
+//   segurar:<x>,<y> (aperta o botão 1 sem soltar)   soltar
 import "std/cli.assis";
 import "std/time.assis";
 
@@ -60,6 +61,13 @@ safe fn main():int{
                 val n:int=numero(t,5,len(t),10);
                 for(let k:int=0;k<n;k++){xt_botao(d,u32(5),i32(1),u64(0));xt_botao(d,u32(5),i32(0),u64(0));}
             }
+            else if(comeca(t,utf8("segurar:"))){
+                // Aperta o botão 1 em (x,y) e não solta: arrastar com mover:, terminar com soltar.
+                let virgula:int=8;while(virgula<len(t) && t[virgula]!=','){virgula++;}
+                xt_mover(d,i32(-1),i32(numero(t,8,virgula,10)),i32(numero(t,virgula+1,len(t),10)),u64(0));
+                xt_botao(d,u32(1),i32(1),u64(0));
+            }
+            else if(comeca(t,utf8("soltar"))){xt_botao(d,u32(1),i32(0),u64(0));}
             else if(comeca(t,utf8("clicar:")) || comeca(t,utf8("meio:"))){
                 let inicio:int=7;let botao:u32=u32(1);if(comeca(t,utf8("meio:"))){inicio=5;botao=u32(2);}
                 let virgula:int=inicio;while(virgula<len(t) && t[virgula]!=','){virgula++;}

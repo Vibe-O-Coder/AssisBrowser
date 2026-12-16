@@ -22,11 +22,18 @@ public final class Page{
     private let next_instance:int;private let next_semantic:int;private let next_style:int;
     private let code:int;private let warning:int;private let failed:doctree::NodeId;
     private let begun:bool;private let active:bool;
+    // SSC 0.3: worlds bound to regions, built by the host after layout. Per world:
+    // region origin x/y (px), program world index. `held` is the world holding the
+    // pointer (-1 none); `guarded` is the body frozen by focus/editing.
+    private own worlds:owned::OwnedArray<sanscript::World>;private own world_meta:*int;
+    private let world_count:int;private let world_signature:int;private let built:bool;
+    private let held:int;private let guarded:doctree::NodeId;
     fn init(borrow mut self,borrow source:slice<byte>,max_bytes:int):void{
         self.code=403;val need:int=reservation(len(source));if(need<0 || max_bytes<need){return;}
         self.program=try_new sanscript::Program(source,20000+len(source));
         if(self.program==null){return;}if(!self.program.is_open()){self.code=self.program.diagnostic().code;return;}
         self.nodes=try_alloc<doctree::NodeId>(512);if(self.nodes==null){return;}
+        self.world_meta=try_alloc<int>(16*4);if(self.world_meta==null){return;}self.held= -1;
         self.active=true;self.code=0;
     }
     fn is_open(borrow self):bool{return self.active;}
@@ -117,12 +124,124 @@ public final class Page{
     /// Only the committed bank controls scheduling; an aborted candidate cannot
     /// start a timer. This query does not advance time or change either bank.
     fn moving(borrow self):bool{
-        if(!self.active || self.active_motions==null){return false;}
+        if(!self.active){return false;}if(self.worlds_moving()){return true;}if(self.active_motions==null){return false;}
         for(let i:int=0;i<self.count;i++){if(self.active_motions.get(i).moving()){return true;}}return false;
     }
     fn close(borrow mut self):void{
         self.abort();self.active=false;self.count=0;self.channel_count=0;
         own motions:owned::OwnedArray<sanscript::Motion>=move(self.active_motions);
         own nodes:*doctree::NodeId=move(self.nodes);own program:sanscript::Program=move(self.program);
+        own worlds:owned::OwnedArray<sanscript::World>=move(self.worlds);own meta:*int=move(self.world_meta);
+        self.world_count=0;self.built=false;self.held= -1;
+    }
+    // ---- SSC 0.3 worlds -------------------------------------------------------
+    /// Does the program declare any world? Without one the host skips the walk.
+    fn has_worlds(borrow self):bool{return self.active && self.program.world_total()>0;}
+    /// World index bound to `node` (-1 none, -2 S301 conflict).
+    fn world_region(borrow mut self,borrow document:documents::Document,node:doctree::NodeId):int{
+        if(!self.active){return -1;}return self.program.region(document,node);
+    }
+    /// True when the worlds were built for this layout signature: keep them running.
+    fn worlds_match(borrow self,signature:int):bool{return self.active && self.built && self.world_signature==signature;}
+    /// Drops every world (positions restart) and starts building for `signature`.
+    fn worlds_begin(borrow mut self,signature:int):int{
+        if(!self.active){return 403;}
+        {own old:owned::OwnedArray<sanscript::World>=move(self.worlds);}
+        self.worlds=try_new owned::OwnedArray<sanscript::World>();self.world_count=0;self.held= -1;self.built=false;
+        if(self.worlds==null){return 403;}self.world_signature=signature;return 0;
+    }
+    /// Opens world `index` for a region whose content box starts at (x,y) px and
+    /// measures w x h px. Returns its slot, or a negative code.
+    fn world_open(borrow mut self,index:int,x:int,y:int,w:int,h:int):int{
+        if(!self.active || self.worlds==null){return -403;}if(self.world_count==16){return -403;}
+        own world:sanscript::World=self.program.world(index,w*65536,h*65536);
+        if(world==null){return -403;}if(!world.is_open()){return -world.status();}
+        if(!self.worlds.try_push(move(world))){return -403;}
+        val m:int=self.world_count*4;self.world_meta[m]=x;self.world_meta[m+1]=y;self.world_meta[m+2]=index;
+        self.world_count++;return self.world_count-1;
+    }
+    /// The region of world `slot` moved (scroll, layout): pointer mapping follows it.
+    fn world_origin(borrow mut self,slot:int,x:int,y:int):void{
+        if(!self.active || slot<0 || slot>=self.world_count){return;}self.world_meta[slot*4]=x;self.world_meta[slot*4+1]=y;
+    }
+    /// Adds `node` (layout box in page px) to world `slot` when one of its `body`
+    /// selectors matches. 0 body, 1 not a body, 301 body that also has an offset
+    /// spring (S301), otherwise the World.add code (the host skips that body).
+    fn world_body(borrow mut self,slot:int,borrow document:documents::Document,node:doctree::NodeId,x:int,y:int,w:int,h:int):int{
+        if(!self.active || self.worlds==null || slot<0 || slot>=self.world_count){return 403;}
+        val m:int=slot*4;val index:int=self.world_meta[m+2];
+        val rx:int=(x-self.world_meta[m])*65536;val ry:int=(y-self.world_meta[m+1])*65536;
+        val guarded:bool=same(node,self.guarded);
+        own worlds:owned::OwnedArray<sanscript::World>=move(self.worlds);own program:sanscript::Program=move(self.program);
+        val r:int=program.add_body(worlds.get_mut(slot),index,document,node,rx,ry,w*65536,h*65536);
+        if(r==0 && guarded){worlds.get_mut(slot).protect(node,true);}
+        self.program=move(program);self.worlds=move(worlds);
+        if(r==0 && self.offset_spring(document,node)){self.code=301;self.failed=node;return 301;}
+        return r;
+    }
+    /// Does a `motion` bound to `node` drive offsetX/offsetY? Asked with both FS
+    /// targets present, so the answer does not depend on the current style.
+    private fn offset_spring(borrow mut self,borrow document:documents::Document,node:doctree::NodeId):bool{
+        own scratch:fluxstyle::Style=try_new fluxstyle::Style();own values:*int=try_alloc<int>(29);
+        if(scratch==null || values==null || !scratch.is_ready()){return false;}
+        for(let k:int=0;k<29;k++){values[k]=0;}
+        if(!scratch.commit(node,1,(1<<13)|(1<<14),slice_of(values,0,29))){return false;}
+        own motion:sanscript::Motion=self.program.attach(document,node,scratch);
+        if(motion==null || !motion.is_open()){return false;}
+        return motion.at(1).code==0 || motion.at(2).code==0;
+    }
+    /// Worlds open already at rest (settle), as the spec asks.
+    fn worlds_settle(borrow mut self):void{
+        if(!self.active || self.worlds==null){return;}
+        for(let i:int=0;i<self.world_count;i++){self.worlds.get_mut(i).settle();}self.built=true;
+    }
+    fn worlds_advance(borrow mut self,elapsed_ms:int,tab_visible:bool,reduced:bool):void{
+        if(!self.active || self.worlds==null){return;}
+        for(let i:int=0;i<self.world_count;i++){self.worlds.get_mut(i).advance(elapsed_ms,tab_visible,reduced);}
+    }
+    fn worlds_moving(borrow self):bool{
+        if(!self.active || self.worlds==null){return false;}
+        for(let i:int=0;i<self.world_count;i++){if(self.worlds.get(i).moving()){return true;}}return false;
+    }
+    /// Presentation offset of a body (Q16 px, axis 1 x, 2 y); 0 for any other node.
+    fn body_offset(borrow self,node:doctree::NodeId,axis:int):int{
+        if(!self.active || self.worlds==null){return 0;}
+        for(let i:int=0;i<self.world_count;i++){val n:fluxstyle::Number=self.worlds.get(i).offset(node,axis);if(n.code==0){return n.value;}}
+        return 0;
+    }
+    private fn body_world(borrow self,node:doctree::NodeId):int{
+        if(self.worlds==null){return -1;}
+        for(let i:int=0;i<self.world_count;i++){if(self.worlds.get(i).offset(node,1).code==0){return i;}}return -1;
+    }
+    /// The nearest body at or above `node`, or an absent id.
+    fn body_of(borrow self,borrow document:documents::Document,node:doctree::NodeId):doctree::NodeId{
+        if(!self.active || !document.is_open()){return new doctree::NodeId();}
+        let n:doctree::NodeId=node;
+        while(!doctree::absent(n) && document.nodes().contains(n)){if(self.body_world(n)>=0){return n;}n=document.nodes().parent(n);}
+        return new doctree::NodeId();
+    }
+    /// Pointer pressed at page (x,y) px on `node`: grabs the nearest draggable body.
+    fn grab(borrow mut self,borrow document:documents::Document,node:doctree::NodeId,x:int,y:int):bool{
+        if(!self.active || self.held>=0){return false;}
+        val body:doctree::NodeId=self.body_of(document,node);val w:int=self.body_world(body);if(w<0){return false;}
+        val m:int=w*4;
+        if(self.worlds.get_mut(w).grab(body,(x-self.world_meta[m])*65536,(y-self.world_meta[m+1])*65536)!=0){return false;}
+        self.held=w;return true;
+    }
+    fn holding(borrow self):bool{return self.active && self.held>=0;}
+    fn drag(borrow mut self,x:int,y:int):void{
+        if(!self.active || self.held<0){return;}val m:int=self.held*4;
+        self.worlds.get_mut(self.held).drag((x-self.world_meta[m])*65536,(y-self.world_meta[m+1])*65536);
+    }
+    fn release(borrow mut self):void{
+        if(!self.active || self.held<0){return;}self.worlds.get_mut(self.held).release();self.held= -1;
+    }
+    /// Focus or editing moved to `node`: its body (if any) freezes; the previous one is let go.
+    fn guard(borrow mut self,borrow document:documents::Document,node:doctree::NodeId):void{
+        if(!self.active){return;}val body:doctree::NodeId=self.body_of(document,node);
+        if(same(body,self.guarded)){return;}
+        val old:int=self.body_world(self.guarded);if(old>=0){self.worlds.get_mut(old).protect(self.guarded,false);}
+        self.guarded=body;val w:int=self.body_world(body);
+        if(w>=0){if(self.held==w){self.worlds.get_mut(w).release();self.held= -1;}self.worlds.get_mut(w).protect(body,true);}
     }
 }

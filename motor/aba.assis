@@ -134,7 +134,7 @@ public final class Aba{
     /// ranges passam do quadro anterior; `alternar` troca a marca de um input e
     /// `faixa` põe um range na posição `posicao` (Q16).
     private fn refazer(borrow mut self,alternar:doctree::NodeId,faixa:doctree::NodeId,posicao:int):int{
-        val tinha:bool=self.aberta;self.aberta=false;
+        val tinha:bool=self.aberta;self.aberta=false;let conflito:int=0;
         if(self.loja==null || self.pagina==null){self.codigo=LAYOUT_FALHOU;return self.codigo;}
         self.revisao++;
         own loja:documents::Store=move(self.loja);own pagina:flowpage::Page=move(self.pagina);
@@ -148,7 +148,10 @@ public final class Aba{
             own movimento:motionpage::Page=move(self.movimento);
             let editando:doctree::NodeId=new doctree::NodeId();val foco:doctree::NodeId=self.foco;if(campo_de_texto(loja,foco)){editando=foco;}
             val preparo:int=movimento.prepare(loja.active_document(),pagina,self.decorrido,true,self.foco,editando,self.reduzir);
-            let cmp:int= -1;if(preparo==0){cmp=quadro.compose(loja.active_document(),movimento);}
+            // Mundos físicos (SSC 0.3): corpos com as caixas deste layout, depois o passo do tempo.
+            let mundos:int=0;if(preparo==0){mundos=quadro.bind_worlds(loja.active_document(),movimento);}
+            if(preparo!=0){conflito=preparo;}else if(mundos!=0){conflito=mundos;}else if(preparo==0){movimento.worlds_advance(self.decorrido,true,self.reduzir);}
+            let cmp:int= -1;if(preparo==0 && mundos==0){cmp=quadro.compose(loja.active_document(),movimento);}
             if(preparo==0 && cmp==0){movimento.commit(loja.active_document(),pagina);}
             else{movimento.abort();}
             self.movimento=move(movimento);
@@ -157,6 +160,7 @@ public final class Aba{
         self.loja=move(loja);self.pagina=move(pagina);
         if(quadro==null){self.codigo=SEM_MEMORIA;return self.codigo;}
         if(!quadro.is_open()){self.codigo=LAYOUT_FALHOU;self.detalhe=quadro.status();return self.codigo;}
+        if(conflito!=0){self.codigo=MOVIMENTO_INVALIDO;self.detalhe=conflito;return self.codigo;}
         self.atual=move(quadro);self.codigo=OK;self.aberta=true;
         if(!doctree::absent(self.foco) && self.atual.box_index(self.foco)<0){self.foco=new doctree::NodeId();}
         return OK;
@@ -185,6 +189,8 @@ public final class Aba{
     /// (o FluxStyle foi reavaliado e o quadro refeito).
     fn apontar(borrow mut self,x:int,y:int):bool{
         if(!self.aberta){return false;}
+        // Arrastando um corpo de um mundo: ele segue o ponteiro no próximo quadro.
+        if(self.movimento!=null && self.movimento.holding()){self.movimento.drag(x,y);return false;}
         val no:doctree::NodeId=self.atual.node_at(self.loja.active_document(),x,y);
         if(pageframe::same(no,self.sobre)){return false;}
         self.sobre=no;val ee:int=self.estilizar();
@@ -196,6 +202,10 @@ public final class Aba{
         if(!self.aberta){return false;}
         let no:doctree::NodeId=new doctree::NodeId();
         if(baixo){no=self.atual.node_at(self.loja.active_document(),x,y);}
+        if(self.movimento!=null && self.movimento.is_open()){
+            if(baixo){own movimento:motionpage::Page=move(self.movimento);movimento.grab(self.loja.active_document(),no,x,y);self.movimento=move(movimento);}
+            else{self.movimento.release();}
+        }
         if(pageframe::same(no,self.apertado)){return false;}
         self.apertado=no;
         if(self.estilizar()!=OK){return true;}
@@ -204,6 +214,8 @@ public final class Aba{
     /// O foco mudou (Tab, clique): reavalia self.focused.
     fn refocar(borrow mut self):void{
         if(!self.aberta){return;}
+        if(self.movimento!=null && self.movimento.is_open()){
+            own movimento:motionpage::Page=move(self.movimento);movimento.guard(self.loja.active_document(),self.foco);self.movimento=move(movimento);}
         if(self.estilizar()==OK){self.refazer(new doctree::NodeId(),new doctree::NodeId(),0);}
     }
     /// O que o nó é para a interação (LINK, BOTAO, MARCAR, FAIXA, CAMPO, OUTRO).

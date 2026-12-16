@@ -775,6 +775,42 @@ public final class Frame{
         return true;
     }
     fn is_open(borrow self):bool{return self.active;}
+    /// SSC 0.3: builds the worlds of `motion` from this layout (after prepare, before
+    /// compose). Each box bound to a world is a region; its descendants are offered
+    /// as bodies with their layout boxes. While the layout keeps the same boxes the
+    /// running worlds are kept. 0 ok, 301 (S301) region conflict or body with a spring.
+    fn bind_worlds(borrow self,borrow document:documents::Document,borrow mut motion:motionpage::Page):int{
+        if(!self.active || !motion.has_worlds()){return 0;}
+        // Signature of the boxes relative to their region, so scrolling keeps the worlds.
+        let signature:int=document.instance()%1000000007;let regions:int=0;
+        for(let i:int=0;i<self.count;i++){val p:int=i*STRIDE;
+            val index:int=motion.world_region(document,self.node(i));if(index== -2){return 301;}if(index<0){continue;}
+            regions++;signature=(signature*31+i*977+index)%1000000007;
+            val end:int=self.subtree_end(i);
+            for(let j:int=i;j<end;j++){val q:int=j*STRIDE;
+                signature=(signature*31+(self.data[q+6]-self.data[q+21]-self.data[p+6])%65536)%1000000007;
+                signature=(signature*31+(self.data[q+7]-self.data[q+22]-self.data[p+7])%65536)%1000000007;
+                signature=(signature*31+self.data[q+8]%65536+self.data[q+9]%65536*65536)%1000000007;}
+        }
+        if(regions==0){return 0;}
+        val keep:bool=motion.worlds_match(signature);
+        if(!keep && motion.worlds_begin(signature)!=0){return 0;}
+        let slot:int=0;
+        for(let i:int=0;i<self.count;i++){val p:int=i*STRIDE;
+            val index:int=motion.world_region(document,self.node(i));if(index<0){continue;}
+            // Content box of the region (page px, as the pointer sees it).
+            val x0:int=self.data[p+6]+self.data[p+10]+self.data[p+40];val y0:int=self.data[p+7]+self.data[p+10];
+            if(keep){motion.world_origin(slot,x0,y0);slot++;continue;}
+            val w:int=maximum(1,self.data[p+8]-2*self.data[p+10]-self.data[p+36]-self.data[p+40]);val h:int=maximum(1,self.data[p+9]-2*self.data[p+10]);
+            val opened:int=motion.world_open(index,x0,y0,w,h);if(opened<0){continue;}
+            val end:int=self.subtree_end(i);
+            for(let j:int=i+1;j<end;j++){val q:int=j*STRIDE;
+                val r:int=motion.world_body(opened,document,self.node(j),self.data[q+6]-self.data[q+21],self.data[q+7]-self.data[q+22],
+                    maximum(1,self.data[q+8]),maximum(1,self.data[q+9]));
+                if(r==301){return 301;}}
+        }
+        if(!keep){motion.worlds_settle();}return 0;
+    }
     /// Compose exactly once on an unpublished candidate. Packet seals the Frame.
     /// Deltas propagate down the tree; flow sizes/scroll extent never change.
     fn compose(borrow mut self,borrow document:documents::Document,borrow motion:motionpage::Page):int{
@@ -785,6 +821,8 @@ public final class Frame{
             val x:fluxstyle::Number=motion.value(document,self.node(i),1);val y:fluxstyle::Number=motion.value(document,self.node(i),2);
             if((x.code!=0 && x.code!=302) || (y.code!=0 && y.code!=302)){return 204;}
             let dx:int=0;let dy:int=0;if(x.code==0){dx=pixels(x.value)-self.data[p+21];}if(y.code==0){dy=pixels(y.value)-self.data[p+22];}
+            // SSC 0.3: a body's world offset (the world is the only producer of its offsets).
+            dx+=pixels(motion.body_offset(self.node(i),1));dy+=pixels(motion.body_offset(self.node(i),2));
             if(parent>=0){dx+=self.data[parent*STRIDE+38];dy+=self.data[parent*STRIDE+39];}
             if(self.data[p+6]+dx< -16777216 || self.data[p+6]+dx>16777216 ||
                self.data[p+7]+dy< -16777216 || self.data[p+7]+dy>16777216){return 401;}

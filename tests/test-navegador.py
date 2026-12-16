@@ -366,6 +366,32 @@ class Navegador(unittest.TestCase):
         self.assertEqual(r.returncode, 3)
         self.assertIn('SansSCript (.sscr) inválido', r.stdout)
 
+    def test_mundo_abre_em_repouso(self):
+        saida = TMP / 'bancada.png'
+        r = rodar(REPO / 'exemplos/movimento/bancada.htdl', '--png', saida,
+                  '--largura', 700, '--altura', 400)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, _, pixel = ler_png(saida)
+        self.assertEqual(pixel(100, 259), 0xcfe0f5)   # os corpos caíram e se empilharam no fundo
+        self.assertEqual(pixel(100, 215), 0xf3f5f7)   # topo da bancada vazio
+
+    def test_corpo_com_mola_de_deslocamento_e_s301(self):
+        pasta = TMP / 's301'
+        pasta.mkdir(exist_ok=True)
+        for ext in ('.htdl', '.fs'):
+            shutil.copy(REPO / 'exemplos/movimento' / ('bancada' + ext), pasta / ('bancada' + ext))
+        # O FluxStyle dá o destino offsetY, então só o conflito corpo + mola sobra.
+        with open(pasta / 'bancada.fs', 'a', encoding='utf-8') as f:
+            f.write('\nflow Lift { 0px -> target.offsetY; }\nbind .card to Lift;\n')
+        (pasta / 'bancada.sscr').write_text(
+            'ssc 0.3;\nworld W { gravity: 0px, 900px; body .card { draggable: true; } }\n'
+            'motion M { spring(target: fs.target.offsetY, preset: snappy) -> presentation.offsetY; }\n'
+            'bind #workbench to W;\nbind .card to M;\n', encoding='utf-8')
+        r = rodar(pasta / 'bancada.htdl', '--texto')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('SansSCript', r.stdout + r.stderr)
+        self.assertIn('código 301', r.stdout + r.stderr)
+
     def test_pagina_com_movimento_abre_sem_janela(self):
         r = rodar(REPO / 'exemplos' / 'movimento' / 'cartoes.htdl', '--texto', '--avancar', 500)
         self.assertEqual(r.returncode, 0, r.stdout)
@@ -624,6 +650,30 @@ class JanelaX11(unittest.TestCase):
         self.assertEqual(codigo, 0, texto)
         self.assertNotEqual(self.pagina(meio), self.pagina(direto))
         self.assertNotEqual(self.pagina(meio), self.pagina(self.png_sem_janela(self.CARTOES)))
+
+    BANCADA = REPO / 'exemplos' / 'movimento' / 'bancada.htdl'
+    AZUL = 0xcfe0f5
+
+    def test_mundo_arrastar_com_reduzir_movimento(self):
+        # Sem animação: o cartão vai direto para o ponteiro e fica onde foi solto.
+        passos = ['mover:%d,259' % x for x in range(120, 501, 40)]
+        codigo, _, final, texto = self.janela(self.BANCADA, ['esperar:150', 'segurar:100,259', *passos, 'esperar:100', 'soltar',
+                                                             'esperar:300'], '--reduzir-movimento')
+        self.assertEqual(codigo, 0, texto)
+        _, _, pixel = ler_png(final)
+        self.assertEqual(pixel(500, 259), self.AZUL)
+        self.assertNotEqual(pixel(40, 259), self.AZUL)
+
+    def test_mundo_arremesso_cai_com_a_gravidade(self):
+        # Uma pessoa arrasta ao longo de vários quadros: o mundo mede a velocidade do ponteiro.
+        passos = [c for x in range(120, 501, 40) for c in ('mover:%d,240' % x, 'esperar:30')]
+        codigo, _, final, texto = self.janela(self.BANCADA, ['esperar:150', 'segurar:100,259', *passos, 'soltar'], fechar=3000)
+        self.assertEqual(codigo, 0, texto)
+        _, _, pixel = ler_png(final)
+        # Depois de solto, o cartão caiu até o fundo da bancada (y 325..369) em algum ponto à direita.
+        fundo = [x for x in range(220, 684, 4) if pixel(x, 360) == self.AZUL]
+        self.assertTrue(fundo, 'cartão azul não está no fundo à direita')
+        self.assertNotEqual(pixel(40, 259), self.AZUL)
 
     def test_esc_fecha(self):
         codigo, segundos, _, texto = self.janela('exemplos/inicio.htdl', ['esperar:200', 'tecla:ff1b'], fechar=20000)

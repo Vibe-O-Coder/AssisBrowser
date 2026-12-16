@@ -140,15 +140,20 @@ E. **Abas, histórico, favoritos e configurações.** Feito em 0.3.0: links entr
    local, limpeza de dados por site.
 F. **Rede com permissões**: HTTP(S) do AssisScript (`std/http`) por trás de uma
    política por origem, sem envio antecipado, armazenamento particionado.
-G. **SansSCript na tela** (molas feitas em 0.4.0): a página pode ter um
+G. **SansSCript na tela** (molas em 0.4.0, mundos físicos em 0.5.0): a página pode ter um
    `pagina.sscr` ao lado. O FluxStyle recebe do navegador `self.hovered`,
    `self.focused`, `self.pressed` e `env.reducedMotion` por nó
    (`flowpage.refresh_host`, que pergunta ao programa a origem de cada input),
    e as molas da SSC 0.2 levam `offsetX/Y`, escala, rotação e opacidade até o
    destino, um quadro a cada ~16 ms só enquanto algo se move. `--reduzir-movimento`
-   faz as molas irem direto ao destino. Falta: mundos físicos da SSC 0.3
-   (corpos, gravidade, arrastar), pausar abas de fundo e ler a preferência de
-   movimento do sistema.
+   faz as molas irem direto ao destino. Mundos da SSC 0.3: depois do layout,
+   `pageframe.bind_worlds` acha as regiões (`program.region`) e oferece as
+   caixas dos descendentes como corpos; o mundo abre em repouso (`settle`) e só
+   é refeito quando as caixas relativas à região mudam (rolar não reinicia).
+   O compositor soma `offset()` do corpo ao deslocamento; o ponteiro agarra,
+   arrasta e arremessa corpos `draggable`, o foco protege o corpo, e um corpo
+   com mola em `offsetX/Y` é `S301`. Falta: pausar abas de fundo e ler a
+   preferência de movimento do sistema.
 H. **AssisWeb**: scripts de página isolados (worker do AssisScript), API
    limitada concedida pelo navegador.
 I. **Busca**: WebAssis como padrão, Google e DuckDuckGo como opções explícitas,
