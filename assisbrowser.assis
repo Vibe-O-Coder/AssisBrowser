@@ -18,6 +18,7 @@ import "motor/aba.assis";
 import "motor/raster.assis";
 import "motor/pintor.assis";
 import "motor/interface.assis";
+import "motor/tema.assis";
 import "motor/controle.assis";
 import "motor/navegacao.assis";
 import "plataforma/janela.assis";
@@ -27,7 +28,7 @@ import "std/pageframe.assis";
 value struct Opcoes{
     let valido:bool;let endereco:int;let estilo:int;let saida:int;let formato:int;
     let largura:int;let altura:int;let rolagem:int;let zoom:int;let texto:bool;let ajuda:bool;
-    let janela:bool;let fechar_apos:int;let reduzir:bool;let avancar:int;
+    let janela:bool;let fechar_apos:int;let reduzir:bool;let avancar:int;let tema:int;
 }
 
 safe fn ajuda():void{
@@ -47,6 +48,7 @@ safe fn ajuda():void{
     print("  --fechar-apos <ms>      fecha a janela sozinha (testes e demonstrações)");
     print("  --reduzir-movimento     molas do SansSCript vão direto ao destino");
     print("  --avancar <ms>          sem janela: anima o SansSCript esse tempo antes de desenhar");
+    print("  --tema <nome>           claro (padrão), escuro ou contraste (alto contraste)");
     print("");
     print("Na janela: rolar com roda, setas, Page Up/Down, Espaço, Home, End;");
     print("Ctrl+roda, Ctrl++ e Ctrl+- dão zoom, Ctrl+0 volta a 100%; F5 ou Ctrl+R recarrega;");
@@ -55,6 +57,7 @@ safe fn ajuda():void{
     print("Formulários: clique marca checkbox e radio e move o range; Tab e Shift+Tab passam");
     print("o foco; num campo, digite, Backspace/Delete apagam e Ctrl+A seleciona tudo;");
     print("Espaço marca, setas movem o range, Enter segue o link em foco e Esc tira o foco.");
+    print("F7 troca o tema: claro, escuro e alto contraste.");
     print("");
     print("Nesta versão só arquivos locais abrem; endereços de rede são recusados.");
 }
@@ -70,11 +73,11 @@ safe fn numero(indice:int,minimo:int,maximo:int):int{
 safe fn ler_opcoes():Opcoes{
     let endereco:int=0;let estilo:int=0;let saida:int=0;let formato:int=0;
     let largura:int=1024;let altura:int=768;let rolagem:int=0;let zoom:int=100;let texto:bool=false;
-    let em_janela:bool=false;let fechar_apos:int=0;let reduzir:bool=false;let avancar:int=0;
+    let em_janela:bool=false;let fechar_apos:int=0;let reduzir:bool=false;let avancar:int=0;let t:int=tema::CLARO;
     let i:int=1;
     while(i<arg_count()){
         own a:cli::Argument=cli::argument(i);
-        if(igual(a,utf8("--ajuda")) || igual(a,utf8("--help")) || igual(a,utf8("-h"))){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0);}
+        if(igual(a,utf8("--ajuda")) || igual(a,utf8("--help")) || igual(a,utf8("-h"))){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0);}
         if(igual(a,utf8("--texto"))){texto=true;i++;continue;}
         if(igual(a,utf8("--janela"))){em_janela=true;i++;continue;}
         if(igual(a,utf8("--reduzir-movimento"))){reduzir=true;i++;continue;}
@@ -90,42 +93,50 @@ safe fn ler_opcoes():Opcoes{
         if(igual(a,utf8("--rolar"))){rolagem=numero(i+1,0,10000000);i+=2;if(rolagem<0){print("assisbrowser: --rolar precisa ser >= 0");return new Opcoes();}continue;}
         if(igual(a,utf8("--fechar-apos"))){fechar_apos=numero(i+1,1,86400000);i+=2;if(fechar_apos<0){print("assisbrowser: --fechar-apos em milissegundos, maior que 0");return new Opcoes();}continue;}
         if(igual(a,utf8("--avancar"))){avancar=numero(i+1,0,600000);i+=2;if(avancar<0){print("assisbrowser: --avancar em milissegundos, de 0 a 600000");return new Opcoes();}continue;}
+        if(igual(a,utf8("--tema"))){
+            own nome:cli::Argument=cli::argument(i+1);i+=2;
+            if(igual(nome,utf8("claro"))){t=tema::CLARO;}
+            else if(igual(nome,utf8("escuro"))){t=tema::ESCURO;}
+            else if(igual(nome,utf8("contraste")) || igual(nome,utf8("alto-contraste"))){t=tema::CONTRASTE;}
+            else{print("assisbrowser: --tema claro, escuro ou contraste");return new Opcoes();}
+            continue;
+        }
         if(igual(a,utf8("--zoom"))){zoom=numero(i+1,50,400);i+=2;if(zoom<0){print("assisbrowser: --zoom entre 50 e 400");return new Opcoes();}continue;}
         if(a.ok && a.size>0 && a.data[0]!='-' && endereco==0){endereco=i;i++;continue;}
         print("assisbrowser: opção desconhecida (use --ajuda)");return new Opcoes();
     }
-    if(endereco==0){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0);}
+    if(endereco==0){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0);}
     if(saida==0 && !em_janela){texto=true;}
-    return new Opcoes(true,endereco,estilo,saida,formato,largura,altura,rolagem,zoom,texto,false,em_janela,fechar_apos,reduzir,avancar);
+    return new Opcoes(true,endereco,estilo,saida,formato,largura,altura,rolagem,zoom,texto,false,em_janela,fechar_apos,reduzir,avancar,t);
 }
 
 /// Explica o erro da aba no terminal e, se houver tela, numa página de erro.
-safe fn explicar(borrow guia:aba::Aba,borrow mut tela:raster::Tela,com_tela:bool):void{
+safe fn explicar(borrow guia:aba::Aba,borrow mut tela:raster::Tela,p:tema::Paleta,com_tela:bool):void{
     val c:int=guia.erro();
     if(c==aba::REDE_DESLIGADA){
         print("assisbrowser: endereço de rede recusado. Esta versão só abre arquivos locais; nada foi enviado.");
-        if(com_tela){interface::erro(tela,utf8("Rede desligada"),utf8("Esta versão só abre arquivos locais. Nenhuma conexão foi feita."));}
+        if(com_tela){interface::erro(tela,p,utf8("Rede desligada"),utf8("Esta versão só abre arquivos locais. Nenhuma conexão foi feita."));}
     }else if(c==aba::ARQUIVO_AUSENTE){
         print("assisbrowser: não consegui ler o arquivo.");
-        if(com_tela){interface::erro(tela,utf8("Arquivo não encontrado"),utf8("Confira o caminho do documento HTDL."));}
+        if(com_tela){interface::erro(tela,p,utf8("Arquivo não encontrado"),utf8("Confira o caminho do documento HTDL."));}
     }else if(c==aba::ESTILO_AUSENTE){
         print("assisbrowser: não consegui ler a folha de estilo.");
-        if(com_tela){interface::erro(tela,utf8("Folha de estilo não encontrada"),utf8("Confira o caminho passado em --estilo."));}
+        if(com_tela){interface::erro(tela,p,utf8("Folha de estilo não encontrada"),utf8("Confira o caminho passado em --estilo."));}
     }else if(c==aba::HTDL_INVALIDO){
         print("assisbrowser: documento HTDL inválido, código",guia.erro_detalhe());
-        if(com_tela){interface::erro(tela,utf8("Documento HTDL inválido"),utf8("O documento não segue a especificação HTDL. Veja o código no terminal."));}
+        if(com_tela){interface::erro(tela,p,utf8("Documento HTDL inválido"),utf8("O documento não segue a especificação HTDL. Veja o código no terminal."));}
     }else if(c==aba::ESTILO_INVALIDO){
         print("assisbrowser: folha FluxStyle inválida ou grande demais, código",guia.erro_detalhe());
-        if(com_tela){interface::erro(tela,utf8("Folha FluxStyle inválida"),utf8("A folha não compilou ou passa dos limites do motor."));}
+        if(com_tela){interface::erro(tela,p,utf8("Folha FluxStyle inválida"),utf8("A folha não compilou ou passa dos limites do motor."));}
     }else if(c==aba::MOVIMENTO_INVALIDO){
         print("assisbrowser: SansSCript (.sscr) inválido, código",guia.erro_detalhe());
-        if(com_tela){interface::erro(tela,utf8("SansSCript inválido"),utf8("O arquivo de movimento da página não compilou. Veja o código no terminal."));}
+        if(com_tela){interface::erro(tela,p,utf8("SansSCript inválido"),utf8("O arquivo de movimento da página não compilou. Veja o código no terminal."));}
     }else if(c==aba::LAYOUT_FALHOU){
         print("assisbrowser: o motor não conseguiu diagramar a página, código",guia.erro_detalhe());
-        if(com_tela){interface::erro(tela,utf8("Página não suportada"),utf8("O motor ainda não diagrama todos os elementos desta página."));}
+        if(com_tela){interface::erro(tela,p,utf8("Página não suportada"),utf8("O motor ainda não diagrama todos os elementos desta página."));}
     }else{
         print("assisbrowser: memória insuficiente para abrir a página.");
-        if(com_tela){interface::erro(tela,utf8("Memória insuficiente"),utf8("A página passa dos limites desta aba."));}
+        if(com_tela){interface::erro(tela,p,utf8("Memória insuficiente"),utf8("A página passa dos limites desta aba."));}
     }
 }
 
@@ -196,15 +207,17 @@ safe fn controle_texto(borrow q:pageframe::Frame,borrow campos:pageedit::Fields,
 
 /// Desenha a janela inteira (moldura + página ou página de erro) na tela.
 /// `barra` é o texto da barra de endereço (o digitado, durante a edição).
-safe fn desenhar(borrow guia:aba::Aba,borrow mut tela:raster::Tela,borrow url:slice<byte>,codigo:int,borrow barra:slice<byte>,editando:bool,voltar:bool,avancar:bool):void{
+safe fn desenhar(borrow guia:aba::Aba,borrow mut tela:raster::Tela,t:int,borrow url:slice<byte>,codigo:int,borrow barra:slice<byte>,editando:bool,voltar:bool,avancar:bool):void{
     val area:raster::Area=interface::conteudo(tela.largura(),tela.altura());val m:int=interface::MARGEM;
-    tela.limpar(0xffffffff);
+    val p:tema::Paleta=tema::paleta(t);
+    tela.limpar(p.pagina);
     if(codigo==aba::OK){
-        interface::desenhar_barra(tela,guia.titulo(),barra,aba::local(url),false,editando,voltar,avancar);
-        pintor::pintar(guia.quadro(),guia.valores(),guia.em_foco(),tela,area.x+m,area.y+m,area);
+        tela.limpar(tema::paleta(pintor::tema_da_pagina(guia.quadro(),t)).pagina);
+        interface::desenhar_barra(tela,p,guia.titulo(),barra,aba::local(url),false,editando,voltar,avancar);
+        pintor::pintar(guia.quadro(),guia.valores(),guia.em_foco(),t,tela,area.x+m,area.y+m,area);
     }else{
-        interface::desenhar_barra(tela,utf8("Erro"),barra,aba::local(url),codigo==aba::REDE_DESLIGADA,editando,voltar,avancar);
-        explicar(guia,tela,true);
+        interface::desenhar_barra(tela,p,utf8("Erro"),barra,aba::local(url),codigo==aba::REDE_DESLIGADA,editando,voltar,avancar);
+        explicar(guia,tela,p,true);
     }
 }
 
@@ -262,6 +275,8 @@ safe fn navegar(o:Opcoes,borrow url:slice<byte>,borrow estilo:slice<byte>):int{
     own tela:raster::Tela=new raster::Tela(e.largura,e.altura);
     val prazo:time::Deadline=time::after(o.fechar_apos);let marco:int=monotonic_ms();
     let feito:bool=false;let titulo_posto:bool=false;
+    // Tema da sessão: começa no de --tema e F7 troca.
+    let t:int=o.tema;
     // ir: 1 = abrir `destino` como página nova, 2 = abrir a posição atual do histórico.
     let ir:int=0;e=abrir_de_novo(e,o.rolagem);
     // Pedidos sobre abas, feitos no fim de uma volta e atendidos no começo da próxima.
@@ -315,19 +330,20 @@ safe fn navegar(o:Opcoes,borrow url:slice<byte>,borrow estilo:slice<byte>):int{
             if(tela.largura()!=e.largura || tela.altura()!=e.altura){tela.redimensionar(e.largura,e.altura);}
             if(tela.is_open()){
                 borrow h:navegacao::Historico=historicos.get(atual);
+                val p:tema::Paleta=tema::paleta(t);
                 if(codigo==VAZIA){
-                    tela.limpar(0xffffffff);
-                    interface::desenhar_barra(tela,utf8("Nova aba"),digitado.as_slice(),true,false,editando,h.pode_voltar(),h.pode_avancar());
-                }else if(editando){desenhar(guias.get(atual),tela,h.endereco(),codigo,digitado.as_slice(),true,h.pode_voltar(),h.pode_avancar());}
-                else{desenhar(guias.get(atual),tela,h.endereco(),codigo,h.endereco(),false,h.pode_voltar(),h.pode_avancar());}
+                    tela.limpar(p.pagina);
+                    interface::desenhar_barra(tela,p,utf8("Nova aba"),digitado.as_slice(),true,false,editando,h.pode_voltar(),h.pode_avancar());
+                }else if(editando){desenhar(guias.get(atual),tela,t,h.endereco(),codigo,digitado.as_slice(),true,h.pode_voltar(),h.pode_avancar());}
+                else{desenhar(guias.get(atual),tela,t,h.endereco(),codigo,h.endereco(),false,h.pode_voltar(),h.pode_avancar());}
                 if(guias.size()>1){
-                    interface::faixa(tela);
+                    interface::faixa(tela,p);
                     for(let i:int=0;i<guias.size();i++){
                         borrow g:aba::Aba=guias.get(i);
-                        if(g.is_open()){interface::rotulo(tela,i,guias.size(),i==atual,g.titulo());}
-                        else if(codigos[i]==VAZIA){interface::rotulo(tela,i,guias.size(),i==atual,utf8("Nova aba"));}
-                        else if(rolagens[i]<0){interface::rotulo(tela,i,guias.size(),i==atual,historicos.get(i).endereco());}
-                        else{interface::rotulo(tela,i,guias.size(),i==atual,utf8("Erro"));}
+                        if(g.is_open()){interface::rotulo(tela,p,i,guias.size(),i==atual,g.titulo());}
+                        else if(codigos[i]==VAZIA){interface::rotulo(tela,p,i,guias.size(),i==atual,utf8("Nova aba"));}
+                        else if(rolagens[i]<0){interface::rotulo(tela,p,i,guias.size(),i==atual,historicos.get(i).endereco());}
+                        else{interface::rotulo(tela,p,i,guias.size(),i==atual,utf8("Erro"));}
                     }
                 }
                 j.apresentar(tela);
@@ -363,6 +379,7 @@ safe fn navegar(o:Opcoes,borrow url:slice<byte>,borrow estilo:slice<byte>):int{
         // Atalhos de abas valem sempre, até durante a edição do endereço.
         if(ctrl && ev.a==84){nova=true;continue;}                                       // Ctrl+T
         if(ctrl && ev.a==87){fechar=atual;continue;}                                    // Ctrl+W
+        if(ev.tipo==janela::TECLA && ev.a==janela::F7){t=tema::proximo(t);e=so_redesenhar(e);continue;}
         if(ctrl && ev.a==janela::TAB){
             if((ev.b&janela::SHIFT)!=0){trocar_para=(atual+guias.size()-1)%guias.size();}
             else{trocar_para=(atual+1)%guias.size();}
@@ -472,15 +489,18 @@ safe fn main():int{
     own tela:raster::Tela=try_new raster::Tela(o.largura,o.altura);
     val com_tela:bool=o.saida!=0 && tela!=null && tela.is_open();
     if(o.saida!=0 && !com_tela){print("assisbrowser: memória insuficiente para a janela");return 4;}
+    val p:tema::Paleta=tema::paleta(o.tema);
+    if(com_tela){tela.limpar(p.pagina);}
     if(codigo==aba::OK){
         if(o.texto){mostrar_texto(guia);}
         if(com_tela){
-            interface::desenhar(tela,guia.titulo(),url,aba::local(url),false);
-            pintor::pintar(guia.quadro(),guia.valores(),guia.em_foco(),tela,area.x+m,area.y+m,area);
+            tela.limpar(tema::paleta(pintor::tema_da_pagina(guia.quadro(),o.tema)).pagina);
+            interface::desenhar(tela,p,guia.titulo(),url,aba::local(url),false);
+            pintor::pintar(guia.quadro(),guia.valores(),guia.em_foco(),o.tema,tela,area.x+m,area.y+m,area);
         }
     }else{
-        if(com_tela){interface::desenhar(tela,utf8("Erro"),url,aba::local(url),codigo==aba::REDE_DESLIGADA);}
-        explicar(guia,tela,com_tela);
+        if(com_tela){interface::desenhar(tela,p,utf8("Erro"),url,aba::local(url),codigo==aba::REDE_DESLIGADA);}
+        explicar(guia,tela,p,com_tela);
     }
     if(com_tela){
         own imagem:binary::Buffer=new binary::Buffer();
