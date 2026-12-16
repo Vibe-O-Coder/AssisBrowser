@@ -1,0 +1,37 @@
+// Testes das cores dos temas: assis test tests/teste-temas.assis
+import "../motor/tema.assis";
+
+safe fn test_volta_dos_temas():void{
+    assert(tema::proximo(tema::CLARO)==tema::ESCURO);
+    assert(tema::proximo(tema::ESCURO)==tema::CONTRASTE);
+    assert(tema::proximo(tema::CONTRASTE)==tema::CLARO);
+}
+safe fn test_claro_nao_muda_nada():void{
+    assert(tema::padrao(tema::CLARO,pageframe::TEXT_COLOR)==pageframe::TEXT_COLOR);
+    assert(tema::fundo(tema::CLARO,0x123456ff,false)==0x123456ff);
+    assert(tema::texto(tema::CLARO,0x123456ff,false,true,true)==0x123456ff);
+    assert(tema::borda(tema::CLARO,0x123456ff,false)==0x123456ff);
+    assert(tema::paleta(tema::CLARO).pagina==0xffffffff);
+    assert(tema::paleta(tema::CLARO).fundo_abas==0xdde3eaff);
+}
+safe fn test_escuro_respeita_o_autor():void{
+    assert(tema::paleta(tema::ESCURO).pagina==0x1b1e23ff);
+    assert(tema::texto(tema::ESCURO,pageframe::TEXT_COLOR,false,false,false)==0xe4e8edff);
+    assert(tema::texto(tema::ESCURO,pageframe::TEXT_COLOR,true,false,false)==pageframe::TEXT_COLOR);
+    assert(tema::fundo(tema::ESCURO,0xeef1f4ff,false)==0x2a2f36ff);
+    assert(tema::fundo(tema::ESCURO,0xeef1f4ff,true)==0xeef1f4ff);
+    assert(tema::fundo(tema::ESCURO,0xffffff00,false)==0xffffff00);   // transparente fica transparente
+    assert(tema::fundo(tema::ESCURO,0xeef1f480,false)==0x2a2f3680);   // a opacidade fica
+    assert(tema::padrao(tema::ESCURO,0x13579bff)==0x13579bff);        // cor que não é padrão passa
+}
+safe fn test_alto_contraste_decide_tudo():void{
+    val p:tema::Paleta=tema::paleta(tema::CONTRASTE);
+    assert(p.pagina==0x000000ff && p.texto==0xffffffff && p.destaque==0xffff00ff);
+    assert(tema::fundo(tema::CONTRASTE,0xeef1f4ff,true)==0x000000ff);
+    assert(tema::texto(tema::CONTRASTE,0x336699ff,true,false,false)==0xffffffff);
+    assert(tema::texto(tema::CONTRASTE,0x336699ff,true,true,false)==0xffff00ff);
+    assert(tema::texto(tema::CONTRASTE,0x336699ff,false,false,true)==0x3ff23fff);
+    assert(tema::borda(tema::CONTRASTE,0xff0000ff,true)==0xffffffff);
+    assert(tema::padrao(tema::CONTRASTE,tema::FOCO)==0xffff00ff || tema::padrao(tema::CONTRASTE,pageframe::LINK_COLOR)==0xffff00ff);
+    assert(tema::dica(tema::CONTRASTE)==0x3ff23fff);
+}
