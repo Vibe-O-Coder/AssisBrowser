@@ -2,6 +2,7 @@ namespace pintor;
 import "std/pageframe.assis";
 import "std/pageedit.assis";
 import "raster.assis";
+import "tema.assis";
 import "std/math.assis";
 
 // Pinta o quadro (pageframe::Frame) já diagramado numa raster::Tela.
@@ -23,10 +24,26 @@ pure fn area(r:pageframe::Rect,dx:int,dy:int):raster::Area{return new raster::Ar
 
 /// Desenha o quadro em `tela`, deslocado para (dx,dy) e limitado a `janela`.
 /// `campos` dá o valor dos campos de texto; `foco` ganha um contorno e, num
-/// campo, o cursor. Devolve quantos comandos de desenho foram emitidos.
-public safe fn pintar(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:doctree::NodeId,
+/// campo, o cursor. `t` é o tema do navegador (tema::CLARO, ESCURO ou
+/// CONTRASTE); a página usa tema_da_pagina. Pinte antes o fundo da área com
+/// tema::paleta(tema_da_pagina(frame,t)).pagina. Devolve quantos comandos de
+/// desenho foram emitidos.
+public safe fn pintar(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:doctree::NodeId,t:int,
         borrow mut tela:raster::Tela,dx:int,dy:int,janela:raster::Area):int{
-    return faixa(frame,campos,foco,tela,dx,dy,janela,0,frame.size(),-1);
+    return faixa(frame,campos,foco,tema_da_pagina(frame,t),tela,dx,dy,janela,0,frame.size(),-1);
+}
+
+/// Tema em que a página é desenhada. No escuro, uma página que escolhe as
+/// próprias cores (fundo ou texto em qualquer caixa ou trecho) fica como o autor
+/// fez, no claro: escurecer só parte dela deixaria texto claro em fundo claro.
+/// O alto contraste vale sempre.
+public safe fn tema_da_pagina(borrow frame:pageframe::Frame,t:int):int{
+    if(t!=tema::ESCURO){return t;}
+    val cores:int=pageframe::AUTHOR_BACKGROUND|pageframe::AUTHOR_FOREGROUND;
+    for(let i:int=0;i<frame.size();i++){if((frame.authored(i)&cores)!=0){return tema::CLARO;}}
+    val trechos:int=pageframe::INLINE_AUTHOR_FOREGROUND|pageframe::INLINE_AUTHOR_BACKGROUND;
+    for(let k:int=0;k<frame.piece_count();k++){if((frame.piece(k).flags&trechos)!=0){return tema::CLARO;}}
+    return t;
 }
 
 /// A caixa tem escala, rotação ou opacidade de apresentação (FS 0.3).
@@ -35,17 +52,17 @@ pure fn transformada(v:pageframe::Look):bool{return v.scale!=65536 || v.rotate!=
 /// Pinta as caixas [inicio,fim). Uma caixa transformada (que não seja `raiz`)
 /// vai com a subárvore inteira para uma camada, composta depois com escala e
 /// rotação em torno do centro da caixa e com a opacidade. Nada muda de layout.
-safe fn faixa(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:doctree::NodeId,borrow mut tela:raster::Tela,dx:int,dy:int,janela:raster::Area,inicio:int,fim:int,raiz:int):int{
+safe fn faixa(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:doctree::NodeId,t:int,borrow mut tela:raster::Tela,dx:int,dy:int,janela:raster::Area,inicio:int,fim:int,raiz:int):int{
     let comandos:int=0;let i:int=inicio;
     while(i<fim){
-        if(i!=raiz && transformada(frame.look(i))){comandos+=camada(frame,campos,foco,tela,dx,dy,janela,i);i=frame.subtree_end(i);continue;}
-        comandos+=caixa(frame,campos,foco,tela,dx,dy,janela,i);i++;
+        if(i!=raiz && transformada(frame.look(i))){comandos+=camada(frame,campos,foco,t,tela,dx,dy,janela,i);i=frame.subtree_end(i);continue;}
+        comandos+=caixa(frame,campos,foco,t,tela,dx,dy,janela,i);i++;
     }
     return comandos;
 }
 
 /// Desenha a subárvore de `i` numa camada e a compõe transformada em `tela`.
-safe fn camada(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:doctree::NodeId,borrow mut tela:raster::Tela,dx:int,dy:int,janela:raster::Area,i:int):int{
+safe fn camada(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:doctree::NodeId,t:int,borrow mut tela:raster::Tela,dx:int,dy:int,janela:raster::Area,i:int):int{
     val v:pageframe::Look=frame.look(i);if(v.scale==0 || v.opacity==0){return 0;}
     val b:pageframe::Box=frame.box(i);val fim:int=frame.subtree_end(i);
     // A camada cobre a caixa e os descendentes visíveis (limitados ao recorte de cada um).
@@ -58,7 +75,7 @@ safe fn camada(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco
     if(preto==null || branco==null || !preto.is_open() || !branco.is_open()){return 0;}
     preto.limpar(0x000000ff);branco.limpar(0xffffffff);
     val inteira:raster::Area=new raster::Area(0,0,largura,altura);
-    let comandos:int=faixa(frame,campos,foco,preto,-x0,-y0,inteira,i,fim,i);faixa(frame,campos,foco,branco,-x0,-y0,inteira,i,fim,i);
+    let comandos:int=faixa(frame,campos,foco,t,preto,-x0,-y0,inteira,i,fim,i);faixa(frame,campos,foco,t,branco,-x0,-y0,inteira,i,fim,i);
     val graus:f64=f64(v.rotate)/65536.0;val rad:f64=graus*PI/180.0;
     val seno:int=int(round(sin(rad)*65536.0));val cosseno:int=int(round(cos(rad)*65536.0));
     val cx:int=(b.bounds.x+dx)*65536+b.bounds.width*32768;val cy:int=(b.bounds.y+dy)*65536+b.bounds.height*32768;
@@ -68,38 +85,46 @@ safe fn camada(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco
 }
 
 /// Desenha uma caixa: fundo (com cantos), borda, marcador e as linhas de texto.
-safe fn caixa(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:doctree::NodeId,borrow mut tela:raster::Tela,dx:int,dy:int,janela:raster::Area,i:int):int{
+safe fn caixa(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:doctree::NodeId,t:int,borrow mut tela:raster::Tela,dx:int,dy:int,janela:raster::Area,i:int):int{
         let comandos:int=0;
         val b:pageframe::Box=frame.box(i);val v:pageframe::Look=frame.look(i);
         val recorte:raster::Area=raster::cortar(area(pageframe::intersect(b.bounds,b.clip),dx,dy),janela);
         if(recorte.largura==0){return 0;}
-        val fundo:int=pagepresent_alpha(b.background,b.opacity);
+        val autor:int=frame.authored(i);
+        val fundo:int=pagepresent_alpha(tema::fundo(t,b.background,(autor&pageframe::AUTHOR_BACKGROUND)!=0),b.opacity);
         if((fundo&255)!=0){
             if(v.radius>0){tela.forma(area(b.bounds,dx,dy),recorte,fundo,v.radius,1<<30);}
             else{tela.retangulo(area(b.bounds,dx,dy),recorte,fundo);}
             comandos++;
         }
-        if(v.border>0){tela.forma(area(b.bounds,dx,dy),recorte,pagepresent_alpha(v.border_color,b.opacity),v.radius,v.border);comandos++;}
+        // Alto contraste: o fundo padrão de mídia, código, célula de cabeçalho etc. some
+        // no preto, então a caixa ganha um contorno branco no lugar dele.
+        if(t==tema::CONTRASTE && (b.background&255)!=0 && (autor&pageframe::AUTHOR_BACKGROUND)==0 && b.kind!=9 &&
+           b.kind!=pageframe::SELECT && b.kind!=pageframe::DIALOG && !pageframe::editable(b.kind)){
+            tela.contorno(area(b.bounds,dx,dy),recorte,0xffffffff,1);comandos++;
+        }
+        if(v.border>0){tela.forma(area(b.bounds,dx,dy),recorte,pagepresent_alpha(tema::borda(t,v.border_color,(autor&pageframe::AUTHOR_BORDER)!=0),b.opacity),v.radius,v.border);comandos++;}
         // Botão com a cor padrão do motor ganha borda discreta; com folha própria, o autor decide.
-        if(b.kind==9 && b.background==0xd9e6e4ff){tela.contorno(area(b.bounds,dx,dy),recorte,0x8a9a98ff,1);comandos++;}
-        val tinta:int=pagepresent_alpha(b.foreground,b.opacity);
+        // No alto contraste todo botão ganha borda, porque o fundo some no preto.
+        if(b.kind==9 && ((autor&pageframe::AUTHOR_BACKGROUND)==0 || t==tema::CONTRASTE)){tela.contorno(area(b.bounds,dx,dy),recorte,tema::padrao(t,tema::BORDA_FORTE),1);comandos++;}
+        val tinta:int=pagepresent_alpha(tema::texto(t,b.foreground,(autor&pageframe::AUTHOR_FOREGROUND)!=0,b.kind==17,b.disabled),b.opacity);
         val caixa:raster::Area=area(b.bounds,dx,dy);
         // Elementos do HTDL 0.2 que o navegador desenha por conta própria.
-        if(b.kind==pageframe::SEPARATOR){tela.retangulo(new raster::Area(caixa.x,caixa.y+caixa.altura/2,caixa.largura,1),recorte,0xc5ccd3ff);comandos++;}
-        if(b.kind==pageframe::QUOTE){tela.retangulo(new raster::Area(caixa.x+4,caixa.y,3,caixa.altura),recorte,0xc5ccd3ff);comandos++;}
-        if(b.kind==pageframe::CELL || b.kind==pageframe::HEADER_CELL || b.kind==pageframe::TEXTAREA){tela.contorno(caixa,recorte,0xc5ccd3ff,1);comandos++;}
+        if(b.kind==pageframe::SEPARATOR){tela.retangulo(new raster::Area(caixa.x,caixa.y+caixa.altura/2,caixa.largura,1),recorte,tema::padrao(t,tema::BORDA));comandos++;}
+        if(b.kind==pageframe::QUOTE){tela.retangulo(new raster::Area(caixa.x+4,caixa.y,3,caixa.altura),recorte,tema::padrao(t,tema::BORDA));comandos++;}
+        if(b.kind==pageframe::CELL || b.kind==pageframe::HEADER_CELL || b.kind==pageframe::TEXTAREA){tela.contorno(caixa,recorte,tema::padrao(t,tema::BORDA),1);comandos++;}
         if(b.kind==pageframe::SELECT){
-            tela.contorno(caixa,recorte,0x8a9a98ff,1);
+            tela.contorno(caixa,recorte,tema::padrao(t,tema::BORDA_FORTE),1);
             val px:int=pageframe::pixels(b.text_size);
             tela.texto(utf8("▾"),caixa.x+caixa.largura-px,caixa.y+(caixa.altura-px)/2,px,tinta,recorte,false);comandos++;
         }
         // HTDL 0.3: grupos e diálogos com moldura; mídia, medidores e controles de formulário.
-        if(b.kind==pageframe::GROUP){tela.contorno(caixa,recorte,0xc5ccd3ff,1);comandos++;}
-        if(b.kind==pageframe::DIALOG){tela.contorno(caixa,recorte,0x8a9a98ff,2);comandos++;}
+        if(b.kind==pageframe::GROUP){tela.contorno(caixa,recorte,tema::padrao(t,tema::BORDA),1);comandos++;}
+        if(b.kind==pageframe::DIALOG){tela.contorno(caixa,recorte,tema::padrao(t,tema::BORDA_FORTE),2);comandos++;}
         if(b.kind==pageframe::VIDEO || b.kind==pageframe::AUDIO){comandos+=midia(frame,i,b,tela,caixa,recorte,tinta);}
-        if(b.kind==pageframe::PROGRESS || b.kind==pageframe::METER){comandos+=medidor(frame,i,b,tela,dx,dy,recorte);}
-        if(b.kind==21){comandos+=controle(frame,i,b,tela,dx,dy,recorte);}
-        if(pageframe::editable(b.kind)){comandos+=campo(frame,campos,foco,i,b,tela,dx,dy,recorte,tinta);}
+        if(b.kind==pageframe::PROGRESS || b.kind==pageframe::METER){comandos+=medidor(frame,i,b,t,tela,dx,dy,recorte);}
+        if(b.kind==21){comandos+=controle(frame,i,b,t,tela,dx,dy,recorte);}
+        if(pageframe::editable(b.kind)){comandos+=campo(frame,campos,foco,t,i,b,tela,dx,dy,recorte,tinta);}
         val negrito:bool=pageframe::pixels(b.weight)>=600 || b.kind==8;
         val px:int=pageframe::pixels(b.text_size);
         val conteudo:raster::Area=raster::cortar(area(frame.content_clip(i),dx,dy),janela);
@@ -120,32 +145,32 @@ safe fn caixa(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:
             }
             // Linha com trechos em linha (strong, emphasis, code, links): um pedaço por estilo.
             for(let k:int=primeiro;k<frame.piece_count() && frame.piece(k).run==j;k++){
-                comandos+=trecho(frame,k,b,tela,dx,dy,y,px,tinta,conteudo,negrito);
+                comandos+=trecho(frame,k,b,t,tela,dx,dy,y,px,tinta,conteudo,negrito);
             }
         }
         // Foco (Tab ou clique): contorno por fora da caixa.
         if(pageframe::same(b.node,foco)){
             val fora:raster::Area=new raster::Area(caixa.x-3,caixa.y-3,caixa.largura+6,caixa.altura+6);
-            tela.contorno(fora,raster::cortar(fora,janela),COR_FOCO,2);comandos++;
+            tela.contorno(fora,raster::cortar(fora,janela),tema::padrao(t,COR_FOCO),2);comandos++;
         }
         return comandos;
 }
 
-public const COR_FOCO:int=0x006d77ff;
-public const COR_SELECAO:int=0xb3d4fcff;
+public const COR_FOCO:int=tema::FOCO;
+public const COR_SELECAO:int=tema::SELECAO;
 
 /// Campo de texto: contorno, valor (pontos numa senha) ou placeholder, seleção
 /// e cursor. Com foco, o texto corre para a esquerda para o cursor ficar à vista.
-safe fn campo(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:doctree::NodeId,i:int,b:pageframe::Box,
+safe fn campo(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:doctree::NodeId,t:int,i:int,b:pageframe::Box,
         borrow mut tela:raster::Tela,dx:int,dy:int,recorte:raster::Area,tinta:int):int{
     let comandos:int=1;
     val focado:bool=pageframe::same(b.node,foco) && !b.disabled;
-    let borda:int=cinza(b.disabled);if(focado){borda=COR_FOCO;}
+    let borda:int=tema::padrao(t,cinza(b.disabled));if(focado){borda=tema::padrao(t,COR_FOCO);}
     tela.contorno(area(b.bounds,dx,dy),recorte,borda,1);
     val e:pageframe::Rect=frame.edit_bounds(i);val dentro:raster::Area=raster::cortar(area(e,dx,dy),recorte);
     val px:int=pageframe::pixels(b.text_size);
     if(!campos.has(b.node) || len(campos.value(b.node))==0){
-        if(len(frame.placeholder(i))>0){tela.texto(frame.placeholder(i),e.x+dx,e.y+dy,px,0x8a9a98ff,dentro,false);comandos++;}
+        if(len(frame.placeholder(i))>0){tela.texto(frame.placeholder(i),e.x+dx,e.y+dy,px,tema::dica(t),dentro,false);comandos++;}
         if(focado){tela.retangulo(new raster::Area(e.x+dx,e.y+dy,1,px+2),dentro,tinta);comandos++;}
         return comandos;
     }
@@ -159,10 +184,10 @@ safe fn campo(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:
         deslocado=raster::maior(0,cursor-e.width+1);
         if(ancora!=cursor){
             val de:int=raster::menor(ancora,cursor);
-            tela.retangulo(new raster::Area(e.x+dx-deslocado+de,e.y+dy,raster::maior(ancora,cursor)-de,px+2),dentro,COR_SELECAO);comandos++;
+            tela.retangulo(new raster::Area(e.x+dx-deslocado+de,e.y+dy,raster::maior(ancora,cursor)-de,px+2),dentro,tema::padrao(t,COR_SELECAO));comandos++;
         }
     }
-    let cor:int=tinta;if(b.disabled){cor=0xaab4beff;}
+    let cor:int=tinta;if(b.disabled){cor=tema::padrao(t,tema::DESATIVADO);}
     if(frame.masked(i)){
         own pontos:binary::Buffer=new binary::Buffer();
         for(let k:int=0;k<raster::caracteres(valor);k++){pontos.append(utf8("•"));}
@@ -174,14 +199,23 @@ safe fn campo(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:
 }
 
 /// Desenha um pedaço de linha com o próprio estilo; devolve os comandos emitidos.
-safe fn trecho(borrow frame:pageframe::Frame,k:int,b:pageframe::Box,borrow mut tela:raster::Tela,dx:int,dy:int,y:int,px:int,
+safe fn trecho(borrow frame:pageframe::Frame,k:int,b:pageframe::Box,t:int,borrow mut tela:raster::Tela,dx:int,dy:int,y:int,px:int,
         tinta_caixa:int,conteudo:raster::Area,negrito_caixa:bool):int{
     val q:pageframe::Piece=frame.piece(k);val area:pageframe::Rect=frame.piece_bounds(k);
     let comandos:int=0;
-    if(q.background!=0 && (pagepresent_alpha(q.background,b.opacity)&255)!=0){
-        tela.retangulo(new raster::Area(area.x+dx,area.y+dy,area.width,area.height),conteudo,pagepresent_alpha(q.background,b.opacity));comandos++;
+    val fundo_autor:bool=(q.flags&pageframe::INLINE_AUTHOR_BACKGROUND)!=0;
+    // Alto contraste: mark vira realce de sistema (fundo ciano, texto preto).
+    val realce:bool=t==tema::CONTRASTE && !fundo_autor && q.background==pageframe::MARK_BACKGROUND;
+    let fundo:int=pagepresent_alpha(tema::fundo(t,q.background,fundo_autor),b.opacity);
+    if(realce){fundo=pagepresent_alpha(tema::REALCE,b.opacity);}
+    if(q.background!=0 && (fundo&255)!=0){
+        tela.retangulo(new raster::Area(area.x+dx,area.y+dy,area.width,area.height),conteudo,fundo);comandos++;
     }
-    let tinta:int=tinta_caixa;if(q.foreground!=0){tinta=pagepresent_alpha(q.foreground,b.opacity);}
+    val link:bool=(q.flags&pageframe::INLINE_LINK)!=0;
+    let tinta:int=tinta_caixa;
+    if(q.foreground!=0){tinta=pagepresent_alpha(tema::texto(t,q.foreground,(q.flags&pageframe::INLINE_AUTHOR_FOREGROUND)!=0,link,b.disabled),b.opacity);}
+    else if(link && t==tema::CONTRASTE){tinta=pagepresent_alpha(0xffff00ff,b.opacity);}
+    if(realce){tinta=pagepresent_alpha(0x000000ff,b.opacity);}
     let negrito:bool=negrito_caixa;if(q.weight!=0){negrito=pageframe::pixels(q.weight)>=600;}
     val italico:bool=(q.flags&pageframe::INLINE_ITALIC)!=0;
     tela.texto_estilo(frame.piece_text(k),area.x+dx,y,px,tinta,conteudo,negrito,italico);comandos++;
@@ -195,7 +229,7 @@ safe fn trecho(borrow frame:pageframe::Frame,k:int,b:pageframe::Box,borrow mut t
 }
 
 /// Cor de borda dos controles; mais clara quando desativado.
-pure fn cinza(desativado:bool):int{if(desativado){return 0xc5ccd3ff;}return 0x5a6b7dff;}
+pure fn cinza(desativado:bool):int{if(desativado){return tema::BORDA;}return tema::CONTROLE;}
 
 /// Triângulo de "tocar" apontando para a direita, com a ponta em (x+lado,y+lado).
 safe fn tocar(borrow mut tela:raster::Tela,x:int,y:int,lado:int,cor:int,recorte:raster::Area):void{
@@ -219,28 +253,28 @@ safe fn midia(borrow frame:pageframe::Frame,i:int,b:pageframe::Box,borrow mut te
 
 /// progress e meter: trilho arredondado e a parte cheia. Sem valor (progress
 /// indeterminado), um terço do trilho em cor mais clara.
-safe fn medidor(borrow frame:pageframe::Frame,i:int,b:pageframe::Box,borrow mut tela:raster::Tela,dx:int,dy:int,recorte:raster::Area):int{
+safe fn medidor(borrow frame:pageframe::Frame,i:int,b:pageframe::Box,t:int,borrow mut tela:raster::Tela,dx:int,dy:int,recorte:raster::Area):int{
     val r:raster::Area=area(frame.gauge_bounds(i),dx,dy);if(r.largura<1 || r.altura<1){return 0;}
-    val raio:int=r.altura/2;tela.forma(r,recorte,0xdfe5ebff,raio,1<<30);
+    val raio:int=r.altura/2;tela.forma(r,recorte,tema::padrao(t,tema::TRILHO),raio,1<<30);
     val parte:int=frame.gauge(i);
-    let cor:int=0x006d77ff;if(b.kind==pageframe::METER){cor=0x2a7f62ff;}
-    if(parte==pageframe::GAUGE_UNKNOWN){tela.forma(new raster::Area(r.x,r.y,r.largura/3,r.altura),recorte,0x9fc9cdff,raio,1<<30);return 2;}
+    let cor:int=tema::padrao(t,COR_FOCO);if(b.kind==pageframe::METER){cor=tema::padrao(t,tema::MEDIDOR);}
+    if(parte==pageframe::GAUGE_UNKNOWN){tela.forma(new raster::Area(r.x,r.y,r.largura/3,r.altura),recorte,tema::padrao(t,tema::INDEFINIDO),raio,1<<30);return 2;}
     val cheio:int=(r.largura*parte+32768)>>16;
     if(cheio>0){tela.forma(new raster::Area(r.x,r.y,raster::maior(cheio,raster::menor(r.largura,r.altura)),r.altura),recorte,cor,raio,1<<30);}
     return 2;
 }
 
 /// input que não é campo de texto: caixa de marcar, botão de opção ou faixa (range).
-safe fn controle(borrow frame:pageframe::Frame,i:int,b:pageframe::Box,borrow mut tela:raster::Tela,dx:int,dy:int,recorte:raster::Area):int{
-    val borda:int=cinza(b.disabled);let marca:int=0x006d77ff;if(b.disabled){marca=0xaab4beff;}
+safe fn controle(borrow frame:pageframe::Frame,i:int,b:pageframe::Box,t:int,borrow mut tela:raster::Tela,dx:int,dy:int,recorte:raster::Area):int{
+    val borda:int=tema::padrao(t,cinza(b.disabled));let marca:int=tema::padrao(t,COR_FOCO);if(b.disabled){marca=tema::padrao(t,tema::DESATIVADO);}
     val tipo:int=frame.control(i);
     if(tipo==pageframe::CONTROL_RANGE){
         val r:raster::Area=area(frame.gauge_bounds(i),dx,dy);if(r.largura<1 || r.altura<1){return 0;}
         val meio:int=r.y+r.altura/2;val lado:int=raster::maior(6,r.altura);
         val x:int=r.x+lado/2+(((r.largura-lado)*frame.gauge(i)+32768)>>16);
-        tela.forma(new raster::Area(r.x,meio-2,r.largura,4),recorte,0xc5ccd3ff,2,1<<30);
+        tela.forma(new raster::Area(r.x,meio-2,r.largura,4),recorte,tema::padrao(t,tema::BORDA),2,1<<30);
         tela.forma(new raster::Area(r.x,meio-2,raster::maior(0,x-r.x),4),recorte,marca,2,1<<30);
-        tela.forma(new raster::Area(x-lado/2,meio-lado/2,lado,lado),recorte,0xffffffff,lado/2,1<<30);
+        tela.forma(new raster::Area(x-lado/2,meio-lado/2,lado,lado),recorte,tema::padrao(t,tema::BRANCO),lado/2,1<<30);
         tela.forma(new raster::Area(x-lado/2,meio-lado/2,lado,lado),recorte,marca,lado/2,2);
         return 4;
     }
@@ -248,15 +282,15 @@ safe fn controle(borrow frame:pageframe::Frame,i:int,b:pageframe::Box,borrow mut
     // Sem label no documento, o nome acessível (a11y-label) aparece ao lado da marca.
     if(!frame.labelled(i) && len(frame.name(i))>0){
         val px:int=pageframe::pixels(b.text_size);
-        tela.texto(frame.name(i),m.x+m.largura+8,m.y+(m.altura-px)/2,px,pagepresent_alpha(b.foreground,b.opacity),recorte,false);
+        tela.texto(frame.name(i),m.x+m.largura+8,m.y+(m.altura-px)/2,px,pagepresent_alpha(tema::texto(t,b.foreground,(frame.authored(i)&pageframe::AUTHOR_FOREGROUND)!=0,false,b.disabled),b.opacity),recorte,false);
     }
     if(tipo==pageframe::CONTROL_RADIO){
-        tela.forma(m,recorte,0xffffffff,m.largura/2,1<<30);tela.forma(m,recorte,borda,m.largura/2,1);
+        tela.forma(m,recorte,tema::padrao(t,tema::BRANCO),m.largura/2,1<<30);tela.forma(m,recorte,borda,m.largura/2,1);
         if(marcado){val d:int=raster::maior(1,m.largura/4);
             tela.forma(new raster::Area(m.x+d,m.y+d,m.largura-2*d,m.altura-2*d),recorte,marca,m.largura/2,1<<30);}
         return 2;
     }
-    tela.retangulo(m,recorte,0xffffffff);tela.contorno(m,recorte,borda,1);
+    tela.retangulo(m,recorte,tema::padrao(t,tema::BRANCO));tela.contorno(m,recorte,borda,1);
     if(marcado){val d:int=raster::maior(1,m.largura/5);tela.retangulo(new raster::Area(m.x+d,m.y+d,m.largura-2*d,m.altura-2*d),recorte,marca);}
     return 2;
 }

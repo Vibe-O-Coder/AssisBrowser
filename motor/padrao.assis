@@ -4,5 +4,5 @@ import "std/flowpage.assis";
 
 /// Instala a folha padrão do navegador numa página FluxStyle.
 public safe fn aplicar(borrow mut pagina:flowpage::Page):int{
-    return pagina.use_defaults(utf8("fluxstyle 0.2; style body, main, section, article, aside, header, footer, nav, form, quote, figure, details { children: column(gap: 12px); } style list { children: column(gap: 4px); } style heading[level=1] { fontSize: 30px; fontWeight: 700; } style heading[level=2] { fontSize: 24px; fontWeight: 700; } style heading[level=3] { fontSize: 20px; fontWeight: 700; } style heading[level=4], heading[level=5], heading[level=6] { fontSize: 16px; fontWeight: 700; } style caption { fontSize: 14px; color: #52606d; } style quote { color: #3e4c59; } style preformatted { fontSize: 14px; }"));
+    return pagina.use_defaults(utf8("fluxstyle 0.2; style body, main, section, article, aside, header, footer, nav, form, quote, figure, details { children: column(gap: 12px); } style list { children: column(gap: 4px); } style heading[level=1] { fontSize: 30px; fontWeight: 700; } style heading[level=2] { fontSize: 24px; fontWeight: 700; } style heading[level=3] { fontSize: 20px; fontWeight: 700; } style heading[level=4], heading[level=5], heading[level=6] { fontSize: 16px; fontWeight: 700; } style caption { fontSize: 14px; } style preformatted { fontSize: 14px; }"));
 }
