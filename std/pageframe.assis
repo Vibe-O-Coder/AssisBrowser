@@ -769,7 +769,18 @@ public final class Frame{
             self.data[p+31]=clip.x;self.data[p+32]=clip.y;self.data[p+33]=clip.width;self.data[p+34]=clip.height;
             for(let j:int=self.data[p+27];j<self.data[p+27]+self.data[p+28];j++){val run:Run=self.runs[j];
                 self.runs[j]=new Run(i,run.start,run.size,new Rect(run.bounds.x+dx,run.bounds.y+dy,run.bounds.width,run.bounds.height));}
-        }self.motion_revision=motion.candidate_version();self.composed=true;return 0;
+        }
+        // SSC 0.2 channels for scale, rotate and opacity replace the FS targets on
+        // the box itself (no reflow); clamped like the targets, since springs overshoot.
+        for(let i:int=0;i<self.count;i++){val p:int=i*STRIDE;
+            val s:fluxstyle::Number=motion.value(document,self.node(i),3);
+            val r:fluxstyle::Number=motion.value(document,self.node(i),4);
+            val o:fluxstyle::Number=motion.value(document,self.node(i),5);
+            if(s.code==0){self.data[p+P_SCALE]=maximum(0,minimum(16*65536,s.value));}
+            if(r.code==0){self.data[p+P_ROTATE]=r.value%(360*65536);}
+            if(o.code==0){self.data[p+P_TARGET_OPACITY]=maximum(0,minimum(65536,o.value));}
+        }
+        self.motion_revision=motion.candidate_version();self.composed=true;return 0;
     }
     fn seal(borrow mut self):void{self.sealed=true;}
     fn motion_version(borrow self):int{return self.motion_revision;}
@@ -1010,6 +1021,12 @@ public final class Frame{
             if(!doctree::absent(link) && document.nodes().contains(link) &&
                !htdl::value_equals(document.nodes(),htdl::attribute(document.nodes(),link,8),utf8("true"))){return link;}
             return new doctree::NodeId();}}
+        return new doctree::NodeId();
+    }
+    /// Deepest box under (x,y), interactive or not (for self.hovered/pressed).
+    fn node_at(borrow self,borrow document:documents::Document,x:int,y:int):doctree::NodeId{
+        if(!self.current(document)){return new doctree::NodeId();}
+        for(let i:int=self.count-1;i>=0;i--){if(contains(self.accessible_bounds(i),x,y)){return self.node(i);}}
         return new doctree::NodeId();
     }
     fn edit_hit(borrow self,borrow document:documents::Document,node:doctree::NodeId,x:int,y:int):bool{

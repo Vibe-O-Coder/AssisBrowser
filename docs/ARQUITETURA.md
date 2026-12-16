@@ -140,8 +140,15 @@ E. **Abas, histórico, favoritos e configurações.** Feito em 0.3.0: links entr
    local, limpeza de dados por site.
 F. **Rede com permissões**: HTTP(S) do AssisScript (`std/http`) por trás de uma
    política por origem, sem envio antecipado, armazenamento particionado.
-G. **SansSCript na tela**: animações e transições via `motionpage`, respeitando
-   "reduzir movimento" e orçamento de simulação.
+G. **SansSCript na tela** (molas feitas em 0.4.0): a página pode ter um
+   `pagina.sscr` ao lado. O FluxStyle recebe do navegador `self.hovered`,
+   `self.focused`, `self.pressed` e `env.reducedMotion` por nó
+   (`flowpage.refresh_host`, que pergunta ao programa a origem de cada input),
+   e as molas da SSC 0.2 levam `offsetX/Y`, escala, rotação e opacidade até o
+   destino, um quadro a cada ~16 ms só enquanto algo se move. `--reduzir-movimento`
+   faz as molas irem direto ao destino. Falta: mundos físicos da SSC 0.3
+   (corpos, gravidade, arrastar), pausar abas de fundo e ler a preferência de
+   movimento do sistema.
 H. **AssisWeb**: scripts de página isolados (worker do AssisScript), API
    limitada concedida pelo navegador.
 I. **Busca**: WebAssis como padrão, Google e DuckDuckGo como opções explícitas,

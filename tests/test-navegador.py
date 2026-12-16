@@ -343,6 +343,20 @@ class Navegador(unittest.TestCase):
         self.assertEqual(r.returncode, 3)
         self.assertIn('folha FluxStyle inválida', r.stdout)
 
+    def test_sansscript_invalido(self):
+        pasta = TMP / 'ssc-ruim'
+        pasta.mkdir(exist_ok=True)
+        shutil.copy(REPO / 'exemplos' / 'inicio.htdl', pasta / 'pagina.htdl')
+        (pasta / 'pagina.sscr').write_text('motion {', encoding='utf-8')
+        r = rodar(pasta / 'pagina.htdl', '--texto')
+        self.assertEqual(r.returncode, 3)
+        self.assertIn('SansSCript (.sscr) inválido', r.stdout)
+
+    def test_pagina_com_movimento_abre_sem_janela(self):
+        r = rodar(REPO / 'exemplos' / 'movimento' / 'cartoes.htdl', '--texto', '--avancar', 500)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn('Primeiro cartão', r.stdout)
+
     def test_opcao_invalida(self):
         self.assertEqual(rodar('exemplos/inicio.htdl', '--zoom', 9000).returncode, 2)
         self.assertEqual(rodar('exemplos/inicio.htdl', '--desconhecida', 'x').returncode, 2)
@@ -568,6 +582,34 @@ class JanelaX11(unittest.TestCase):
         _, _, pixel = ler_png(final)
         cores = {pixel(x, y) for x in range(0, 700, 5) for y in range(80, 400, 3)}
         self.assertIn(0xe3f4ea, cores)
+
+    # Cartões com hover (FluxStyle) e molas (SansSCript). O primeiro cartão fica em y≈222.
+    CARTOES = REPO / 'exemplos' / 'movimento' / 'cartoes.htdl'
+
+    def sem_movimento(self):
+        """Cópia da página de cartões sem o .sscr: o FluxStyle aplica o destino direto."""
+        pasta = TMP / 'sem-sscr'
+        pasta.mkdir(exist_ok=True)
+        for ext in ('.htdl', '.fs'):
+            shutil.copy(self.CARTOES.with_suffix(ext), pasta / ('cartoes' + ext))
+        return pasta / 'cartoes.htdl'
+
+    def test_hover_muda_o_estilo(self):
+        pagina = self.sem_movimento()
+        codigo, _, final, texto = self.janela(pagina, ['esperar:100', 'mover:300,222', 'esperar:400'])
+        self.assertEqual(codigo, 0, texto)
+        self.assertNotEqual(self.pagina(final), self.pagina(self.png_sem_janela(pagina)))
+
+    def test_molas_animam_e_reduzir_movimento_vai_direto(self):
+        _, _, direto, _ = self.janela(self.sem_movimento(), ['esperar:100', 'mover:300,222', 'esperar:400'])
+        codigo, _, reduzido, texto = self.janela(self.CARTOES, ['esperar:100', 'mover:300,222', 'esperar:400'],
+                                                 '--reduzir-movimento')
+        self.assertEqual(codigo, 0, texto)
+        self.assertEqual(self.pagina(reduzido), self.pagina(direto))
+        codigo, _, meio, texto = self.janela(self.CARTOES, ['esperar:100', 'mover:300,222'], fechar=1000)
+        self.assertEqual(codigo, 0, texto)
+        self.assertNotEqual(self.pagina(meio), self.pagina(direto))
+        self.assertNotEqual(self.pagina(meio), self.pagina(self.png_sem_janela(self.CARTOES)))
 
     def test_esc_fecha(self):
         codigo, segundos, _, texto = self.janela('exemplos/inicio.htdl', ['esperar:200', 'tecla:ff1b'], fechar=20000)

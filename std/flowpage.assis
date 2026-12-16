@@ -164,6 +164,37 @@ public final class Page{
             if(result!=0){self.abort();return result;}}
         val result:int=self.commit(document);if(result!=0){self.abort();}return result;
     }
+    /// Like refresh, but each node gets the host context the program asks for:
+    /// self.hovered/focused/pressed are true on the node and on its ancestors
+    /// (like :hover), env.* come from the browser. parent.* stay absent (303).
+    fn refresh_host(borrow mut self,borrow document:documents::Document,hovered:doctree::NodeId,focused:doctree::NodeId,
+                    pressed:doctree::NodeId,reduced:bool,scheme:int,contrast:int,text_scale:int):int{
+        if(!self.active){return 204;}
+        own input:fluxstyle::Inputs=try_new fluxstyle::Inputs(self.inputs);if(input==null || !input.is_ready()){return 401;}
+        val started:int=self.begin(document);if(started!=0){return started;}
+        let slots:int=self.program.input_slots();if(slots>self.inputs){slots=self.inputs;}
+        for(let i:int=0;i<self.staged;i++){val node:doctree::NodeId=self.pending_node(i);input.clear();
+            for(let k:int=0;k<slots;k++){val source:int=self.program.input_source(k);
+                if(source==2){input.set(k,1,int(self.within(document,node,focused)));}
+                else if(source==3){input.set(k,1,int(self.within(document,node,hovered)));}
+                else if(source==4){input.set(k,1,int(self.within(document,node,pressed)));}
+                else if(source==7){input.set(k,1,0);}
+                else if(source==8){input.set(k,1,int(reduced));}
+                else if(source==9){input.set(k,10,scheme);}
+                else if(source==10){input.set(k,11,contrast);}
+                else if(source==11){input.set(k,2,text_scale);}
+            }
+            val result:int=self.stage(document,node,input);if(result!=0){self.abort();return result;}}
+        val result:int=self.commit(document);if(result!=0){self.abort();}return result;
+    }
+    /// `inner` is `node` or one of its descendants.
+    private fn within(borrow self,borrow document:documents::Document,node:doctree::NodeId,inner:doctree::NodeId):bool{
+        borrow tree:doctree::Tree=document.nodes();if(doctree::absent(inner) || !tree.contains(inner)){return false;}
+        let n:doctree::NodeId=inner;
+        for(let depth:int=0;depth<256 && !doctree::absent(n);depth++){
+            if(n.instance==node.instance && n.slot==node.slot && n.generation==node.generation){return true;}n=tree.parent(n);}
+        return false;
+    }
     /// Removed/replaced nodes are rejected immediately, even after failed FS.
     fn has(borrow self,borrow document:documents::Document,node:doctree::NodeId,property:int):bool{
         if(!self.active || property<1 || property>PROPERTIES || !document.is_open() || document.instance()!=self.instance || !document.nodes().contains(node)){return false;}

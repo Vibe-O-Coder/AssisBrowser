@@ -1,7 +1,7 @@
 // Envia teclado e mouse falsos para o servidor X (extensão XTEST), para
 // testar a janela do navegador no Xvfb. Cada argumento é um comando:
 //   esperar:<ms>   tecla:<keysym hex>   ctrl:<keysym hex>   alt:<keysym hex>
-//   roda:<n>   clicar:<x>,<y>   meio:<x>,<y>   digitar:<texto ASCII>
+//   roda:<n>   clicar:<x>,<y>   meio:<x>,<y>   mover:<x>,<y>   digitar:<texto ASCII>
 import "std/cli.assis";
 import "std/time.assis";
 
@@ -44,6 +44,10 @@ safe fn main():int{
                 let m:u32=u32(0);if(modificador!=0){m=x_keycode(d,u64(modificador));xt_tecla(d,m,i32(1),u64(0));}
                 xt_tecla(d,codigo,i32(1),u64(0));xt_tecla(d,codigo,i32(0),u64(0));
                 if(modificador!=0){xt_tecla(d,m,i32(0),u64(0));}
+            }
+            else if(comeca(t,utf8("mover:"))){
+                let virgula:int=6;while(virgula<len(t) && t[virgula]!=','){virgula++;}
+                xt_mover(d,i32(-1),i32(numero(t,6,virgula,10)),i32(numero(t,virgula+1,len(t),10)),u64(0));
             }
             else if(comeca(t,utf8("digitar:"))){
                 // Só caracteres sem Shift no teclado americano: o keysym é o próprio código.

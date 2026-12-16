@@ -38,6 +38,10 @@ um clique no endereço editam a barra: Enter abre, Esc cancela. Ctrl+T abre uma
 aba, Ctrl+W fecha a aba (a janela, na última), Ctrl+Tab e Ctrl+Shift+Tab
 trocam de aba, Ctrl+1 a Ctrl+9 escolhem uma. Esc e Ctrl+Q fecham a janela.
 
+Se houver `pagina.sscr` ao lado do `.htdl`, as molas do SansSCript animam a
+página (hover, foco e clique mudam o FluxStyle); `--reduzir-movimento` desliga
+a animação e leva tudo direto ao destino.
+
 A folha de estilo é `--estilo arquivo.fs` ou, se omitida, o `.fs` com o mesmo
 nome ao lado do `.htdl`. Endereços de rede (`https://...`) são recusados nesta
 versão, sem nenhuma conexão; `file://` e caminhos locais abrem.

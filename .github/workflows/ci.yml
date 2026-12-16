@@ -25,10 +25,12 @@ jobs:
           repository: Vibe-O-Coder/Hypertext-Div-Language-HTDL-
           ref: main
           path: .htdl
-      - name: FluxStyle (main, SHA-256)
+      - name: FluxStyle (ramo do PR ou main, SHA-256)
         run: |
           git init -q --object-format=sha256 .fluxstyle
-          git -C .fluxstyle fetch -q --depth 1 https://github.com/Vibe-O-Coder/FluxStyle-FS- main
+          # Um PR que depende de mudança no FluxStyle usa o ramo de mesmo nome, se existir.
+          git -C .fluxstyle fetch -q --depth 1 https://github.com/Vibe-O-Coder/FluxStyle-FS- "${GITHUB_HEAD_REF:-main}" ||
+            git -C .fluxstyle fetch -q --depth 1 https://github.com/Vibe-O-Coder/FluxStyle-FS- main
           git -C .fluxstyle checkout -q FETCH_HEAD
       - name: SansSCript (main, SHA-256)
         run: |

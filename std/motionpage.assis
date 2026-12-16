@@ -61,7 +61,7 @@ public final class Page{
            styles.document_instance()!=document.instance() || self.revision==9223372036854775807){return self.fail(403,new doctree::NodeId());}
         self.next_instance=document.instance();self.next_semantic=document.semantic_version();self.next_style=styles.version();
         self.pending_motions=try_new owned::OwnedArray<sanscript::Motion>();
-        own values:*int=try_alloc<int>(15);
+        own values:*int=try_alloc<int>(29);
         if(self.pending_motions==null || values==null){return self.fail(403,new doctree::NodeId());}
         let node:doctree::NodeId=htdl::query(document.nodes(),0,utf8(""),new doctree::NodeId());
         while(!doctree::absent(node)){
@@ -70,9 +70,10 @@ public final class Page{
                 if(self.pending_count==256){return self.fail(403,node);}
                 own scratch:fluxstyle::Style=try_new fluxstyle::Style();
                 if(scratch==null || !scratch.is_ready()){return self.fail(403,node);}
-                let mask:int=0;for(let key:int=1;key<=15;key++){
+                // All 29 FS 0.3 outputs: SSC 0.2 springs also follow target.scale/rotate/opacity.
+                let mask:int=0;for(let key:int=1;key<=29;key++){
                     values[key-1]=0;if(styles.has(document,node,key)){mask|=1<<(key-1);values[key-1]=styles.value(document,node,key).value;}}
-                if(!scratch.commit(node,styles.version(),mask,slice_of(values,0,15))){return self.fail(403,node);}
+                if(!scratch.commit(node,styles.version(),mask,slice_of(values,0,29))){return self.fail(403,node);}
                 own motion:sanscript::Motion=self.program.attach(document,node,scratch);
                 if(motion==null){return self.fail(403,node);}if(!motion.is_open()){return self.fail(motion.status(),node);}
                 self.pending_channels+=motion.channels();if(self.pending_channels>256){return self.fail(403,node);}
