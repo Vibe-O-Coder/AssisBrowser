@@ -1,6 +1,7 @@
 namespace aba;
 import "std/pageframe.assis";
 import "std/pageedit.assis";
+import "std/motionpage.assis";
 import "../plataforma/janela.assis";
 import "std/fs.assis";
 import "std/binary.assis";
@@ -21,6 +22,7 @@ public const SEM_MEMORIA:int=13;
 public const HTDL_INVALIDO:int=20;
 public const ESTILO_INVALIDO:int=21;
 public const LAYOUT_FALHOU:int=22;
+public const MOVIMENTO_INVALIDO:int=23;
 
 // Resposta de clicar e tecla: nada a fazer, algo mudou (redesenhar), seguir o link em foco.
 public const IGNORADO:int=0;public const MUDOU:int=1;public const SEGUIR:int=2;
@@ -43,11 +45,23 @@ public safe fn caminho(borrow endereco:slice<byte>):borrow(endereco) slice<byte>
     if(str::starts_with(endereco,utf8("file://"))){return slice_of(endereco,7,len(endereco)-7);}
     return endereco;
 }
+/// Física vizinha (SansSCript): "pagina.htdl" -> "pagina.sscr".
+public safe fn movimento_vizinho(borrow documento:slice<byte>,borrow mut saida:binary::Buffer):void{
+    let fim:int=len(documento);
+    if(str::ends_with(documento,utf8(".htdl"))){fim-=5;}
+    saida.append(slice_of(documento,0,fim));saida.append(utf8(".sscr"));
+}
 /// Folha vizinha: "pagina.htdl" -> "pagina.fs".
 public safe fn estilo_vizinho(borrow documento:slice<byte>,borrow mut saida:binary::Buffer):void{
     let fim:int=len(documento);
     if(str::ends_with(documento,utf8(".htdl"))){fim-=5;}
     saida.append(slice_of(documento,0,fim));saida.append(utf8(".fs"));
+}
+
+/// É um campo de texto editável?
+safe fn campo_de_texto(borrow loja:documents::Store,no:doctree::NodeId):bool{
+    if(doctree::absent(no)){return false;}borrow arvore:doctree::Tree=loja.active_document().nodes();
+    return arvore.contains(no) && htdl::kind(arvore,no)==21 && pageedit::kind(arvore,no)>1;
 }
 
 public final class Aba{
@@ -57,6 +71,10 @@ public final class Aba{
     private let foco:doctree::NodeId;private let largura:int;private let altura:int;private let rolagem:int;private let escala:int;
     private own url:binary::Buffer;private own estilo_usado:binary::Buffer;
     private let codigo:int;private let detalhe:int;private let revisao:int;private let aberta:bool;
+    // SansSCript da página (opcional), o que está sob o ponteiro e apertado, e o
+    // tempo a avançar no próximo layout.
+    private own movimento:motionpage::Page;private let sobre:doctree::NodeId;private let apertado:doctree::NodeId;
+    private let reduzir:bool;private let decorrido:int;
 
     fn init(borrow mut self):void{self.url=new binary::Buffer();self.estilo_usado=new binary::Buffer();}
 
@@ -78,8 +96,8 @@ public final class Aba{
         // O AssisScript ainda não separa empréstimos por campo, então o motor
         // trabalha em variáveis locais e só depois passa a pertencer à aba.
         own loja:documents::Store=try_new documents::Store(LIMITE_BYTES,LIMITE_NOS,100);
-        own pagina:flowpage::Page=try_new flowpage::Page(regras.as_slice(),256,64,LIMITE_BYTES);
-        own entradas:fluxstyle::Inputs=try_new fluxstyle::Inputs(64);
+        own pagina:flowpage::Page=try_new flowpage::Page(regras.as_slice(),256,256,LIMITE_BYTES);
+        own entradas:fluxstyle::Inputs=try_new fluxstyle::Inputs(256);
         if(loja==null || pagina==null || entradas==null){self.codigo=SEM_MEMORIA;return self.codigo;}
         if(!pagina.is_open()){self.codigo=ESTILO_INVALIDO;self.detalhe=pagina.diagnostic().code;return self.codigo;}
         // A folha padrão do navegador entra antes de avaliar a do autor.
@@ -87,13 +105,24 @@ public final class Aba{
         if(padrao_codigo!=0){self.codigo=ESTILO_INVALIDO;self.detalhe=padrao_codigo;return self.codigo;}
         val diagnostico:htdl::Diagnostic=htdl::load_catalog(loja,1,fonte.as_slice());
         if(diagnostico.code!=0){self.codigo=HTDL_INVALIDO;self.detalhe=diagnostico.code;return self.codigo;}
-        val estilos:int=pagina.refresh(loja.active_document(),entradas);
+        self.sobre=new doctree::NodeId();self.apertado=new doctree::NodeId();self.foco=new doctree::NodeId();self.decorrido=0;
+        val estilos:int=pagina.refresh_host(loja.active_document(),self.sobre,self.foco,self.apertado,self.reduzir,0,0,65536);
         if(estilos!=0){self.codigo=ESTILO_INVALIDO;self.detalhe=estilos;return self.codigo;}
+        // SansSCript ao lado da página: molas (0.2) sobre os destinos do FluxStyle.
+        if(self.movimento!=null){self.movimento.close();}
+        own vizinho_ssc:binary::Buffer=new binary::Buffer();movimento_vizinho(arquivo,vizinho_ssc);
+        if(fs::is_file(vizinho_ssc.as_slice())){
+            own fisica:unicode::String=new unicode::String();
+            if(!fs::read_text(vizinho_ssc.as_slice(),fisica)){self.codigo=ARQUIVO_AUSENTE;return self.codigo;}
+            own movimento:motionpage::Page=try_new motionpage::Page(fisica.as_slice(),LIMITE_BYTES);
+            if(movimento==null){self.codigo=SEM_MEMORIA;return self.codigo;}
+            if(!movimento.is_open()){self.codigo=MOVIMENTO_INVALIDO;self.detalhe=movimento.status();return self.codigo;}
+            self.movimento=move(movimento);
+        }
         // Valores dos campos de texto: ficam na aba e sobrevivem a cada novo layout.
         own campos:pageedit::Fields=try_new pageedit::Fields(loja.active_document().nodes());
         if(campos==null){self.codigo=SEM_MEMORIA;return self.codigo;}
         self.loja=move(loja);self.pagina=move(pagina);self.entradas=move(entradas);self.campos=move(campos);
-        self.foco=new doctree::NodeId();
         return self.diagramar(largura,altura,rolagem,escala);
     }
     /// Refaz o layout (janela redimensionada, rolagem ou zoom) sem recarregar.
@@ -105,7 +134,7 @@ public final class Aba{
     /// ranges passam do quadro anterior; `alternar` troca a marca de um input e
     /// `faixa` põe um range na posição `posicao` (Q16).
     private fn refazer(borrow mut self,alternar:doctree::NodeId,faixa:doctree::NodeId,posicao:int):int{
-        val tinha:bool=self.aberta;self.aberta=false;
+        val tinha:bool=self.aberta;self.aberta=false;let conflito:int=0;
         if(self.loja==null || self.pagina==null){self.codigo=LAYOUT_FALHOU;return self.codigo;}
         self.revisao++;
         own loja:documents::Store=move(self.loja);own pagina:flowpage::Page=move(self.pagina);
@@ -114,12 +143,80 @@ public final class Aba{
             if(!quadro.prepare_checks(loja.active_document(),self.atual,alternar)){quadro.prepare_checks(loja.active_document(),self.atual,new doctree::NodeId());}
         }
         if(quadro!=null && quadro.is_open() && !doctree::absent(faixa)){quadro.set_range(loja.active_document(),faixa,posicao);}
+        // Molas: avança o tempo decorrido e põe os valores de apresentação no quadro.
+        if(quadro!=null && quadro.is_open() && self.movimento!=null && self.movimento.is_open()){
+            own movimento:motionpage::Page=move(self.movimento);
+            let editando:doctree::NodeId=new doctree::NodeId();val foco:doctree::NodeId=self.foco;if(campo_de_texto(loja,foco)){editando=foco;}
+            val preparo:int=movimento.prepare(loja.active_document(),pagina,self.decorrido,true,self.foco,editando,self.reduzir);
+            // Mundos físicos (SSC 0.3): corpos com as caixas deste layout, depois o passo do tempo.
+            let mundos:int=0;if(preparo==0){mundos=quadro.bind_worlds(loja.active_document(),movimento);}
+            if(preparo!=0){conflito=preparo;}else if(mundos!=0){conflito=mundos;}else if(preparo==0){movimento.worlds_advance(self.decorrido,true,self.reduzir);}
+            let cmp:int= -1;if(preparo==0 && mundos==0){cmp=quadro.compose(loja.active_document(),movimento);}
+            if(preparo==0 && cmp==0){movimento.commit(loja.active_document(),pagina);}
+            else{movimento.abort();}
+            self.movimento=move(movimento);
+        }
+        self.decorrido=0;
         self.loja=move(loja);self.pagina=move(pagina);
         if(quadro==null){self.codigo=SEM_MEMORIA;return self.codigo;}
         if(!quadro.is_open()){self.codigo=LAYOUT_FALHOU;self.detalhe=quadro.status();return self.codigo;}
+        if(conflito!=0){self.codigo=MOVIMENTO_INVALIDO;self.detalhe=conflito;return self.codigo;}
         self.atual=move(quadro);self.codigo=OK;self.aberta=true;
         if(!doctree::absent(self.foco) && self.atual.box_index(self.foco)<0){self.foco=new doctree::NodeId();}
         return OK;
+    }
+    /// Reavalia o FluxStyle com o ponteiro, o foco e o "reduzir movimento" atuais.
+    private fn estilizar(borrow mut self):int{
+        if(self.loja==null || self.pagina==null){return LAYOUT_FALHOU;}
+        own loja:documents::Store=move(self.loja);own pagina:flowpage::Page=move(self.pagina);
+        val r:int=pagina.refresh_host(loja.active_document(),self.sobre,self.foco,self.apertado,self.reduzir,0,0,65536);
+        self.loja=move(loja);self.pagina=move(pagina);
+        if(r!=0){self.codigo=ESTILO_INVALIDO;self.detalhe=r;self.aberta=false;return self.codigo;}
+        return OK;
+    }
+    /// Há molas em movimento? Então a janela deve pedir outro quadro em ~16 ms.
+    fn movendo(borrow self):bool{return self.aberta && self.movimento!=null && self.movimento.is_open() && self.movimento.moving();}
+    fn tem_movimento(borrow self):bool{return self.movimento!=null && self.movimento.is_open();}
+    /// Avança as molas `ms` milissegundos e refaz o quadro.
+    fn animar(borrow mut self,ms:int):int{
+        if(!self.aberta){return self.codigo;}
+        self.decorrido=pageframe::maximum(0,pageframe::minimum(ms,250));
+        return self.refazer(new doctree::NodeId(),new doctree::NodeId(),0);
+    }
+    /// "Reduzir movimento": as molas pulam direto para o destino.
+    fn reduzir_movimento(borrow mut self,ligado:bool):void{self.reduzir=ligado;}
+    /// O ponteiro passou para (x,y). Devolve true se o elemento sob ele mudou
+    /// (o FluxStyle foi reavaliado e o quadro refeito).
+    fn apontar(borrow mut self,x:int,y:int):bool{
+        if(!self.aberta){return false;}
+        // Arrastando um corpo de um mundo: ele segue o ponteiro no próximo quadro.
+        if(self.movimento!=null && self.movimento.holding()){self.movimento.drag(x,y);return false;}
+        val no:doctree::NodeId=self.atual.node_at(self.loja.active_document(),x,y);
+        if(pageframe::same(no,self.sobre)){return false;}
+        self.sobre=no;val ee:int=self.estilizar();
+        if(ee!=OK){return true;}
+        self.refazer(new doctree::NodeId(),new doctree::NodeId(),0);return true;
+    }
+    /// Botão apertado (true) ou solto (false) em (x,y): self.pressed.
+    fn apertar(borrow mut self,x:int,y:int,baixo:bool):bool{
+        if(!self.aberta){return false;}
+        let no:doctree::NodeId=new doctree::NodeId();
+        if(baixo){no=self.atual.node_at(self.loja.active_document(),x,y);}
+        if(self.movimento!=null && self.movimento.is_open()){
+            if(baixo){own movimento:motionpage::Page=move(self.movimento);movimento.grab(self.loja.active_document(),no,x,y);self.movimento=move(movimento);}
+            else{self.movimento.release();}
+        }
+        if(pageframe::same(no,self.apertado)){return false;}
+        self.apertado=no;
+        if(self.estilizar()!=OK){return true;}
+        self.refazer(new doctree::NodeId(),new doctree::NodeId(),0);return true;
+    }
+    /// O foco mudou (Tab, clique): reavalia self.focused.
+    fn refocar(borrow mut self):void{
+        if(!self.aberta){return;}
+        if(self.movimento!=null && self.movimento.is_open()){
+            own movimento:motionpage::Page=move(self.movimento);movimento.guard(self.loja.active_document(),self.foco);self.movimento=move(movimento);}
+        if(self.estilizar()==OK){self.refazer(new doctree::NodeId(),new doctree::NodeId(),0);}
     }
     /// O que o nó é para a interação (LINK, BOTAO, MARCAR, FAIXA, CAMPO, OUTRO).
     private fn tipo(borrow self,no:doctree::NodeId):int{

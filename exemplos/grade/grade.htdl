@@ -1,0 +1,17 @@
+<div type="document" version="0.2" lang="pt-BR">
+  <div type="head">
+    <div type="title">Grade</div>
+  </div>
+  <div type="body">
+    <div type="main">
+      <div type="heading" level="1">Grade de três colunas</div>
+      <div type="section" class="grade" id="grade">
+        <div type="section" class="item"><div type="paragraph">Um</div></div>
+        <div type="section" class="item"><div type="paragraph">Dois</div></div>
+        <div type="section" class="item"><div type="paragraph">Três</div></div>
+        <div type="section" class="item"><div type="paragraph">Quatro, com um texto mais longo que quebra a linha</div></div>
+        <div type="section" class="item"><div type="paragraph">Cinco</div></div>
+      </div>
+    </div>
+  </div>
+</div>

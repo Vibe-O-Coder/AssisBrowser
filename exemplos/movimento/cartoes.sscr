@@ -1,0 +1,9 @@
+ssc 0.2;
+
+motion CardMotion {
+    spring(target: fs.target.offsetY, preset: bouncy) -> presentation.offsetY;
+    spring(target: fs.target.scale, preset: bouncy) -> presentation.scale;
+    spring(target: fs.target.rotate, preset: gentle) -> presentation.rotate;
+}
+
+bind .card to CardMotion;
