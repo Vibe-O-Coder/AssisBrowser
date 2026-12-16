@@ -286,6 +286,20 @@ class Navegador(unittest.TestCase):
         self.assertEqual(pixel(60, 283), 0xffffff)    # text.lineHeight 2: caixa de 40px
         self.assertEqual(pixel(60, 284), 0xf0e0f0)
 
+    def test_grade_de_tres_colunas(self):
+        saida = TMP / 'grade.png'
+        r = rodar('exemplos/grade/grade.htdl', '--png', saida)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, _, pixel = ler_png(saida)
+        for x in (100, 500, 900):
+            self.assertEqual(pixel(x, 150), 0xe3f4ea, x)   # três colunas na primeira linha
+        self.assertEqual(pixel(345, 150), 0xffffff)         # gap de 10px entre colunas
+        self.assertEqual(pixel(100, 255), 0xe3f4ea)         # "Quatro" na segunda linha, mais alto
+        self.assertEqual(pixel(500, 205), 0xe3f4ea)         # "Cinco" ao lado dele
+        self.assertEqual(pixel(500, 255), 0xffffff)
+        self.assertEqual(pixel(900, 205), 0xffffff)         # terceira célula vazia
+        self.assertEqual(pixel(100, 194), 0xffffff)         # gap entre as linhas
+
     def test_fluxstyle_03_escala_rotacao_opacidade(self):
         saida = TMP / 'apresentacao-fs03.png'
         r = rodar('exemplos/apresentacao-fs03.htdl', '--png', saida, '--largura', 600, '--altura', 300)

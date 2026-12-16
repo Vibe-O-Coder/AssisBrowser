@@ -30,14 +30,20 @@ public const INLINE_DOTTED:int=8;
 /// Padrões do navegador para trechos em linha; a folha do autor substitui.
 public const LINK_COLOR:int=0x006d77ff;public const CODE_BACKGROUND:int=0xe8ecf0ff;
 public const MARK_BACKGROUND:int=0xfff1a8ff;public const SMALL_COLOR:int=0x5a6b7dff;
+/// Largura de uma coluna de grade com `columns` colunas e `gap` entre elas.
+pure fn grid_cell(inner:int,gap:int,columns:int):int{
+    if(columns<1){return maximum(0,inner);}return maximum(0,(inner-gap*(columns-1))/columns);
+}
 /// Palavras por caixa em Frame.data.
-const STRIDE:int=64;
+const STRIDE:int=68;
 // FluxStyle 0.2 (16..26), paint.radius (9) e FluxStyle 0.3 (27..29) por caixa.
 const P_RADIUS:int=46;const P_BORDER:int=47;const P_BORDER_COLOR:int=48;
 const P_MIN_WIDTH:int=49;const P_MAX_WIDTH:int=50;const P_MIN_HEIGHT:int=51;const P_MAX_HEIGHT:int=52;
 const P_MARGIN:int=53;const P_GROW:int=54;const P_LINE_HEIGHT:int=55;const P_JUSTIFY:int=56;const P_WRAP:int=57;
 const P_SCALE:int=58;const P_ROTATE:int=59;const P_TARGET_OPACITY:int=60;
 const P_LINE_TOP:int=61;const P_LINE_SIZE:int=62;const P_LINE:int=63;
+/// Colunas de uma grade (layout.children = grid(columns: n, gap: g), modo 3).
+const P_COLUMNS:int=64;
 /// Aparência de apresentação de uma caixa: cantos, borda e destinos do FS 0.3.
 /// scale e opacity em Q16 (65536 = 1); rotate em graus Q16, sentido horário.
 public value struct Look{let radius:int;let border:int;let border_color:int;let scale:int;let rotate:int;let opacity:int;}
@@ -295,8 +301,11 @@ public final class Frame{
                     let children:int=0;if(kind==ROW){children=1;}
                     let gap:int=0;if(kind==TABLE || kind==ROW || kind==CELL || kind==HEADER_CELL){gap=0;}
                     self.data[p+10]=pixels(self.property(page,document,node,3,padding));
-                    self.data[p+11]=self.property(page,document,node,4,children+4*gap)%4;
-                    self.data[p+12]=pixels(self.property(page,document,node,4,children+4*gap)/4);
+                    // layout.children: gap*4 + modo; na grade (modo 3) as colunas vêm somadas como colunas*2^36.
+                    val flow:int=self.property(page,document,node,4,children+4*gap);
+                    self.data[p+11]=flow%4;self.data[p+12]=pixels((flow%68719476736)/4);self.data[p+P_COLUMNS]=0;
+                    if(self.data[p+11]==3){self.data[p+P_COLUMNS]=flow>>36;
+                        if(self.data[p+P_COLUMNS]<1 || self.data[p+P_COLUMNS]>64){self.fail(303,node);return;}}
                     self.data[p+13]=self.property(page,document,node,5,0);self.data[p+14]=self.property(page,document,node,6,0);
                     let background:int=0;if(kind==9 || kind==SELECT){background=0xd9e6e4ff;}
                     if(kind==HEADER_CELL){background=0xeef1f4ff;}if(kind==PREFORMATTED){background=0xf3f5f7ff;}
@@ -341,6 +350,10 @@ public final class Frame{
                         }else{
                             if(self.data[q+11]==1 && self.data[p+23]==0){self.fail(303,node);return;}
                             if(self.data[p+23]==0){self.data[p+8]=available;}
+                            // Na grade, a célula é uma fração da largura interna; sem largura própria, o filho a ocupa.
+                            if(self.data[q+11]==3){val cell:int=grid_cell(self.data[q+8]-2*self.data[q+10]-self.data[q+36]-self.data[q+40],self.data[q+12],self.data[q+P_COLUMNS]);
+                                if(self.data[p+23]==0){self.data[p+8]=maximum(0,cell-2*self.data[p+P_MARGIN]);}
+                                else{self.data[p+8]=minimum(self.data[p+8],maximum(0,cell-2*self.data[p+P_MARGIN]));}}
                         }
                         self.data[p+8]=clamp_size(self.data[p+8],self.data[p+P_MIN_WIDTH],self.data[p+P_MAX_WIDTH]);
                         if(self.data[q+11]==1 && self.data[q+P_WRAP]==0 && self.data[p+P_GROW]>0){
@@ -463,12 +476,15 @@ public final class Frame{
     /// Numa row com wrap, também guarda em cada filho a linha, o topo e a altura dela.
     private fn measure_children(borrow mut self,i:int):int{
         val p:int=i*STRIDE;val gap:int=self.data[p+12];val row:bool=self.data[p+11]==1;
-        val wrap:bool=row && self.data[p+P_WRAP]!=0;
+        val wrap:bool=row && self.data[p+P_WRAP]!=0;val grid:bool=self.data[p+11]==3;val columns:int=maximum(1,self.data[p+P_COLUMNS]);
         val inner:int=maximum(0,self.data[p+8]-2*self.data[p+10]-self.data[p+36]-self.data[p+40]);
         let content:int=0;let n:int=0;let line:int=0;let x:int=0;let top:int=0;let size:int=0;
         for(let j:int=i+1;j<self.count;j++){val q:int=j*STRIDE;if(self.data[q+3]!=i){continue;}
             val m:int=self.data[q+P_MARGIN];val w:int=self.data[q+8]+2*m;val h:int=self.data[q+9]+2*m;
-            if(wrap){
+            if(grid){
+                if(n>0 && n%columns==0){self.close_line(i,line,size);top+=size+gap;line++;size=0;}
+                size=maximum(size,h);self.data[q+P_LINE]=line;self.data[q+P_LINE_TOP]=top;
+            }else if(wrap){
                 if(n>0 && x+gap+w>inner){self.close_line(i,line,size);top+=size+gap;line++;x=0;size=0;}
                 else if(n>0){x+=gap;}
                 x+=w;size=maximum(size,h);self.data[q+P_LINE]=line;self.data[q+P_LINE_TOP]=top;
@@ -477,7 +493,7 @@ public final class Frame{
             n++;
         }
         if(n==0){return -1;}
-        if(wrap){self.close_line(i,line,size);content=top+size;}
+        if(wrap || grid){self.close_line(i,line,size);content=top+size;}
         return content;
     }
     private fn close_line(borrow mut self,i:int,line:int,size:int):void{
@@ -492,6 +508,17 @@ public final class Frame{
         val inner_w:int=maximum(0,self.data[p+8]-2*self.data[p+10]-self.data[p+36]-self.data[p+40]);
         val inner_h:int=maximum(0,self.data[p+9]-2*self.data[p+10]);
         val gap:int=self.data[p+12];val align:int=self.data[p+13];
+        if(self.data[p+11]==3){
+            // Grade: colunas iguais, linhas da altura do filho mais alto; align vale dentro da célula.
+            val columns:int=maximum(1,self.data[p+P_COLUMNS]);val cell:int=grid_cell(inner_w,gap,columns);let n:int=0;
+            for(let j:int=i+1;j<self.count;j++){val q:int=j*STRIDE;if(self.data[q+3]!=i){continue;}
+                val m:int=self.data[q+P_MARGIN];val column:int=n%columns;
+                val cross_x:int=maximum(0,cell-self.data[q+8]-2*m);let x:int=x0+column*(cell+gap)+m;
+                if(align==1){x+=cross_x/2;}if(align==2){x+=cross_x;}
+                self.data[q+6]=x;self.data[q+7]=y0+self.data[q+P_LINE_TOP]+m;n++;
+            }
+            return;
+        }
         let lines:int=1;if(wrap){for(let j:int=i+1;j<self.count;j++){if(self.data[j*STRIDE+3]==i){lines=maximum(lines,self.data[j*STRIDE+P_LINE]+1);}}}
         for(let line:int=0;line<lines;line++){
             let total:int=0;let n:int=0;let grow:int=0;
