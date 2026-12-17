@@ -97,9 +97,10 @@ daqui.
   caixa: com foco, ele corre para o cursor ficar à vista.
 - Tabela simples: colunas de largura igual (com `columns` para juntar
   células), sem largura pelo conteúdo.
-- Fonte bitmap 8x16 ampliada por amostragem: legível, mas serrilhada em
-  tamanhos grandes. Precisa de atlas em vários tamanhos ou rasterização de
-  contornos.
+- Fonte vetorial só com Latin (até U+024F nas larguras pré-calculadas; o
+  resto passa pelo cmap) e sem hinting nem kerning; negrito usa a variante
+  Bold e itálico é inclinado (não há arquivo itálico). A moldura ainda usa a
+  fonte bitmap.
 - Janela sem acessibilidade (MSAA/AT-SPI), IME, seleção de texto, cursor de
   mão em links, abas múltiplas ou histórico. O provider Windows do AssisScript
   tem MSAA e IME prontos; trazê-los é parte da etapa B.
@@ -167,7 +168,7 @@ G. **SansSCript na tela** (molas em 0.4.0, mundos físicos em 0.5.0): a página 
    Windows) liga o modo reduzido, lida em `plataforma/preferencias.assis`.
 J. **Seleção e cópia** (feito em 0.6.0): posições são bytes do conteúdo do
    quadro, estáveis entre layouts do mesmo documento; `motor/selecao.assis`
-   mapeia ponto -> posição (fonte monoespaçada), pinta o destaque e monta o
+   mapeia ponto -> posição (pela mesma métrica do layout), pinta o destaque e monta o
    texto (espaço entre linhas quebradas pelo layout, nova linha entre caixas).
    `Janela.copiar` vira dona do CLIPBOARD/PRIMARY no X11 e responde aos
    SelectionRequest; no Windows usa CF_UNICODETEXT.
@@ -175,6 +176,26 @@ H. **AssisWeb**: scripts de página isolados (worker do AssisScript), API
    limitada concedida pelo navegador.
 I. **Busca**: WebAssis como padrão, Google e DuckDuckGo como opções explícitas,
    sem fallback silencioso para outro provedor.
+
+## Fonte vetorial (0.7.1)
+
+`motor/vetorial.assis` lê a fonte TrueType embutida (tabelas `cmap` formato 4,
+`loca`, `glyf` com glifos simples e compostos, `hmtx`) e rasteriza os
+contornos acumulando área com sinal por pixel (curvas quadráticas viram
+segmentos), o que dá cobertura 0..255 e antisserrilhado sem hinting. Cada
+glifo rasterizado fica numa `Cache` de 1024 entradas (chave: glifo, tamanho em
+px e variante) com um bloco de 4 MB; cheia, a cache recomeça.
+
+A fonte é a Atkinson Hyperlegible (Regular e Bold, SIL OFL 1.1, em `fontes/`),
+escolhida pela legibilidade (letras que não se confundem, como I/l/1 e O/0).
+`tools/gerar-fonte-vetorial.py` grava os arquivos em `motor/fonte_dados.assis`
+como literais de bytes `b"..."` (`borrow(static)`) e uma tabela de avanços
+para U+0000..U+024F, que a métrica do layout (`pintor::medir_vetorial`) usa sem
+abrir a fonte. A aba escolhe a métrica (`Aba.metrica()`), e a mesma função
+serve ao layout, ao cursor dos campos e à seleção, então clicar e arrastar
+caem no caractere certo com larguras proporcionais. `Tela.usar_vetorial` liga
+a fonte só enquanto a página é desenhada (inclusive nas camadas de
+`target.rotate/scale/opacity`); `--fonte bitmap` volta ao comportamento antigo.
 
 ## Busca pela barra (0.7.0)
 

@@ -56,6 +56,24 @@ def ler_png(caminho):
 
 
 class Navegador(unittest.TestCase):
+    def test_fonte_vetorial_antisserrilhada_e_bitmap_opcional(self):
+        def png(*opcoes):
+            saida = TMP / ('fonte-%s.png' % '-'.join(opcoes or ('padrao',)))
+            r = rodar('exemplos/inicio.htdl', '--png', saida, '--largura', 800, '--altura', 400, *opcoes)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            return ler_png(saida)[2]
+        def cores(pixel):
+            # Título "AssisBrowser" (azul 0x1f4fa0 sobre branco): tons intermediários = antisserrilhado.
+            return {pixel(x, y) for x in range(40, 240) for y in range(125, 155)}
+        padrao, vetorial, bitmap = png(), png('--fonte', 'vetorial'), png('--fonte', 'bitmap')
+        self.assertEqual(cores(padrao), cores(vetorial))
+        self.assertGreater(len(cores(vetorial)), 12)
+        self.assertLess(len(cores(bitmap)), len(cores(vetorial)))
+        self.assertNotEqual(cores(bitmap), cores(vetorial))
+        r = rodar('exemplos/inicio.htdl', '--png', TMP / 'x.png', '--fonte', 'serifada')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('--fonte vetorial ou bitmap', r.stdout)
+
     def test_ajuda(self):
         r = rodar('--ajuda')
         self.assertEqual(r.returncode, 0)
@@ -328,7 +346,7 @@ class Navegador(unittest.TestCase):
         self.assertEqual(pixel(205, 150), 0x1f7a4d)   # target.scale 1.5: além da caixa original
         self.assertEqual(pixel(395, 150), 0x1f7a4d)
         self.assertEqual(pixel(495, 150), 0xe6b0ab)   # target.opacity 0.4 sobre branco
-        self.assertEqual(pixel(100, 234), 0xeef3f8)   # sem reflow: o parágrafo de baixo não se moveu
+        self.assertEqual(pixel(300, 234), 0xeef3f8)   # sem reflow: o parágrafo de baixo não se moveu
 
     def test_folha_padrao_gerada_esta_em_dia(self):
         antes = (REPO / 'motor' / 'padrao.assis').read_bytes()
@@ -721,7 +739,9 @@ class JanelaX11(unittest.TestCase):
     def test_mundo_arremesso_cai_com_a_gravidade(self):
         # Uma pessoa arrasta ao longo de vários quadros: o mundo mede a velocidade do ponteiro.
         passos = [c for x in range(120, 501, 40) for c in ('mover:%d,240' % x, 'esperar:30')]
-        codigo, _, final, texto = self.janela(self.BANCADA, ['esperar:150', 'segurar:100,259', *passos, 'soltar'], fechar=3000)
+        # A fonte bitmap quebra o parágrafo em duas linhas: a bancada fica onde as coordenadas esperam.
+        codigo, _, final, texto = self.janela(self.BANCADA, ['esperar:150', 'segurar:100,259', *passos, 'soltar'],
+                                              '--fonte', 'bitmap', fechar=3000)
         self.assertEqual(codigo, 0, texto)
         _, _, pixel = ler_png(final)
         # Depois de solto, o cartão caiu até o fundo da bancada (y 325..369) em algum ponto à direita.
@@ -745,7 +765,7 @@ class JanelaX11(unittest.TestCase):
         self.assertNotEqual(self.pagina(meio), self.pagina(direto))
 
     def test_arrastar_seleciona_e_ctrl_c_copia(self):
-        comandos = ['esperar:150', 'segurar:42,188', 'mover:100,188', 'mover:149,188', 'esperar:100', 'soltar',
+        comandos = ['esperar:150', 'segurar:42,188', 'mover:100,188', 'mover:156,188', 'esperar:100', 'soltar',
                     'ctrl:63', 'esperar:150', 'colar']
         codigo, _, final, texto = self.janela('exemplos/inicio.htdl', comandos)
         self.assertEqual(codigo, 0, texto)

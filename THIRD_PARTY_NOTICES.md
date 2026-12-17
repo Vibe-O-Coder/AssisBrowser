@@ -1,5 +1,13 @@
 # Avisos de terceiros
 
+## Atkinson Hyperlegible (`fontes/`, embutida em `motor/fonte_dados.assis`)
+
+Copyright 2020 Braille Institute of America, Inc. Licenciada sob a SIL Open Font
+License 1.1 (texto completo em `fontes/OFL.txt`). Os arquivos
+`AtkinsonHyperlegible-Regular.ttf` e `AtkinsonHyperlegible-Bold.ttf` vêm sem
+alteração de google/fonts (`ofl/atkinsonhyperlegible`) e são embutidos byte a
+byte no executável por `tools/gerar-fonte-vetorial.py`.
+
 ## DejaVu Sans Mono (glifos de `motor/fonte.assis`)
 
 Os glifos bitmap 8x16 de `motor/fonte.assis` são rasterizados por

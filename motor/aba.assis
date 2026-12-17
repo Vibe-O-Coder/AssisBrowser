@@ -80,6 +80,8 @@ public final class Aba{
     private let ancora:int;private let ponta:int;private let selecionando:bool;
     // Página da rede: recursos de outra origem que ela pediu e não foram buscados.
     private let bloqueados:int;
+    // Fonte vetorial: muda a métrica do layout, da seleção e dos campos.
+    private let vetorial:bool;
 
     fn init(borrow mut self):void{self.url=new binary::Buffer();self.estilo_usado=new binary::Buffer();self.ancora= -1;self.ponta= -1;}
 
@@ -160,27 +162,24 @@ public final class Aba{
         val tinha:bool=self.aberta;self.aberta=false;let conflito:int=0;
         if(self.loja==null || self.pagina==null){self.codigo=LAYOUT_FALHOU;return self.codigo;}
         self.revisao++;
-        own loja:documents::Store=move(self.loja);own pagina:flowpage::Page=move(self.pagina);
-        own quadro:pageframe::Frame=try_new pageframe::Frame(loja.active_document(),pagina,self.revisao,self.largura,self.altura,self.rolagem,self.escala,LIMITE_BYTES,pintor::medir);
+        val medida:safe fn(borrow slice<byte>,int,int):int=self.metrica();
+        own quadro:pageframe::Frame=try_new pageframe::Frame(self.loja.active_document(),self.pagina,self.revisao,self.largura,self.altura,self.rolagem,self.escala,LIMITE_BYTES,medida);
         if(quadro!=null && quadro.is_open() && tinha){
-            if(!quadro.prepare_checks(loja.active_document(),self.atual,alternar)){quadro.prepare_checks(loja.active_document(),self.atual,new doctree::NodeId());}
+            if(!quadro.prepare_checks(self.loja.active_document(),self.atual,alternar)){quadro.prepare_checks(self.loja.active_document(),self.atual,new doctree::NodeId());}
         }
-        if(quadro!=null && quadro.is_open() && !doctree::absent(faixa)){quadro.set_range(loja.active_document(),faixa,posicao);}
+        if(quadro!=null && quadro.is_open() && !doctree::absent(faixa)){quadro.set_range(self.loja.active_document(),faixa,posicao);}
         // Molas: avança o tempo decorrido e põe os valores de apresentação no quadro.
         if(quadro!=null && quadro.is_open() && self.movimento!=null && self.movimento.is_open()){
-            own movimento:motionpage::Page=move(self.movimento);
-            let editando:doctree::NodeId=new doctree::NodeId();val foco:doctree::NodeId=self.foco;if(campo_de_texto(loja,foco)){editando=foco;}
-            val preparo:int=movimento.prepare(loja.active_document(),pagina,self.decorrido,true,self.foco,editando,self.reduzir);
+            let editando:doctree::NodeId=new doctree::NodeId();val foco:doctree::NodeId=self.foco;if(campo_de_texto(self.loja,foco)){editando=foco;}
+            val preparo:int=self.movimento.prepare(self.loja.active_document(),self.pagina,self.decorrido,true,self.foco,editando,self.reduzir);
             // Mundos físicos (SSC 0.3): corpos com as caixas deste layout, depois o passo do tempo.
-            let mundos:int=0;if(preparo==0){mundos=quadro.bind_worlds(loja.active_document(),movimento);}
-            if(preparo!=0){conflito=preparo;}else if(mundos!=0){conflito=mundos;}else if(preparo==0){movimento.worlds_advance(self.decorrido,true,self.reduzir);}
-            let cmp:int= -1;if(preparo==0 && mundos==0){cmp=quadro.compose(loja.active_document(),movimento);}
-            if(preparo==0 && cmp==0){movimento.commit(loja.active_document(),pagina);}
-            else{movimento.abort();}
-            self.movimento=move(movimento);
+            let mundos:int=0;if(preparo==0){mundos=quadro.bind_worlds(self.loja.active_document(),self.movimento);}
+            if(preparo!=0){conflito=preparo;}else if(mundos!=0){conflito=mundos;}else if(preparo==0){self.movimento.worlds_advance(self.decorrido,true,self.reduzir);}
+            let cmp:int= -1;if(preparo==0 && mundos==0){cmp=quadro.compose(self.loja.active_document(),self.movimento);}
+            if(preparo==0 && cmp==0){self.movimento.commit(self.loja.active_document(),self.pagina);}
+            else{self.movimento.abort();}
         }
         self.decorrido=0;
-        self.loja=move(loja);self.pagina=move(pagina);
         if(quadro==null){self.codigo=SEM_MEMORIA;return self.codigo;}
         if(!quadro.is_open()){self.codigo=LAYOUT_FALHOU;self.detalhe=quadro.status();return self.codigo;}
         if(conflito!=0){self.codigo=MOVIMENTO_INVALIDO;self.detalhe=conflito;return self.codigo;}
@@ -191,9 +190,7 @@ public final class Aba{
     /// Reavalia o FluxStyle com o ponteiro, o foco e o "reduzir movimento" atuais.
     private fn estilizar(borrow mut self):int{
         if(self.loja==null || self.pagina==null){return LAYOUT_FALHOU;}
-        own loja:documents::Store=move(self.loja);own pagina:flowpage::Page=move(self.pagina);
-        val r:int=pagina.refresh_host(loja.active_document(),self.sobre,self.foco,self.apertado,self.reduzir,0,0,65536);
-        self.loja=move(loja);self.pagina=move(pagina);
+        val r:int=self.pagina.refresh_host(self.loja.active_document(),self.sobre,self.foco,self.apertado,self.reduzir,0,0,65536);
         if(r!=0){self.codigo=ESTILO_INVALIDO;self.detalhe=r;self.aberta=false;return self.codigo;}
         return OK;
     }
@@ -216,7 +213,7 @@ public final class Aba{
         if(self.movimento!=null && self.movimento.holding()){self.movimento.drag(x,y);return false;}
         // Arrastando para selecionar texto: a ponta segue o ponteiro.
         if(self.selecionando){
-            val p:int=selecao::posicao(self.atual,x,y);if(p<0 || p==self.ponta){return false;}
+            val p:int=selecao::posicao(self.atual,x,y,self.metrica());if(p<0 || p==self.ponta){return false;}
             self.ponta=p;return true;
         }
         val no:doctree::NodeId=self.atual.node_at(self.loja.active_document(),x,y);
@@ -232,7 +229,7 @@ public final class Aba{
         if(baixo){no=self.atual.node_at(self.loja.active_document(),x,y);}
         let agarrou:bool=false;
         if(self.movimento!=null && self.movimento.is_open()){
-            if(baixo){own movimento:motionpage::Page=move(self.movimento);agarrou=movimento.grab(self.loja.active_document(),no,x,y);self.movimento=move(movimento);}
+            if(baixo){agarrou=self.movimento.grab(self.loja.active_document(),no,x,y);}
             else{self.movimento.release();}
         }
         // Texto: apertar fora de controles começa uma seleção (um clique só a desfaz).
@@ -240,7 +237,7 @@ public final class Aba{
         if(baixo){
             val t:int=self.tipo(no);val tinha:bool=self.ancora!=self.ponta;
             if(!agarrou && (t==OUTRO || t==NENHUM) && y>=0){
-                self.ancora=selecao::posicao(self.atual,x,y);self.ponta=self.ancora;self.selecionando=self.ancora>=0;
+                self.ancora=selecao::posicao(self.atual,x,y,self.metrica());self.ponta=self.ancora;self.selecionando=self.ancora>=0;
             }else{self.ancora= -1;self.ponta= -1;self.selecionando=false;}
             mudou_selecao=tinha;
         }else{self.selecionando=false;}
@@ -250,6 +247,10 @@ public final class Aba{
         if(self.estilizar()!=OK){return true;}
         self.refazer(new doctree::NodeId(),new doctree::NodeId(),0);return true;
     }
+    /// Fonte vetorial (true) ou bitmap: vale a partir do próximo layout.
+    fn usar_vetorial(borrow mut self,ligado:bool):void{self.vetorial=ligado;}
+    fn vetorial_ligado(borrow self):bool{return self.vetorial;}
+    fn metrica(borrow self):safe fn(borrow slice<byte>,int,int):int{if(self.vetorial){return pintor::medir_vetorial;}return pintor::medir;}
     /// Começo e fim da seleção de texto (iguais sem seleção).
     fn selecao_de(borrow self):int{if(self.ancora<self.ponta){return self.ancora;}return self.ponta;}
     fn selecao_ate(borrow self):int{if(self.ancora<self.ponta){return self.ponta;}return self.ancora;}
@@ -268,7 +269,7 @@ public final class Aba{
     fn refocar(borrow mut self):void{
         if(!self.aberta){return;}
         if(self.movimento!=null && self.movimento.is_open()){
-            own movimento:motionpage::Page=move(self.movimento);movimento.guard(self.loja.active_document(),self.foco);self.movimento=move(movimento);}
+            self.movimento.guard(self.loja.active_document(),self.foco);}
         if(self.estilizar()==OK){self.refazer(new doctree::NodeId(),new doctree::NodeId(),0);}
     }
     /// O que o nó é para a interação (LINK, BOTAO, MARCAR, FAIXA, CAMPO, OUTRO).
@@ -316,7 +317,7 @@ public final class Aba{
         if(t==MARCAR){self.refazer(alvo,new doctree::NodeId(),0);}
         else if(t==FAIXA){self.refazer(new doctree::NodeId(),alvo,self.posicao_em(alvo,x));}
         else if(t==CAMPO && self.campos.has(alvo)){
-            val ponto:int=self.atual.edit_point(self.campos,alvo,x,antes,pintor::medir);
+            val ponto:int=self.atual.edit_point(self.campos,alvo,x,antes,self.metrica());
             if(ponto>=0){self.campos.apply(alvo,new pageedit::Edit(9,ponto,false));}
         }
         return MUDOU;

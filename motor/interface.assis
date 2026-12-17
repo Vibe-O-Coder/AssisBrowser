@@ -107,7 +107,7 @@ public safe fn selo_rede(borrow mut tela:raster::Tela,p:tema::Paleta,seguro:bool
     if(seguro){rotulo=tela.texto(utf8("https"),px+10,y+15,14,p.destaque,tudo,true);}
     else{rotulo=tela.texto(utf8("http"),px+10,y+15,14,p.alerta,tudo,true);}
     if(bloqueados>0){
-        own n:binary::Buffer=new binary::Buffer();n.append(utf8("✕"));raster::decimal(n,raster::menor(bloqueados,999));
+        own n:binary::Buffer=new binary::Buffer();n.append(utf8("✕"));n.append_int(raster::menor(bloqueados,999));
         tela.texto(n.as_slice(),px+16+rotulo,y+15,14,p.alerta,tudo,true);
     }
 }

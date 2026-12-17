@@ -3,6 +3,7 @@ import "std/pageframe.assis";
 import "std/pageedit.assis";
 import "raster.assis";
 import "tema.assis";
+import "vetorial.assis";
 import "std/math.assis";
 
 // Pinta o quadro (pageframe::Frame) já diagramado numa raster::Tela.
@@ -18,6 +19,12 @@ public pure fn linha(tamanho:int):int{return tamanho+tamanho/4;}
 public safe fn medir(borrow conteudo:slice<byte>,tamanho:int,peso:int):int{
     val px:int=pageframe::pixels(tamanho);
     return (linha(px)<<32)+raster::caracteres(conteudo)*raster::avanco(px);
+}
+/// Métrica da fonte vetorial (Atkinson Hyperlegible): avanços proporcionais;
+/// peso >= 600 usa o negrito. Mesma altura de linha da fonte bitmap.
+public safe fn medir_vetorial(borrow conteudo:slice<byte>,tamanho:int,peso:int):int{
+    val px:int=pageframe::pixels(tamanho);
+    return (linha(px)<<32)+vetorial::largura(conteudo,px,pageframe::pixels(peso)>=600);
 }
 
 pure fn area(r:pageframe::Rect,dx:int,dy:int):raster::Area{return new raster::Area(r.x+dx,r.y+dy,r.width,r.height);}
@@ -74,6 +81,7 @@ safe fn camada(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco
     own preto:raster::Tela=try_new raster::Tela(largura,altura);own branco:raster::Tela=try_new raster::Tela(largura,altura);
     if(preto==null || branco==null || !preto.is_open() || !branco.is_open()){return 0;}
     preto.limpar(0x000000ff);branco.limpar(0xffffffff);
+    preto.usar_vetorial(tela.em_vetorial());branco.usar_vetorial(tela.em_vetorial());
     val inteira:raster::Area=new raster::Area(0,0,largura,altura);
     let comandos:int=faixa(frame,campos,foco,t,preto,-x0,-y0,inteira,i,fim,i);faixa(frame,campos,foco,t,branco,-x0,-y0,inteira,i,fim,i);
     val graus:f64=f64(v.rotate)/65536.0;val rad:f64=graus*PI/180.0;
@@ -125,7 +133,7 @@ safe fn caixa(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:
         if(b.kind==pageframe::PROGRESS || b.kind==pageframe::METER){comandos+=medidor(frame,i,b,t,tela,dx,dy,recorte);}
         if(b.kind==21){comandos+=controle(frame,i,b,t,tela,dx,dy,recorte);}
         if(pageframe::editable(b.kind)){comandos+=campo(frame,campos,foco,t,i,b,tela,dx,dy,recorte,tinta);}
-        val negrito:bool=pageframe::pixels(b.weight)>=600 || b.kind==8;
+        val negrito:bool=pageframe::pixels(b.weight)>=600 || (b.kind==8 && !tela.em_vetorial());
         val px:int=pageframe::pixels(b.text_size);
         val conteudo:raster::Area=raster::cortar(area(frame.content_clip(i),dx,dy),janela);
         if(len(frame.marker(i))>0){
@@ -179,8 +187,8 @@ safe fn campo(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:
     let deslocado:int=0;let cursor:int=0;
     if(focado){
         val s:pageedit::Selection=campos.selection(b.node);
-        cursor=medir(slice_of(valor,0,s.caret),b.text_size,b.weight)%4294967296;
-        val ancora:int=medir(slice_of(valor,0,s.anchor),b.text_size,b.weight)%4294967296;
+        cursor=tela.medir(slice_of(valor,0,s.caret),b.text_size,b.weight);
+        val ancora:int=tela.medir(slice_of(valor,0,s.anchor),b.text_size,b.weight);
         deslocado=raster::maior(0,cursor-e.width+1);
         if(ancora!=cursor){
             val de:int=raster::menor(ancora,cursor);

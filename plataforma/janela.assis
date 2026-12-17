@@ -234,7 +234,6 @@ platform("windows-x64"){
 extern("unused.so","kernel32.dll","GetModuleHandleW") fn w_module(nome:u64):u64;
 extern("unused.so","kernel32.dll","GetProcAddress") fn w_proc(modulo:u64,borrow nome:*byte):u64;
 extern("unused.so","kernel32.dll","GetModuleHandleW") fn w_module_nome(borrow nome:*byte):u64;
-extern("unused.so","kernel32.dll","lstrcpyW") fn w_copiar(borrow mut destino:*byte,borrow origem:*byte):u64;
 extern("unused.so","user32.dll","SetProcessDPIAware") fn w_dpi():i32;
 extern("unused.so","user32.dll","LoadCursorW") fn w_cursor(inst:u64,id:u64):u64;
 extern("unused.so","user32.dll","RegisterClassExW") fn w_register(borrow classe:*byte):u32;
@@ -295,10 +294,9 @@ safe fn nativo_abrir(largura:int,altura:int,borrow titulo:slice<byte>,borrow mut
         own classe:*byte=alloc<byte>(80);
         por32(classe,0,80);por32(classe,4,3);por64(classe,8,int(procedimento));por64(classe,24,int(inst));
         por64(classe,40,int(w_cursor(u64(0),u64(32512))));por64(classe,48,6);// COLOR_WINDOW+1
-        // lpszClassName é um ponteiro: lstrcpyW devolve o endereço do destino,
-        // que vive até o fim desta função (o registro copia o nome).
-        own copia:*byte=alloc<byte>(64);
-        por64(classe,64,int(w_copiar(copia,classe_nome)));
+        // lpszClassName é um ponteiro; o nome vive até o fim desta função (o registro copia).
+        let endereco:u64=u64(0);unsafe{endereco=address_of(classe_nome);}
+        por64(classe,64,int(endereco));
         if(int(w_register(classe))==0){return -6;}
         own r:*byte=alloc<byte>(16);por32(r,8,largura);por32(r,12,altura);
         w_adjust(r,u32(0x00cf0000),i32(0));
@@ -439,7 +437,7 @@ public final class Janela{
     fn init(borrow mut self,largura:int,altura:int,borrow titulo:slice<byte>):void{
         self.estado=alloc<int>(16);self.bruto=alloc<byte>(256);self.evento=alloc<int>(4);self.pixels=alloc<byte>(0);
         self.copiado=new binary::Buffer();
-        own e:*int=move(self.estado);self.codigo=nativo_abrir(largura,altura,titulo,e);self.estado=move(e);
+        self.codigo=nativo_abrir(largura,altura,titulo,self.estado);
     }
     fn is_open(borrow self):bool{return self.codigo==0 && self.estado[8]==1;}
     fn erro(borrow self):int{return self.codigo;}
@@ -451,14 +449,11 @@ public final class Janela{
     /// Espera até `ms` milissegundos (0..1000) por um evento; NADA se nenhum.
     fn esperar(borrow mut self,ms:int):Evento{
         if(!self.is_open()){return new Evento(FECHAR,0,0,0);}
-        own e:*int=move(self.estado);own b:*byte=move(self.bruto);own v:*int=move(self.evento);
-        val r:int=nativo_esperar(e,ms,b,v);
-        self.estado=move(e);self.bruto=move(b);self.evento=move(v);
+        val r:int=nativo_esperar(self.estado,ms,self.bruto,self.evento);
         if(r<0){self.codigo=r;return new Evento(FECHAR,0,0,0);}
         if(r==0){return new Evento(NADA,0,0,0);}
         if(self.evento[0]==PEDIDO){
-            own e2:*int=move(self.estado);own b2:*byte=move(self.bruto);own c2:binary::Buffer=move(self.copiado);
-            nativo_atender(e2,b2,c2.as_slice());self.estado=move(e2);self.bruto=move(b2);self.copiado=move(c2);
+            nativo_atender(self.estado,self.bruto,self.copiado.as_slice());
             return new Evento(NADA,0,0,0);
         }
         return new Evento(self.evento[0],self.evento[1],self.evento[2],self.evento[3]);
@@ -468,21 +463,19 @@ public final class Janela{
         if(!self.is_open()){return -2;}
         val n:int=tela.largura()*tela.altura()*4;
         if(len(self.pixels)!=n){self.pixels=alloc<byte>(n);}
-        own p:*byte=move(self.pixels);tela.bgrx(p);
-        own e:*int=move(self.estado);
-        val r:int=nativo_apresentar(e,p,tela.largura(),tela.altura());
-        self.estado=move(e);self.pixels=move(p);return r;
+        tela.bgrx(self.pixels);
+        return nativo_apresentar(self.estado,self.pixels,tela.largura(),tela.altura());
     }
     /// Copia `texto` (UTF-8) para a área de transferência do sistema. 0 se deu certo.
     fn copiar(borrow mut self,borrow texto:slice<byte>):int{
         if(!self.is_open()){return -2;}self.copiado.clear();self.copiado.append(texto);
-        own e:*int=move(self.estado);val r:int=nativo_copiar(e,texto);self.estado=move(e);return r;
+        return nativo_copiar(self.estado,texto);
     }
     /// Título da janela (UTF-8).
     fn titulo(borrow mut self,borrow texto:slice<byte>):void{
-        if(!self.is_open()){return;}own e:*int=move(self.estado);nativo_titulo(e,texto);self.estado=move(e);
+        if(!self.is_open()){return;}nativo_titulo(self.estado,texto);
     }
-    /// Feche sempre ao terminar. (Um drop automático impediria mover campos
-    /// dentro dos métodos: lacuna 7 em docs/LACUNAS-ASSISSCRIPT.md.)
-    fn fechar(borrow mut self):void{own e:*int=move(self.estado);nativo_fechar(e);self.estado=move(e);}
+    /// Fecha a janela agora; o drop fecha sozinho se ninguém chamar.
+    fn fechar(borrow mut self):void{nativo_fechar(self.estado);}
+    fn drop(borrow mut self):void{if(self.estado!=null){nativo_fechar(self.estado);}}
 }

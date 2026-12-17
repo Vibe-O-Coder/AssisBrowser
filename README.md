@@ -65,6 +65,11 @@ Arrastar o mouse sobre o texto seleciona; Ctrl+A seleciona a página inteira e
 Ctrl+C copia para a área de transferência do sistema (CLIPBOARD e PRIMARY no
 X11, texto Unicode no Windows).
 
+O texto da página usa a fonte vetorial Atkinson Hyperlegible (feita pelo Braille
+Institute para leitura fácil), com antisserrilhado e larguras proporcionais;
+`--fonte bitmap` volta à fonte bitmap 8x16 antiga. A moldura do navegador
+continua na fonte bitmap.
+
 Se houver `pagina.sscr` ao lado do `.htdl`, as molas do SansSCript animam a
 página (hover, foco e clique mudam o FluxStyle); `--reduzir-movimento` desliga
 a animação e leva tudo direto ao destino. Isso já é o padrão quando o sistema
@@ -149,6 +154,8 @@ teclado e o mouse falsos vêm de `tests/ferramentas/x11-entrada.assis`.
 | `plataforma/janela.assis` | janela nativa: Xlib (Linux) e user32/gdi32 (Windows) |
 | `motor/raster.assis` | rasterizador por software, PNG e PPM |
 | `motor/fonte.assis` | fonte bitmap 8x16 gerada por `tools/gerar-fonte.py` |
+| `motor/vetorial.assis` | leitor TrueType (cmap, glyf, hmtx) e rasterizador de contornos com cache |
+| `motor/fonte_dados.assis` | Atkinson Hyperlegible embutida, gerada por `tools/gerar-fonte-vetorial.py` de `fontes/` |
 | `motor/padrao.fs` | folha padrão do navegador (gera `motor/padrao.assis`) |
 | `std/` | motor de página trazido do AssisScript (layout, FluxStyle, leitura) |
 | `tools/` | construir, gerar fonte e folha padrão |
