@@ -42,6 +42,8 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q xvfb libx11-6 libxtst6
       - name: Testes do navegador
         run: python3 tests/test-navegador.py
+      - name: Busca pela barra (serviço local da WebAssis)
+        run: python3 tests/test-busca.py
       - name: Página inicial renderizada
         run: |
           export ASSIS_PATH=$PWD:$PWD/.htdl:$PWD/.fluxstyle:$PWD/.sanscript
@@ -77,3 +79,5 @@ jobs:
           name: assisbrowser-windows
       - name: Janela Win32
         run: python tests/test-janela-windows.py assisbrowser.exe
+      - name: Busca pela barra no Windows (Winsock em 127.0.0.1)
+        run: python tests/test-busca-windows.py assisbrowser.exe

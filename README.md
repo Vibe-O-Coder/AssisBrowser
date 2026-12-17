@@ -29,6 +29,29 @@ python3 tools/construir.py --windows                      # gera assisbrowser.ex
 ./assisbrowser --ajuda
 ```
 
+### Buscar pela barra
+
+Texto que não parece endereço (sem `/`, sem `.htdl`, sem esquema e que não é
+um arquivo existente) vira busca; `?` no começo força a busca. O mecanismo
+padrão é a [WebAssis](https://github.com/Vibe-O-Coder/WebAssis-Searchengine-),
+que busca neste computador:
+
+```sh
+webassis indexar ~/paginas && webassis servir ~/paginas    # deixe rodando
+./assisbrowser "pão de queijo" --webassis ~/paginas --janela
+```
+
+O navegador lê a porta e a chave em `~/paginas/.webassis/servico` e pede a
+página de resultados a `127.0.0.1` (a única conexão que ele sabe abrir; o
+endereço é fixo no código). A aba mostra `webassis:<consulta>`, que só existe
+no histórico da memória. Os links dos resultados abrem as páginas do corpus,
+e Enter na caixa de busca da página faz outra busca. Sem o serviço rodando,
+a aba explica como ligá-lo.
+
+`--busca google` ou `--busca duckduckgo` trocam o mecanismo de propósito; como
+a rede ainda está desligada, a aba diz que essa busca precisa de rede e nada é
+enviado. Não há troca silenciosa de um mecanismo pelo outro.
+
 Na janela: roda do mouse, setas, Page Up/Down, Espaço, Home e End rolam;
 Ctrl+roda, Ctrl++ e Ctrl+- mudam o zoom (degraus do Firefox), Ctrl+0 volta a
 100%; F5, Ctrl+R ou ↻ recarregam. Clicar num link abre a página local na mesma
@@ -54,7 +77,8 @@ corpos caem, se empilham e podem ser arrastados e arremessados com o mouse
 
 A folha de estilo é `--estilo arquivo.fs` ou, se omitida, o `.fs` com o mesmo
 nome ao lado do `.htdl`. Endereços de rede (`https://...`) são recusados nesta
-versão, sem nenhuma conexão; `file://` e caminhos locais abrem.
+versão, sem nenhuma conexão; `file://`, caminhos locais e a busca da WebAssis
+em `127.0.0.1` abrem.
 
 O motor de página (`std/page*`, `frame*`, `viewer`, `reader`, `window`)
 mora em `std/` deste repositório. HTDL, FluxStyle e SansSCript vêm dos
@@ -76,6 +100,7 @@ por propriedade, sem cascata.
 
 ```sh
 python3 tests/test-navegador.py          # ponta a ponta, janela no Xvfb, unidades
+python3 tests/test-busca.py              # busca pela barra com um serviço WebAssis falso
 assis test tests/teste-raster.assis      # unidades do rasterizador
 assis test tests/teste-controle.assis    # unidades de teclado, roda e zoom
 python tests/test-janela-windows.py assisbrowser.exe   # janela Win32 (no Windows)
@@ -95,6 +120,8 @@ teclado e o mouse falsos vêm de `tests/ferramentas/x11-entrada.assis`.
 | `motor/aba.assis` | uma aba: carrega HTDL + FluxStyle, diagrama, recusa rede |
 | `motor/pintor.assis` | pinta o quadro diagramado; métrica de texto do layout |
 | `motor/interface.assis` | moldura do navegador (abas, endereço, selo de privacidade) |
+| `motor/busca.assis` | texto da barra -> busca; WebAssis local, Google e DuckDuckGo |
+| `plataforma/local.assis` | conexão só para 127.0.0.1 (o serviço da WebAssis) |
 | `motor/navegacao.assis` | endereços relativos, histórico, edição da barra (testável sem tela) |
 | `motor/controle.assis` | o que teclas, roda e cliques fazem (testável sem tela) |
 | `plataforma/janela.assis` | janela nativa: Xlib (Linux) e user32/gdi32 (Windows) |

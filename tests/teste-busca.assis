@@ -1,0 +1,59 @@
+// Testes da busca pela barra de endereço: assis test tests/teste-busca.assis
+import "../motor/busca.assis";
+
+safe fn destino_de(borrow texto:slice<byte>,mecanismo:int,borrow esperado:slice<byte>):void{
+    own saida:binary::Buffer=new binary::Buffer();
+    busca::destino(texto,mecanismo,saida);
+    if(!str::equals(saida.as_slice(),esperado)){print("destino:",saida.as_slice());}
+    assert(str::equals(saida.as_slice(),esperado));
+}
+
+safe fn test_enderecos_continuam_enderecos():void{
+    assert(busca::parece_endereco(utf8("exemplos/inicio.htdl")));
+    assert(busca::parece_endereco(utf8("nao-existe.htdl")));
+    assert(busca::parece_endereco(utf8("/tmp/a")));
+    assert(busca::parece_endereco(utf8("./a")));
+    assert(busca::parece_endereco(utf8("../a")));
+    assert(busca::parece_endereco(utf8("~/pagina")));
+    assert(busca::parece_endereco(utf8("file:///tmp/a.htdl")));
+    assert(busca::parece_endereco(utf8("https://example.com/")));
+    assert(busca::parece_endereco(utf8("C:\\paginas\\a.htdl")));
+    assert(busca::parece_endereco(utf8("pasta/sem-extensao")));
+    assert(busca::parece_endereco(utf8("webassis:café")));
+    assert(busca::parece_endereco(utf8("README.md")));   // arquivo que existe
+}
+safe fn test_texto_vira_busca():void{
+    assert(!busca::parece_endereco(utf8("pão de queijo")));
+    assert(!busca::parece_endereco(utf8("navegador")));
+    assert(!busca::parece_endereco(utf8("?exemplos/inicio.htdl")));
+    assert(!busca::parece_endereco(utf8("o que é a/b")));
+    assert(!busca::parece_endereco(utf8("")));
+}
+safe fn test_destino_por_mecanismo():void{
+    destino_de(utf8("pão de queijo"),busca::WEBASSIS,utf8("webassis:pão de queijo"));
+    destino_de(utf8("  navegador  "),busca::WEBASSIS,utf8("webassis:navegador"));
+    destino_de(utf8("? exemplos/inicio.htdl"),busca::WEBASSIS,utf8("webassis:exemplos/inicio.htdl"));
+    destino_de(utf8("exemplos/inicio.htdl"),busca::GOOGLE,utf8("exemplos/inicio.htdl"));
+    destino_de(utf8("pão de queijo"),busca::GOOGLE,utf8("https://www.google.com/search?q=p%C3%A3o+de+queijo"));
+    destino_de(utf8("a&b=c"),busca::DUCKDUCKGO,utf8("https://duckduckgo.com/?q=a%26b%3Dc"));
+    destino_de(utf8("?"),busca::WEBASSIS,utf8("?"));
+}
+safe fn test_reconhece_enderecos_de_busca():void{
+    assert(busca::da_webassis(utf8("webassis:x")));
+    assert(str::equals(busca::consulta(utf8("webassis:pão")),utf8("pão")));
+    assert(!busca::da_webassis(utf8("exemplos/webassis:x")));
+    assert(busca::de_rede(utf8("https://www.google.com/search?q=x"))==busca::GOOGLE);
+    assert(busca::de_rede(utf8("https://duckduckgo.com/?q=x"))==busca::DUCKDUCKGO);
+    assert(busca::de_rede(utf8("https://example.com/"))==0);
+    assert(busca::por_nome(utf8("ddg"))==busca::DUCKDUCKGO);
+    assert(busca::por_nome(utf8("bing"))==0);
+}
+safe fn test_base_dos_links():void{
+    own b:busca::Busca=new busca::Busca(utf8("/tmp/corpus/"),0);
+    assert(b.mecanismo()==busca::WEBASSIS);
+    own saida:binary::Buffer=new binary::Buffer();
+    b.base(utf8("webassis:pão"),saida);
+    assert(str::equals(saida.as_slice(),utf8("/tmp/corpus/.webassis/busca.htdl")));
+    b.base(utf8("exemplos/a.htdl"),saida);
+    assert(str::equals(saida.as_slice(),utf8("exemplos/a.htdl")));
+}

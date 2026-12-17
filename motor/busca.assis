@@ -1,0 +1,188 @@
+namespace busca;
+import "std/binary.assis";
+import "std/str.assis";
+import "std/fs.assis";
+import "motor/aba.assis";
+import "plataforma/local.assis";
+
+// Busca pela barra de endereço. Texto que não parece endereço vira busca no
+// mecanismo escolhido:
+//  - WebAssis (padrão): busca neste computador, no serviço local da WebAssis
+//    (`webassis servir <pasta>`), sem nenhuma conexão para fora. O endereço
+//    da aba fica "webassis:<consulta>" e só existe na memória (histórico).
+//  - Google e DuckDuckGo: só quando escolhidos (--busca). Viram o endereço
+//    https de busca deles, que esta versão recusa sem enviar nada porque a
+//    rede está desligada. Não há troca silenciosa de mecanismo.
+
+public const WEBASSIS:int=1;
+public const GOOGLE:int=2;
+public const DUCKDUCKGO:int=3;
+
+// Erros da aba que vêm da busca (os de aba.assis vão até 23).
+public const SEM_PASTA:int=50;          // --webassis não foi dado
+public const DESLIGADA:int=51;          // serviço não está rodando
+public const RECUSOU:int=52;            // serviço respondeu erro (detalhe = status HTTP)
+public const RESPOSTA_INVALIDA:int=53;  // resposta que não é HTTP/HTDL esperado
+
+public const LIMITE_RESPOSTA:int=4194304;
+const PRAZO_MS:int=5000;
+
+/// Mecanismo pelo nome dado em --busca (0 se desconhecido).
+public safe fn por_nome(borrow nome:slice<byte>):int{
+    if(str::equals(nome,utf8("webassis"))){return WEBASSIS;}
+    if(str::equals(nome,utf8("google"))){return GOOGLE;}
+    if(str::equals(nome,utf8("duckduckgo")) || str::equals(nome,utf8("ddg"))){return DUCKDUCKGO;}
+    return 0;
+}
+
+/// O endereço é uma busca da WebAssis ("webassis:<consulta>")?
+public safe fn da_webassis(borrow endereco:slice<byte>):bool{return str::starts_with(endereco,utf8("webassis:"));}
+public safe fn consulta(borrow endereco:slice<byte>):borrow(endereco) slice<byte>{
+    if(!da_webassis(endereco)){return slice_of(endereco,0,0);}
+    return slice_of(endereco,9,len(endereco)-9);
+}
+/// Endereço de busca de um mecanismo de rede (GOOGLE, DUCKDUCKGO) ou 0.
+public safe fn de_rede(borrow endereco:slice<byte>):int{
+    if(str::starts_with(endereco,utf8("https://www.google.com/search?q="))){return GOOGLE;}
+    if(str::starts_with(endereco,utf8("https://duckduckgo.com/?q="))){return DUCKDUCKGO;}
+    return 0;
+}
+
+/// Parece endereço (e não busca)? Esquema, caminho, arquivo .htdl ou arquivo
+/// que existe. Começar com "?" força busca.
+public safe fn parece_endereco(borrow texto:slice<byte>):bool{
+    if(len(texto)==0 || texto[0]=='?'){return false;}
+    if(da_webassis(texto) || str::starts_with(texto,utf8("file:"))){return true;}
+    let espaco:bool=false;let barra:bool=false;
+    for(let i:int=0;i<len(texto);i++){
+        val c:byte=texto[i];
+        if(c==' '){espaco=true;}
+        if(c=='/' || c==92){barra=true;}
+        if(c==':' && i+2<len(texto) && texto[i+1]=='/' && texto[i+2]=='/' && !espaco){return true;}
+    }
+    if(texto[0]=='/' || texto[0]=='.' || texto[0]=='~'){return true;}
+    if(str::ends_with(texto,utf8(".htdl"))){return true;}
+    if(len(texto)>2 && texto[1]==':' && (texto[2]=='/' || texto[2]==92)){return true;}   // C:\ ou C:/
+    if(!espaco && barra){return true;}
+    return !espaco && fs::exists(texto);
+}
+
+/// Codifica para URL: letras, dígitos e -._~ ficam; espaço vira +; o resto, %XX.
+public safe fn codificar(borrow texto:slice<byte>,borrow mut saida:binary::Buffer):void{
+    borrow hex:slice<byte>=utf8("0123456789ABCDEF");
+    for(let i:int=0;i<len(texto);i++){
+        val c:int=int(texto[i]);
+        if((c>=48 && c<=57) || (c>=65 && c<=90) || (c>=97 && c<=122) || c==45 || c==46 || c==95 || c==126){saida.push(byte(c));}
+        else if(c==32){saida.push(byte('+'));}
+        else{saida.push(byte('%'));saida.push(hex[c>>4]);saida.push(hex[c&15]);}
+    }
+}
+
+/// O que a aba abre quando o usuário digita `texto` na barra e tecla Enter.
+public safe fn destino(borrow texto:slice<byte>,mecanismo:int,borrow mut saida:binary::Buffer):void{
+    saida.clear();
+    if(parece_endereco(texto)){saida.append(texto);return;}
+    let a:int=0;let b:int=len(texto);
+    if(b>0 && texto[0]=='?'){a=1;}
+    while(a<b && texto[a]==' '){a++;}
+    while(b>a && texto[b-1]==' '){b--;}
+    borrow q:slice<byte>=slice_of(texto,a,b-a);
+    if(len(q)==0){saida.append(texto);return;}
+    if(mecanismo==GOOGLE){saida.append(utf8("https://www.google.com/search?q="));codificar(q,saida);return;}
+    if(mecanismo==DUCKDUCKGO){saida.append(utf8("https://duckduckgo.com/?q="));codificar(q,saida);return;}
+    saida.append(utf8("webassis:"));saida.append(q);
+}
+
+safe fn numero(borrow texto:slice<byte>):int{
+    if(len(texto)==0 || len(texto)>9){return -1;}
+    let n:int=0;
+    for(let i:int=0;i<len(texto);i++){val d:int=int(texto[i])-48;if(d<0 || d>9){return -1;}n=n*10+d;}
+    return n;
+}
+
+/// Mecanismo escolhido e onde está o corpus da WebAssis (--webassis <pasta>).
+public final class Busca{
+    private own pasta:binary::Buffer;
+    private let qual:int;
+    private let status_http:int;
+    fn init(borrow mut self,borrow pasta:slice<byte>,mecanismo:int):void{
+        self.pasta=new binary::Buffer();self.pasta.append(pasta);
+        while(self.pasta.size()>1 && (self.pasta.get(self.pasta.size()-1)=='/' || self.pasta.get(self.pasta.size()-1)==92)){self.pasta.truncate(self.pasta.size()-1);}
+        self.qual=mecanismo;if(self.qual==0){self.qual=WEBASSIS;}
+    }
+    fn mecanismo(borrow self):int{return self.qual;}
+    /// Status HTTP do último erro RECUSOU.
+    fn status(borrow self):int{return self.status_http;}
+
+    /// Base para resolver links da página aberta em `endereco`: numa busca da
+    /// WebAssis, a pasta .webassis do corpus (os links vêm como "../caminho").
+    fn base(borrow self,borrow endereco:slice<byte>,borrow mut saida:binary::Buffer):void{
+        saida.clear();
+        if(!da_webassis(endereco)){saida.append(endereco);return;}
+        saida.append(self.pasta.as_slice());saida.append(utf8("/.webassis/busca.htdl"));
+    }
+
+    /// GET em 127.0.0.1 com a chave do arquivo .webassis/servico. Põe o corpo
+    /// em `corpo` e devolve 0 ou um erro de busca.
+    private fn pedir(borrow mut self,borrow caminho:slice<byte>,borrow mut corpo:binary::Buffer):int{
+        corpo.clear();
+        if(self.pasta.size()==0){return SEM_PASTA;}
+        own arquivo:binary::Buffer=new binary::Buffer();arquivo.append(self.pasta.as_slice());arquivo.append(utf8("/.webassis/servico"));
+        own conteudo:binary::Buffer=new binary::Buffer();
+        if(!fs::is_file(arquivo.as_slice()) || !fs::read_binary(arquivo.as_slice(),conteudo)){return DESLIGADA;}
+        // "webassis-servico 1", porta, chave (64 hex), uma por linha.
+        borrow c:slice<byte>=conteudo.as_slice();
+        let l1:int=0;while(l1<len(c) && c[l1]!=10){l1++;}
+        let l2:int=l1+1;while(l2<len(c) && c[l2]!=10){l2++;}
+        let l3:int=l2+1;while(l3<len(c) && c[l3]!=10){l3++;}
+        if(l3>len(c) || l2>=len(c) || !str::equals(slice_of(c,0,l1),utf8("webassis-servico 1"))){return RESPOSTA_INVALIDA;}
+        val porta:int=numero(slice_of(c,l1+1,l2-l1-1));
+        borrow chave:slice<byte>=slice_of(c,l2+1,l3-l2-1);
+        if(porta<1 || porta>65535 || len(chave)!=64){return RESPOSTA_INVALIDA;}
+        own pedido:binary::Buffer=new binary::Buffer();
+        pedido.append(utf8("GET "));pedido.append(caminho);pedido.append(utf8(" HTTP/1.1\r\nHost: 127.0.0.1:"));pedido.append_int(porta);
+        pedido.append(utf8("\r\nX-WebAssis-Key: "));pedido.append(chave);pedido.append(utf8("\r\nConnection: close\r\n\r\n"));
+        own resposta:binary::Buffer=new binary::Buffer();
+        val r:int=conexao::pedir(porta,pedido.as_slice(),resposta,LIMITE_RESPOSTA,PRAZO_MS);
+        if(r==conexao::RECUSADA){return DESLIGADA;}
+        if(r!=conexao::OK){return RESPOSTA_INVALIDA;}
+        // Status e Content-Length; o corpo tem de ter exatamente esse tamanho.
+        borrow h:slice<byte>=resposta.as_slice();
+        if(len(h)<12 || !str::starts_with(h,utf8("HTTP/1.1 "))){return RESPOSTA_INVALIDA;}
+        val status:int=numero(slice_of(h,9,3));
+        let fim:int= -1;
+        for(let i:int=0;i+3<len(h);i++){if(h[i]==13 && h[i+1]==10 && h[i+2]==13 && h[i+3]==10){fim=i+4;break;}}
+        if(fim<0 || status<0){return RESPOSTA_INVALIDA;}
+        if(status!=200){self.status_http=status;return RECUSOU;}
+        let tamanho:int= -1;
+        let i:int=0;
+        while(i<fim){
+            let f:int=i;while(f<fim && h[f]!=13){f++;}
+            borrow linha:slice<byte>=slice_of(h,i,f-i);
+            if(len(linha)>16 && str::starts_with(linha,utf8("Content-Length: "))){tamanho=numero(slice_of(linha,16,len(linha)-16));}
+            i=f+2;
+        }
+        if(tamanho!=len(h)-fim){return RESPOSTA_INVALIDA;}
+        corpo.append(slice_of(h,fim,tamanho));
+        return aba::OK;
+    }
+
+    /// Abre a busca `q` da WebAssis na aba: página e folha vêm do serviço local.
+    fn abrir(borrow mut self,borrow mut guia:aba::Aba,borrow endereco:slice<byte>,largura:int,altura:int,rolagem:int,escala:int):int{
+        borrow q:slice<byte>=consulta(endereco);
+        own caminho:binary::Buffer=new binary::Buffer();caminho.append(utf8("/v1/busca?q="));codificar(q,caminho);
+        own pagina:binary::Buffer=new binary::Buffer();
+        val r:int=self.pedir(caminho.as_slice(),pagina);
+        if(r!=aba::OK){return guia.falhar(endereco,r,self.status_http);}
+        own folha:binary::Buffer=new binary::Buffer();
+        val f:int=self.pedir(utf8("/v1/folha.fs"),folha);
+        if(f!=aba::OK){return guia.falhar(endereco,f,self.status_http);}
+        return guia.abrir_fonte(endereco,pagina.as_slice(),folha.as_slice(),largura,altura,rolagem,escala);
+    }
+}
+
+/// Abre `endereco` na aba: busca da WebAssis pelo serviço local, o resto como arquivo.
+public safe fn abrir(borrow mut b:Busca,borrow mut guia:aba::Aba,borrow endereco:slice<byte>,borrow estilo:slice<byte>,largura:int,altura:int,rolagem:int,escala:int):int{
+    if(da_webassis(endereco)){return b.abrir(guia,endereco,largura,altura,rolagem,escala);}
+    return guia.abrir(endereco,estilo,largura,altura,rolagem,escala);
+}

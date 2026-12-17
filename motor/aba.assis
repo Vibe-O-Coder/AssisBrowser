@@ -96,17 +96,34 @@ public final class Aba{
             own vizinho:binary::Buffer=new binary::Buffer();estilo_vizinho(arquivo,vizinho);
             if(fs::is_file(vizinho.as_slice()) && fs::read_text(vizinho.as_slice(),regras)){self.estilo_usado.append(vizinho.as_slice());}
         }
+        return self.montar(arquivo,fonte.as_slice(),regras.as_slice(),largura,altura,rolagem,escala);
+    }
+    /// Abre uma página que chega pela memória (resultados da WebAssis pelo
+    /// serviço local): `fonte` é o HTDL e `regras` a folha. Sem arquivo, não
+    /// há SansSCript vizinho. `endereco` é o que a barra mostra.
+    fn abrir_fonte(borrow mut self,borrow endereco:slice<byte>,borrow fonte:slice<byte>,borrow regras:slice<byte>,largura:int,altura:int,rolagem:int,escala:int):int{
+        self.aberta=false;self.detalhe=0;self.url.clear();self.url.append(endereco);self.estilo_usado.clear();
+        return self.montar(utf8(""),fonte,regras,largura,altura,rolagem,escala);
+    }
+    /// Marca a aba com um erro que aconteceu antes de ter página (busca sem serviço).
+    fn falhar(borrow mut self,borrow endereco:slice<byte>,codigo:int,detalhe:int):int{
+        self.aberta=false;self.url.clear();self.url.append(endereco);self.estilo_usado.clear();
+        self.codigo=codigo;self.detalhe=detalhe;return codigo;
+    }
+    /// Monta a página a partir do HTDL e da folha já lidos. `arquivo` é o
+    /// caminho do documento (para achar o SansSCript vizinho) ou vazio.
+    private fn montar(borrow mut self,borrow arquivo:slice<byte>,borrow fonte:slice<byte>,borrow regras:slice<byte>,largura:int,altura:int,rolagem:int,escala:int):int{
         // O AssisScript ainda não separa empréstimos por campo, então o motor
         // trabalha em variáveis locais e só depois passa a pertencer à aba.
         own loja:documents::Store=try_new documents::Store(LIMITE_BYTES,LIMITE_NOS,100);
-        own pagina:flowpage::Page=try_new flowpage::Page(regras.as_slice(),256,256,LIMITE_BYTES);
+        own pagina:flowpage::Page=try_new flowpage::Page(regras,256,256,LIMITE_BYTES);
         own entradas:fluxstyle::Inputs=try_new fluxstyle::Inputs(256);
         if(loja==null || pagina==null || entradas==null){self.codigo=SEM_MEMORIA;return self.codigo;}
         if(!pagina.is_open()){self.codigo=ESTILO_INVALIDO;self.detalhe=pagina.diagnostic().code;return self.codigo;}
         // A folha padrão do navegador entra antes de avaliar a do autor.
         val padrao_codigo:int=padrao::aplicar(pagina);
         if(padrao_codigo!=0){self.codigo=ESTILO_INVALIDO;self.detalhe=padrao_codigo;return self.codigo;}
-        val diagnostico:htdl::Diagnostic=htdl::load_catalog(loja,1,fonte.as_slice());
+        val diagnostico:htdl::Diagnostic=htdl::load_catalog(loja,1,fonte);
         if(diagnostico.code!=0){self.codigo=HTDL_INVALIDO;self.detalhe=diagnostico.code;return self.codigo;}
         self.sobre=new doctree::NodeId();self.apertado=new doctree::NodeId();self.foco=new doctree::NodeId();self.decorrido=0;
         self.ancora= -1;self.ponta= -1;self.selecionando=false;
@@ -115,7 +132,7 @@ public final class Aba{
         // SansSCript ao lado da página: molas (0.2) sobre os destinos do FluxStyle.
         if(self.movimento!=null){self.movimento.close();}
         own vizinho_ssc:binary::Buffer=new binary::Buffer();movimento_vizinho(arquivo,vizinho_ssc);
-        if(fs::is_file(vizinho_ssc.as_slice())){
+        if(len(arquivo)>0 && fs::is_file(vizinho_ssc.as_slice())){
             own fisica:unicode::String=new unicode::String();
             if(!fs::read_text(vizinho_ssc.as_slice(),fisica)){self.codigo=ARQUIVO_AUSENTE;return self.codigo;}
             own movimento:motionpage::Page=try_new motionpage::Page(fisica.as_slice(),LIMITE_BYTES);
@@ -360,6 +377,11 @@ public final class Aba{
     fn link_do_foco(borrow self,borrow mut href:binary::Buffer):bool{
         href.clear();if(!self.aberta || self.tipo(self.foco)!=LINK){return false;}
         return self.copiar_href(self.foco,href);
+    }
+    /// Texto do campo em foco (vazio se o foco não está num campo de texto).
+    fn texto_do_foco(borrow self):borrow(self) slice<byte>{
+        if(!self.aberta || doctree::absent(self.foco) || self.tipo(self.foco)!=CAMPO || !self.campos.has(self.foco)){return self.url.range(0,0);}
+        return self.campos.value(self.foco);
     }
     private fn copiar_href(borrow self,no:doctree::NodeId,borrow mut href:binary::Buffer):bool{
         borrow arvore:doctree::Tree=self.loja.active_document().nodes();
