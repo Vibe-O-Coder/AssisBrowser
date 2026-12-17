@@ -1,0 +1,350 @@
+namespace dbus;
+// Cliente D-Bus mínimo, escrito em AssisScript, para o AT-SPI (acessibilidade
+// no Linux). Fala o protocolo direto num socket Unix: autenticação EXTERNAL,
+// mensagens little-endian, sem descritores de arquivo. Não usa libdbus, então
+// o executável continua sem dependências novas.
+//
+// Só o que o AT-SPI precisa: chamar métodos, responder a chamadas, emitir
+// sinais e ler tipos simples (y b i u s o g, arrays, structs e variantes).
+import "std/binary.assis";
+import "std/io.assis";
+import "std/unicode.assis";
+
+// Tipos de mensagem.
+public const CHAMADA:int=1;public const RETORNO:int=2;public const ERRO:int=3;public const SINAL:int=4;
+// Flags.
+public const SEM_RESPOSTA:int=1;
+
+/// Escreve um u32 little-endian na posição `p` (já existente) de `b`.
+safe fn por_u32(borrow mut b:binary::Buffer,p:int,v:int):void{
+    for(let k:int=0;k<4;k++){b.set(p+k,byte((v>>(8*k))&255));}
+}
+/// Lê um u32 little-endian.
+public safe fn u32_em(borrow d:slice<byte>,p:int):int{
+    if(p<0 || p+4>len(d)){return 0;}
+    return int(d[p])|(int(d[p+1])<<8)|(int(d[p+2])<<16)|(int(d[p+3])<<24);
+}
+
+/// Monta o corpo (ou o cabeçalho) de uma mensagem com o alinhamento do D-Bus.
+/// O corpo começa em posição múltipla de 8 da mensagem, então alinhar dentro
+/// deste buffer é o mesmo que alinhar na mensagem.
+public final class Escrita{
+    private own b:binary::Buffer;private own pilha:*int;private let topo:int;
+    fn init(borrow mut self):void{self.b=new binary::Buffer();self.pilha=alloc<int>(64);self.topo=0;}
+    fn limpar(borrow mut self):void{self.b.clear();self.topo=0;}
+    fn dados(borrow self):borrow(self) slice<byte>{return self.b.as_slice();}
+    fn tamanho(borrow self):int{return self.b.size();}
+    fn alinhar(borrow mut self,n:int):void{while(self.b.size()%n!=0){self.b.push(byte(0));}}
+    fn byte_(borrow mut self,v:int):void{self.b.push(byte(v&255));}
+    fn u32_(borrow mut self,v:int):void{self.alinhar(4);self.b.push_u32_le(v&0xffffffff);}
+    fn i32_(borrow mut self,v:int):void{self.u32_(v&0xffffffff);}
+    fn i16_(borrow mut self,v:int):void{self.alinhar(2);self.b.push_u16_le(v&0xffff);}
+    fn u64_(borrow mut self,v:u64):void{self.alinhar(8);self.b.push_u64_le(v);}
+    fn booleano(borrow mut self,v:bool):void{if(v){self.u32_(1);}else{self.u32_(0);}}
+    fn texto(borrow mut self,borrow s:slice<byte>):void{self.u32_(len(s));self.b.append(s);self.b.push(byte(0));}
+    fn caminho(borrow mut self,borrow s:slice<byte>):void{self.texto(s);}
+    fn assinatura(borrow mut self,borrow s:slice<byte>):void{self.b.push(byte(len(s)));self.b.append(s);self.b.push(byte(0));}
+    /// Abre um array cujos elementos se alinham em `alinhamento` (8 para structs e dict entries).
+    fn abrir_array(borrow mut self,alinhamento:int):void{
+        self.u32_(0);val p:int=self.b.size()-4;self.alinhar(alinhamento);
+        assert(self.topo+2<=64);self.pilha[self.topo]=p;self.pilha[self.topo+1]=self.b.size();self.topo+=2;
+    }
+    fn fechar_array(borrow mut self):void{
+        assert(self.topo>=2);self.topo-=2;
+        val p:int=self.pilha[self.topo];val inicio:int=self.pilha[self.topo+1];
+        val n:int=self.b.size()-inicio;por_u32(self.b,p,n);
+    }
+    fn abrir_struct(borrow mut self):void{self.alinhar(8);}
+    /// Uma variante: a assinatura do valor; quem chama escreve o valor em seguida.
+    fn variante(borrow mut self,borrow sig:slice<byte>):void{self.assinatura(sig);}
+}
+
+/// Monta uma mensagem completa em `saida`. Campos vazios ficam de fora;
+/// `resposta_a` < 0 também.
+public safe fn mensagem(borrow mut saida:binary::Buffer,tipo:int,flags:int,serial:int,borrow caminho:slice<byte>,borrow interface:slice<byte>,
+        borrow membro:slice<byte>,borrow destino:slice<byte>,borrow erro:slice<byte>,resposta_a:int,borrow sig:slice<byte>,borrow corpo:slice<byte>):void{
+    own h:Escrita=new Escrita();
+    h.byte_('l');h.byte_(tipo);h.byte_(flags);h.byte_(1);h.u32_(len(corpo));h.u32_(serial);
+    h.abrir_array(8);
+    if(len(caminho)>0){h.abrir_struct();h.byte_(1);h.variante("o");h.caminho(caminho);}
+    if(len(interface)>0){h.abrir_struct();h.byte_(2);h.variante("s");h.texto(interface);}
+    if(len(membro)>0){h.abrir_struct();h.byte_(3);h.variante("s");h.texto(membro);}
+    if(len(erro)>0){h.abrir_struct();h.byte_(4);h.variante("s");h.texto(erro);}
+    if(resposta_a>=0){h.abrir_struct();h.byte_(5);h.variante("u");h.u32_(resposta_a);}
+    if(len(destino)>0){h.abrir_struct();h.byte_(6);h.variante("s");h.texto(destino);}
+    if(len(sig)>0){h.abrir_struct();h.byte_(8);h.variante("g");h.assinatura(sig);}
+    h.fechar_array();h.alinhar(8);
+    saida.clear();saida.append(h.dados());saida.append(corpo);
+}
+
+/// Leitura de uma mensagem recebida. As posições contam do começo da mensagem,
+/// então o alinhamento sai certo.
+public final class Leitura{
+    private own d:binary::Buffer;private let pos:int;private let ok:bool;
+    fn init(borrow mut self):void{self.d=new binary::Buffer();self.ok=true;}
+    /// Começa a ler `mensagem` a partir de `inicio` (início do corpo).
+    fn comecar(borrow mut self,borrow mensagem:slice<byte>,inicio:int):void{self.d.clear();self.d.append(mensagem);self.pos=inicio;self.ok=true;}
+    fn valida(borrow self):bool{return self.ok;}
+    fn posicao(borrow self):int{return self.pos;}
+    fn alinhar(borrow mut self,n:int):void{while(self.pos%n!=0){self.pos++;}if(self.pos>self.d.size()){self.ok=false;}}
+    fn byte_(borrow mut self):int{if(self.pos+1>self.d.size()){self.ok=false;return 0;}val v:int=int(self.d.get(self.pos));self.pos++;return v;}
+    fn u32_(borrow mut self):int{self.alinhar(4);if(self.pos+4>self.d.size()){self.ok=false;return 0;}val v:int=u32_em(self.d.as_slice(),self.pos);self.pos+=4;return v;}
+    fn i32_(borrow mut self):int{val v:int=self.u32_();if(v>=0x80000000){return v-0x100000000;}return v;}
+    /// Texto (s ou o): devolve (início, tamanho) em `posicao_texto` e `tamanho_texto`.
+    fn texto(borrow mut self):borrow(self) slice<byte>{
+        val n:int=self.u32_();if(!self.ok || n<0 || self.pos+n+1>self.d.size()){self.ok=false;return slice_of(self.d.as_slice(),0,0);}
+        val inicio:int=self.pos;self.pos+=n+1;return slice_of(self.d.as_slice(),inicio,n);
+    }
+    fn assinatura(borrow mut self):borrow(self) slice<byte>{
+        val n:int=self.byte_();if(!self.ok || self.pos+n+1>self.d.size()){self.ok=false;return slice_of(self.d.as_slice(),0,0);}
+        val inicio:int=self.pos;self.pos+=n+1;return slice_of(self.d.as_slice(),inicio,n);
+    }
+}
+
+/// Cabeçalho de uma mensagem recebida: posições (início, tamanho) dos textos
+/// dentro da própria mensagem.
+public value struct Cabecalho{
+    let tipo:int;let flags:int;let serial:int;let resposta_a:int;let corpo:int;let tamanho_corpo:int;
+    let caminho:int;let caminho_n:int;let interface:int;let interface_n:int;let membro:int;let membro_n:int;
+    let remetente:int;let remetente_n:int;let sig:int;let sig_n:int;let erro:int;let erro_n:int;
+}
+
+/// Tamanho total da mensagem no começo de `d`, ou 0 se ainda não chegou inteira
+/// (-1 se for inválida).
+public safe fn tamanho_mensagem(borrow d:slice<byte>):int{
+    if(len(d)<16){return 0;}
+    if(d[0]!='l' || d[3]!=1){return -1;}
+    val corpo:int=u32_em(d,4);val campos:int=u32_em(d,12);
+    if(corpo>134217728 || campos>67108864){return -1;}
+    let cab:int=16+campos;while(cab%8!=0){cab++;}
+    val total:int=cab+corpo;if(len(d)<total){return 0;}return total;
+}
+
+/// Lê o cabeçalho de uma mensagem inteira.
+public safe fn cabecalho(borrow d:slice<byte>):Cabecalho{
+    let tipo:int=int(d[1]);let flags:int=int(d[2]);val corpo_n:int=u32_em(d,4);val serial:int=u32_em(d,8);
+    val campos:int=u32_em(d,12);
+    let resposta:int= -1;let cam:int=0;let cam_n:int=0;let itf:int=0;let itf_n:int=0;let mem:int=0;let mem_n:int=0;
+    let rem:int=0;let rem_n:int=0;let sig:int=0;let sig_n:int=0;let err:int=0;let err_n:int=0;
+    let p:int=16;val fim:int=16+campos;
+    while(p<fim){
+        while(p%8!=0){p++;}if(p+4>fim){break;}
+        val codigo:int=int(d[p]);val sl:int=int(d[p+1]);
+        if(p+2+sl+1>fim){break;}
+        val tipo_v:int=int(d[p+2]);p=p+3+sl;
+        if(tipo_v=='s' || tipo_v=='o'){
+            while(p%4!=0){p++;}val n:int=u32_em(d,p);p+=4;
+            if(codigo==1){cam=p;cam_n=n;}if(codigo==2){itf=p;itf_n=n;}if(codigo==3){mem=p;mem_n=n;}
+            if(codigo==4){err=p;err_n=n;}if(codigo==7){rem=p;rem_n=n;}
+            p+=n+1;
+        }else if(tipo_v=='u'){
+            while(p%4!=0){p++;}if(codigo==5){resposta=u32_em(d,p);}p+=4;
+        }else if(tipo_v=='g'){
+            val n:int=int(d[p]);if(codigo==8){sig=p+1;sig_n=n;}p+=n+2;
+        }else{break;}
+    }
+    let corpo:int=fim;while(corpo%8!=0){corpo++;}
+    return new Cabecalho(tipo,flags,serial,resposta,corpo,corpo_n,cam,cam_n,itf,itf_n,mem,mem_n,rem,rem_n,sig,sig_n,err,err_n);
+}
+
+public safe fn parte(borrow d:slice<byte>,inicio:int,n:int):borrow(d) slice<byte>{
+    if(inicio<0 || n<0 || inicio+n>len(d)){return slice_of(d,0,0);}return slice_of(d,inicio,n);
+}
+
+platform("linux"){
+extern("libc.so.6","unused.dll","socket") fn l_socket(dominio:i32,tipo:i32,protocolo:i32):i32;
+extern("libc.so.6","unused.dll","connect") fn l_connect(s:i32,borrow a:*byte,n:i32):i32;
+extern("libc.so.6","unused.dll","send") fn l_send(s:i32,borrow dados:*byte,n:int,flags:i32):int;
+extern("libc.so.6","unused.dll","recv") fn l_recv(s:i32,borrow mut dados:*byte,n:int,flags:i32):int;
+extern("libc.so.6","unused.dll","close") fn l_close(s:i32):i32;
+extern("libc.so.6","unused.dll","poll") fn l_poll(borrow mut fds:*byte,n:u64,ms:i32):i32;
+extern("libc.so.6","unused.dll","getuid") fn l_getuid():u32;
+extern("libc.so.6","unused.dll","__errno_location") fn l_errno():*i32;
+
+safe fn nativo_conectar(borrow caminho:slice<byte>,abstrato:bool):int{
+    if(len(caminho)==0 || len(caminho)>100){return -1;}
+    own a:*byte=alloc<byte>(110);for(let i:int=0;i<110;i++){a[i]=byte(0);}
+    a[0]=byte(1);let p:int=2;if(abstrato){p=3;}
+    for(let i:int=0;i<len(caminho);i++){a[p+i]=caminho[i];}
+    let n:int=2+len(caminho)+1;if(abstrato){n=3+len(caminho);}
+    unsafe{
+        val s:i32=l_socket(i32(1),i32(0x80001),i32(0));if(s<i32(0)){return -1;}
+        if(l_connect(s,a,i32(n))!=i32(0)){l_close(s);return -1;}
+        return int(s);
+    }
+}
+safe fn nativo_enviar(s:int,borrow dados:slice<byte>):bool{
+    let enviados:int=0;
+    while(enviados<len(dados)){
+        own parte:*byte=alloc<byte>(len(dados)-enviados);
+        for(let i:int=0;i<len(dados)-enviados;i++){parte[i]=dados[enviados+i];}
+        let n:int=0;
+        unsafe{n=l_send(i32(s),parte,len(dados)-enviados,i32(0x4000));}
+        if(n<=0){return false;}
+        enviados+=n;
+    }
+    return true;
+}
+/// Lê o que houver (espera até `ms`); -1 fechado/erro, 0 nada.
+safe fn nativo_receber(s:int,borrow mut saida:binary::Buffer,ms:int):int{
+    own fds:*byte=alloc<byte>(8);for(let i:int=0;i<8;i++){fds[i]=byte(0);}
+    fds[0]=byte(s&255);fds[1]=byte((s>>8)&255);fds[2]=byte((s>>16)&255);fds[3]=byte((s>>24)&255);fds[4]=byte(1);
+    own bloco:*byte=alloc<byte>(65536);
+    unsafe{
+        val r:i32=l_poll(fds,u64(1),i32(ms));
+        if(r<=i32(0)){return 0;}
+        val n:int=l_recv(i32(s),bloco,65536,i32(0x40));
+        if(n==0){return -1;}
+        if(n<0){if(int(l_errno()[0])==11){return 0;}return -1;}
+        saida.append(slice_of(bloco,0,n));return n;
+    }
+}
+safe fn nativo_fechar(s:int):void{if(s>=0){unsafe{l_close(i32(s));}}}
+safe fn nativo_uid():int{unsafe{return int(l_getuid());}}
+}
+platform("windows-x64"){
+safe fn nativo_conectar(borrow caminho:slice<byte>,abstrato:bool):int{return -1;}
+safe fn nativo_enviar(s:int,borrow dados:slice<byte>):bool{return false;}
+safe fn nativo_receber(s:int,borrow mut saida:binary::Buffer,ms:int):int{return -1;}
+safe fn nativo_fechar(s:int):void{}
+safe fn nativo_uid():int{return 0;}
+}
+platform("macos"){
+safe fn nativo_conectar(borrow caminho:slice<byte>,abstrato:bool):int{return -1;}
+safe fn nativo_enviar(s:int,borrow dados:slice<byte>):bool{return false;}
+safe fn nativo_receber(s:int,borrow mut saida:binary::Buffer,ms:int):int{return -1;}
+safe fn nativo_fechar(s:int):void{}
+safe fn nativo_uid():int{return 0;}
+}
+
+/// Uma conexão com um barramento. Mensagens chegam inteiras por `proxima`.
+public final class Conexao{
+    private let s:int;private let serial:int;private own entrada:binary::Buffer;private own atual:binary::Buffer;
+    private own nome:binary::Buffer;private own saida:binary::Buffer;
+    fn init(borrow mut self):void{
+        self.s= -1;self.serial=0;self.entrada=new binary::Buffer();self.atual=new binary::Buffer();
+        self.nome=new binary::Buffer();self.saida=new binary::Buffer();
+    }
+    fn aberta(borrow self):bool{return self.s>=0;}
+    /// Nome único dado pelo barramento (":1.42").
+    fn nome_unico(borrow self):borrow(self) slice<byte>{return self.nome.as_slice();}
+
+    /// Conecta a um endereço D-Bus ("unix:path=..." ou "unix:abstract=...",
+    /// várias opções separadas por ';'), autentica e diz Hello. false se falhar.
+    fn conectar(borrow mut self,borrow endereco:slice<byte>):bool{
+        let i:int=0;
+        while(i<len(endereco) && self.s<0){
+            let fim:int=i;while(fim<len(endereco) && endereco[fim]!=';'){fim++;}
+            borrow opcao:slice<byte>=slice_of(endereco,i,fim-i);
+            val caminho:int=procurar(opcao,"path=");val abstrato:int=procurar(opcao,"abstract=");
+            if(comeca(opcao,"unix:") && caminho>=0){self.s=nativo_conectar(valor(opcao,caminho+5),false);}
+            else if(comeca(opcao,"unix:") && abstrato>=0){self.s=nativo_conectar(valor(opcao,abstrato+9),true);}
+            i=fim+1;
+        }
+        if(self.s<0){return false;}
+        if(!self.autenticar()){self.fechar();return false;}
+        own corpo:Escrita=new Escrita();
+        val serial:int=self.chamar("org.freedesktop.DBus","/org/freedesktop/DBus","org.freedesktop.DBus","Hello","",corpo.dados());
+        if(serial<0 || !self.esperar_resposta(serial,2000)){self.fechar();return false;}
+        val c:Cabecalho=cabecalho(self.atual.as_slice());
+        if(c.tipo!=RETORNO){self.fechar();return false;}
+        own l:Leitura=new Leitura();l.comecar(self.atual.as_slice(),c.corpo);
+        self.nome.clear();self.nome.append(l.texto());
+        return l.valida() && self.nome.size()>0;
+    }
+    private fn autenticar(borrow mut self):bool{
+        own pedido:binary::Buffer=new binary::Buffer();
+        pedido.push(byte(0));pedido.append("AUTH EXTERNAL ");
+        own uid:binary::Buffer=new binary::Buffer();uid.append_int(nativo_uid());
+        for(let k:int=0;k<uid.size();k++){pedido.append_hex(u64(int(uid.get(k))),2);}
+        pedido.append("\r\n");
+        if(!nativo_enviar(self.s,pedido.as_slice())){return false;}
+        own resposta:binary::Buffer=new binary::Buffer();
+        let voltas:int=0;
+        while(voltas<40 && !termina_linha(resposta.as_slice())){
+            if(nativo_receber(self.s,resposta,50)<0){return false;}voltas++;
+        }
+        if(!comeca(resposta.as_slice(),"OK ")){return false;}
+        return nativo_enviar(self.s,"BEGIN\r\n");
+    }
+    fn fechar(borrow mut self):void{nativo_fechar(self.s);self.s= -1;}
+
+    private fn proximo_serial(borrow mut self):int{self.serial++;if(self.serial>0x7fffffff){self.serial=1;}return self.serial;}
+    /// Chama um método; devolve o serial (para achar a resposta) ou -1.
+    fn chamar(borrow mut self,borrow destino:slice<byte>,borrow caminho:slice<byte>,borrow interface:slice<byte>,
+              borrow membro:slice<byte>,borrow sig:slice<byte>,borrow corpo:slice<byte>):int{
+        if(self.s<0){return -1;}val serial:int=self.proximo_serial();
+        mensagem(self.saida,CHAMADA,0,serial,caminho,interface,membro,destino,"",-1,sig,corpo);
+        if(!nativo_enviar(self.s,self.saida.as_slice())){self.fechar();return -1;}
+        return serial;
+    }
+    /// Responde à chamada `serial` de `remetente`.
+    fn responder(borrow mut self,borrow remetente:slice<byte>,serial:int,borrow sig:slice<byte>,borrow corpo:slice<byte>):void{
+        if(self.s<0){return;}
+        val n:int=self.proximo_serial();mensagem(self.saida,RETORNO,SEM_RESPOSTA,n,"","","",remetente,"",serial,sig,corpo);
+        if(!nativo_enviar(self.s,self.saida.as_slice())){self.fechar();}
+    }
+    fn responder_erro(borrow mut self,borrow remetente:slice<byte>,serial:int,borrow nome:slice<byte>,borrow texto:slice<byte>):void{
+        if(self.s<0){return;}
+        own corpo:Escrita=new Escrita();corpo.texto(texto);
+        val n:int=self.proximo_serial();mensagem(self.saida,ERRO,SEM_RESPOSTA,n,"","","",remetente,nome,serial,"s",corpo.dados());
+        if(!nativo_enviar(self.s,self.saida.as_slice())){self.fechar();}
+    }
+    fn sinal(borrow mut self,borrow caminho:slice<byte>,borrow interface:slice<byte>,borrow membro:slice<byte>,borrow sig:slice<byte>,borrow corpo:slice<byte>):void{
+        if(self.s<0){return;}
+        val n:int=self.proximo_serial();mensagem(self.saida,SINAL,SEM_RESPOSTA,n,caminho,interface,membro,"","",-1,sig,corpo);
+        if(!nativo_enviar(self.s,self.saida.as_slice())){self.fechar();}
+    }
+
+    /// Próxima mensagem inteira (espera até `ms`). true se `mensagem_atual` tem uma.
+    fn proxima(borrow mut self,ms:int):bool{
+        if(self.s<0){return false;}
+        let t:int=tamanho_mensagem(self.entrada.as_slice());
+        if(t==0){
+            if(nativo_receber(self.s,self.entrada,ms)<0){self.fechar();return false;}
+            // Lê o resto que já chegou, sem esperar.
+            while(nativo_receber(self.s,self.entrada,0)>0){}
+            t=tamanho_mensagem(self.entrada.as_slice());
+        }
+        if(t<0){self.fechar();return false;}
+        if(t==0){return false;}
+        self.atual.clear();self.atual.append(slice_of(self.entrada.as_slice(),0,t));
+        own resto:binary::Buffer=new binary::Buffer();resto.append(slice_of(self.entrada.as_slice(),t,self.entrada.size()-t));
+        self.entrada.clear();self.entrada.append(resto.as_slice());
+        return true;
+    }
+    fn mensagem_atual(borrow self):borrow(self) slice<byte>{return self.atual.as_slice();}
+    /// Espera a resposta (ou erro) para `serial`; outras mensagens que chegarem
+    /// antes são descartadas (só usada no começo, antes de servir chamadas).
+    fn esperar_resposta(borrow mut self,serial:int,ms:int):bool{
+        let resta:int=ms;
+        while(resta>0 && self.s>=0){
+            if(self.proxima(50)){
+                val c:Cabecalho=cabecalho(self.atual.as_slice());
+                if((c.tipo==RETORNO || c.tipo==ERRO) && c.resposta_a==serial){return true;}
+            }else{resta-=50;}
+        }
+        return false;
+    }
+}
+
+safe fn comeca(borrow s:slice<byte>,borrow p:slice<byte>):bool{
+    if(len(p)>len(s)){return false;}for(let i:int=0;i<len(p);i++){if(s[i]!=p[i]){return false;}}return true;
+}
+safe fn procurar(borrow s:slice<byte>,borrow p:slice<byte>):int{
+    for(let i:int=0;i+len(p)<=len(s);i++){
+        let igual:bool=true;for(let k:int=0;k<len(p) && igual;k++){if(s[i+k]!=p[k]){igual=false;}}
+        if(igual){return i;}
+    }
+    return -1;
+}
+/// Valor de uma chave do endereço: até a próxima ',' (sem escapes %xx).
+safe fn valor(borrow s:slice<byte>,inicio:int):borrow(s) slice<byte>{
+    let fim:int=inicio;while(fim<len(s) && s[fim]!=','){fim++;}return slice_of(s,inicio,fim-inicio);
+}
+safe fn termina_linha(borrow s:slice<byte>):bool{return len(s)>=2 && s[len(s)-2]=='\r' && s[len(s)-1]=='\n';}
+
+/// Endereço do barramento de sessão (DBUS_SESSION_BUS_ADDRESS).
+public safe fn endereco_sessao(borrow mut saida:unicode::String):bool{
+    return io::env("DBUS_SESSION_BUS_ADDRESS",saida) && saida.size()>0;
+}
