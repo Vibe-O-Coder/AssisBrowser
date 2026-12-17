@@ -8,7 +8,6 @@ namespace bibliotecas;
 import "std/htdl.assis";
 import "std/binary.assis";
 import "std/fs.assis";
-import "std/str.assis";
 import "std/unicode.assis";
 import "navegacao.assis";
 
@@ -16,57 +15,17 @@ public const MAXIMO:int=8;
 /// Espaço da lista: 8 bibliotecas de até 256 KB.
 public const CAPACIDADE:int=2097152;
 
-pure fn igual_em(borrow texto:slice<byte>,i:int,borrow alvo:slice<byte>):bool{
-    if(i<0 || i+len(alvo)>len(texto)){return false;}
-    for(let k:int=0;k<len(alvo);k++){if(texto[i+k]!=alvo[k]){return false;}}
-    return true;
-}
-
-/// Lista os `src` dos `components` do head, em ordem, separados por um byte 0
-/// em `saida`. Devolve quantos achou (no máximo MAXIMO+1, para o parser acusar
-/// o excesso). Leitura só do texto: o parser confere tudo depois, então uma
-/// lista errada vira H208, nunca uma biblioteca aceita por engano.
-public safe fn ligacoes(borrow fonte:slice<byte>,borrow mut saida:binary::Buffer):int{
-    saida.clear();
-    // Só o head: para no começo do body.
-    let fim:int=0;while(fim<len(fonte) && !igual_em(fonte,fim,"type=\"body\"")){fim++;}
-    let total:int=0;let i:int=0;
-    while(i<fim && total<=MAXIMO){
-        if(!igual_em(fonte,i,"type=\"components\"")){i++;continue;}
-        // A etiqueta inteira: do '<' antes até o '>' depois.
-        let a:int=i;while(a>0 && fonte[a]!='<'){a--;}
-        let b:int=i;while(b<fim && fonte[b]!='>'){b++;}
-        let k:int=a;let achou:bool=false;
-        while(k<b && !achou){
-            if(igual_em(fonte,k," src=\"") || igual_em(fonte,k,"\tsrc=\"") || igual_em(fonte,k,"\nsrc=\"")){
-                let v:int=k+6;val inicio:int=v;while(v<b && fonte[v]!='"'){v++;}
-                if(total>0){saida.push(byte(0));}
-                saida.append(slice_of(fonte,inicio,v-inicio));achou=true;
-            }
-            k++;
-        }
-        if(!achou){if(total>0){saida.push(byte(0));}}
-        total++;i=b;
-    }
-    return total;
-}
-
-/// O `n`-ésimo src da lista de `ligacoes`.
-public safe fn item(borrow lista:slice<byte>,n:int):borrow(lista) slice<byte>{
-    let i:int=0;let atual:int=0;
-    while(atual<n && i<len(lista)){if(lista[i]==0){atual++;}i++;}
-    let j:int=i;while(j<len(lista) && lista[j]!=0){j++;}
-    return slice_of(lista,i,j-i);
-}
+/// Espaço para os src dos links: 8 endereços de até 4096 bytes.
+public const ESPACO_LINKS:int=32768;
 
 /// Busca as bibliotecas ligadas pela página `arquivo` (caminho local; vazio
 /// quando a página chegou pela memória) e as põe em `libs`, uma por link.
 /// Uma biblioteca que não abre (rede, arquivo ausente, grande demais) entra
 /// como ausente: o parser dá H208 no link dela.
-public safe fn buscar(borrow arquivo:slice<byte>,borrow lista:slice<byte>,total:int,borrow mut libs:htdl::Libraries):void{
+public safe fn buscar(borrow arquivo:slice<byte>,borrow links:htdl::Links,borrow mut libs:htdl::Libraries):void{
     own destino:binary::Buffer=new binary::Buffer();own fragmento:binary::Buffer=new binary::Buffer();
-    for(let n:int=0;n<total;n++){
-        borrow src:slice<byte>=item(lista,n);
+    for(let n:int=0;n<links.size();n++){
+        borrow src:slice<byte>=links.get(n);
         let ok:bool=false;
         // Até 256 KB, como o parser aceita; o tamanho é conferido antes de ler.
         if(len(arquivo)>0 && navegacao::resolver(arquivo,src,destino,fragmento)==navegacao::PAGINA && fragmento.size()==0

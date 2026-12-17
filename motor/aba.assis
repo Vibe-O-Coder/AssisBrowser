@@ -126,15 +126,18 @@ public final class Aba{
         val padrao_codigo:int=padrao::aplicar(pagina);
         if(padrao_codigo!=0){self.codigo=ESTILO_INVALIDO;self.detalhe=padrao_codigo;return self.codigo;}
         // HTDL 0.6: bibliotecas de componentes ligadas no head, na ordem da página.
-        own ligacoes:binary::Buffer=new binary::Buffer();
-        val total:int=bibliotecas::ligacoes(fonte,ligacoes);
+        // library_links só faz a sintaxe e descarta o candidato (instância 1); a página é a 2,
+        // porque a loja só aceita instâncias crescentes.
+        own links:htdl::Links=try_new htdl::Links(bibliotecas::ESPACO_LINKS);
+        if(links==null || !links.is_ready()){self.codigo=SEM_MEMORIA;return self.codigo;}
+        val total:int=htdl::library_links(loja,1,fonte,links);
         let diagnostico:htdl::Diagnostic=new htdl::Diagnostic();
-        if(total==0){diagnostico=htdl::load_catalog(loja,1,fonte);}
+        if(total<=0){diagnostico=htdl::load_catalog(loja,2,fonte);}
         else{
             own libs:htdl::Libraries=try_new htdl::Libraries(bibliotecas::CAPACIDADE);
             if(libs==null || !libs.is_ready()){self.codigo=SEM_MEMORIA;return self.codigo;}
-            bibliotecas::buscar(arquivo,ligacoes.as_slice(),total,libs);
-            diagnostico=htdl::load_catalog_with(loja,1,fonte,libs);
+            bibliotecas::buscar(arquivo,links,libs);
+            diagnostico=htdl::load_catalog_with(loja,2,fonte,libs);
         }
         if(diagnostico.code!=0){self.codigo=HTDL_INVALIDO;self.detalhe=diagnostico.code;return self.codigo;}
         self.sobre=new doctree::NodeId();self.apertado=new doctree::NodeId();self.foco=new doctree::NodeId();self.decorrido=0;

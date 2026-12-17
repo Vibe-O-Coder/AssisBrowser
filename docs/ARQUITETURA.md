@@ -177,16 +177,16 @@ I. **Busca**: WebAssis como padrão, Google e DuckDuckGo como opções explícit
 
 ## Bibliotecas de componentes (0.7.4, HTDL 0.6)
 
-Antes do parse, `motor/bibliotecas.assis` lê os `src` dos `components` do
-`head`, na ordem da página. Hoje isso é uma leitura só do texto do head; quando
-a HTDL tiver uma API para listar os links, o navegador passa a usá-la. Cada
+Antes do parse, `htdl::library_links` lista os `src` dos `components` do
+`head`, na ordem da página. Ele só faz a sintaxe e descarta o candidato, então
+funciona mesmo quando a página usa componentes que só existem nas bibliotecas.
+Em `motor/bibliotecas.assis`, cada
 `src` é resolvido como um link local, a partir da pasta da página
 (`navegacao::resolver`), e o arquivo de até 256 KB vai para `htdl::Libraries`.
 O que não abre vira `add_missing`: arquivo ausente, `https://` (rede
 desligada), fragmento ou página que chegou pela memória. Depois a aba chama
 `htdl::load_catalog_with`, e o parser confere tudo. Biblioteca ausente ou
-inválida dá H208 no `components` e a página não abre. Uma leitura errada do
-head só pode dar H208, nunca aceitar uma biblioteca por engano. O quadro ignora
+inválida dá H208 no `components` e a página não abre. O quadro ignora
 o elemento `components` (tipo 68), como ignora `title` e `meta`.
 
 ## Acessibilidade (0.7.3)
