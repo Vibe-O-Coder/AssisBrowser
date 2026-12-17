@@ -78,6 +78,8 @@ public final class Aba{
     private let reduzir:bool;private let decorrido:int;
     // Seleção de texto: âncora e ponta (bytes do conteúdo do quadro), -1 sem seleção.
     private let ancora:int;private let ponta:int;private let selecionando:bool;
+    // Fonte vetorial: muda a métrica do layout, da seleção e dos campos.
+    private let vetorial:bool;
 
     fn init(borrow mut self):void{self.url=new binary::Buffer();self.estilo_usado=new binary::Buffer();self.ancora= -1;self.ponta= -1;}
 
@@ -158,8 +160,9 @@ public final class Aba{
         val tinha:bool=self.aberta;self.aberta=false;let conflito:int=0;
         if(self.loja==null || self.pagina==null){self.codigo=LAYOUT_FALHOU;return self.codigo;}
         self.revisao++;
+        val medida:safe fn(borrow slice<byte>,int,int):int=self.metrica();
         own loja:documents::Store=move(self.loja);own pagina:flowpage::Page=move(self.pagina);
-        own quadro:pageframe::Frame=try_new pageframe::Frame(loja.active_document(),pagina,self.revisao,self.largura,self.altura,self.rolagem,self.escala,LIMITE_BYTES,pintor::medir);
+        own quadro:pageframe::Frame=try_new pageframe::Frame(loja.active_document(),pagina,self.revisao,self.largura,self.altura,self.rolagem,self.escala,LIMITE_BYTES,medida);
         if(quadro!=null && quadro.is_open() && tinha){
             if(!quadro.prepare_checks(loja.active_document(),self.atual,alternar)){quadro.prepare_checks(loja.active_document(),self.atual,new doctree::NodeId());}
         }
@@ -214,7 +217,7 @@ public final class Aba{
         if(self.movimento!=null && self.movimento.holding()){self.movimento.drag(x,y);return false;}
         // Arrastando para selecionar texto: a ponta segue o ponteiro.
         if(self.selecionando){
-            val p:int=selecao::posicao(self.atual,x,y);if(p<0 || p==self.ponta){return false;}
+            val p:int=selecao::posicao(self.atual,x,y,self.metrica());if(p<0 || p==self.ponta){return false;}
             self.ponta=p;return true;
         }
         val no:doctree::NodeId=self.atual.node_at(self.loja.active_document(),x,y);
@@ -238,7 +241,7 @@ public final class Aba{
         if(baixo){
             val t:int=self.tipo(no);val tinha:bool=self.ancora!=self.ponta;
             if(!agarrou && (t==OUTRO || t==NENHUM) && y>=0){
-                self.ancora=selecao::posicao(self.atual,x,y);self.ponta=self.ancora;self.selecionando=self.ancora>=0;
+                self.ancora=selecao::posicao(self.atual,x,y,self.metrica());self.ponta=self.ancora;self.selecionando=self.ancora>=0;
             }else{self.ancora= -1;self.ponta= -1;self.selecionando=false;}
             mudou_selecao=tinha;
         }else{self.selecionando=false;}
@@ -248,6 +251,10 @@ public final class Aba{
         if(self.estilizar()!=OK){return true;}
         self.refazer(new doctree::NodeId(),new doctree::NodeId(),0);return true;
     }
+    /// Fonte vetorial (true) ou bitmap: vale a partir do próximo layout.
+    fn usar_vetorial(borrow mut self,ligado:bool):void{self.vetorial=ligado;}
+    fn vetorial_ligado(borrow self):bool{return self.vetorial;}
+    fn metrica(borrow self):safe fn(borrow slice<byte>,int,int):int{if(self.vetorial){return pintor::medir_vetorial;}return pintor::medir;}
     /// Começo e fim da seleção de texto (iguais sem seleção).
     fn selecao_de(borrow self):int{if(self.ancora<self.ponta){return self.ancora;}return self.ponta;}
     fn selecao_ate(borrow self):int{if(self.ancora<self.ponta){return self.ponta;}return self.ancora;}
@@ -314,7 +321,7 @@ public final class Aba{
         if(t==MARCAR){self.refazer(alvo,new doctree::NodeId(),0);}
         else if(t==FAIXA){self.refazer(new doctree::NodeId(),alvo,self.posicao_em(alvo,x));}
         else if(t==CAMPO && self.campos.has(alvo)){
-            val ponto:int=self.atual.edit_point(self.campos,alvo,x,antes,pintor::medir);
+            val ponto:int=self.atual.edit_point(self.campos,alvo,x,antes,self.metrica());
             if(ponto>=0){self.campos.apply(alvo,new pageedit::Edit(9,ponto,false));}
         }
         return MUDOU;

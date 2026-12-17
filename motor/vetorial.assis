@@ -1,0 +1,218 @@
+namespace vetorial;
+// Fonte vetorial: lê TrueType (cmap formato 4, hmtx, loca, glyf simples e
+// compostos) direto da fatia do arquivo e rasteriza os contornos com
+// antisserrilhado por área (acumulação de cobertura com sinal, como o font-rs).
+// Sem hinting e sem kerning. Os glifos prontos ficam num cache por tamanho.
+import "std/math.assis";
+import "fonte_dados.assis";
+
+pure fn ler16(borrow f:slice<byte>,o:int):int{if(o<0 || o+2>len(f)){return 0;}return (int(f[o])<<8)|int(f[o+1]);}
+pure fn lers16(borrow f:slice<byte>,o:int):int{val v:int=ler16(f,o);if(v>=32768){return v-65536;}return v;}
+pure fn ler32(borrow f:slice<byte>,o:int):int{return (ler16(f,o)<<16)|ler16(f,o+2);}
+
+/// Onde estão as tabelas e as medidas gerais da fonte.
+public value struct Info{
+    let cmap:int;let glyf:int;let loca:int;let hmtx:int;let metricas:int;let loca_longa:bool;
+    let upem:int;let ascendente:int;let descendente:int;let glifos:int;let ok:bool;
+}
+pure fn tabela(borrow f:slice<byte>,a:int,b:int,c:int,d:int):int{
+    val n:int=ler16(f,4);
+    for(let i:int=0;i<n;i++){val p:int=12+16*i;
+        if(p+16<=len(f) && int(f[p])==a && int(f[p+1])==b && int(f[p+2])==c && int(f[p+3])==d){return ler32(f,p+8);}}
+    return -1;
+}
+public pure fn ler(borrow f:slice<byte>):Info{
+    val cmap:int=tabela(f,99,109,97,112);val glyf:int=tabela(f,103,108,121,102);val loca:int=tabela(f,108,111,99,97);
+    val hmtx:int=tabela(f,104,109,116,120);val head:int=tabela(f,104,101,97,100);val hhea:int=tabela(f,104,104,101,97);
+    val maxp:int=tabela(f,109,97,120,112);
+    if(cmap<0 || glyf<0 || loca<0 || hmtx<0 || head<0 || hhea<0 || maxp<0){return new Info(0,0,0,0,0,false,1000,800,-200,0,false);}
+    // Subtabela Windows Unicode BMP (3,1) em formato 4.
+    let sub:int= -1;
+    for(let i:int=0;i<ler16(f,cmap+2);i++){val p:int=cmap+4+8*i;if(ler16(f,p)==3 && ler16(f,p+2)==1){sub=cmap+ler32(f,p+4);}}
+    val upem:int=ler16(f,head+18);
+    if(sub<0 || ler16(f,sub)!=4 || upem<16){return new Info(0,0,0,0,0,false,1000,800,-200,0,false);}
+    return new Info(sub,glyf,loca,hmtx,ler16(f,hhea+34),lers16(f,head+50)==1,upem,lers16(f,hhea+4),lers16(f,hhea+6),ler16(f,maxp+4),true);
+}
+/// Glifo do ponto de código (0 = .notdef).
+public pure fn glifo(borrow f:slice<byte>,info:Info,cp:int):int{
+    if(!info.ok || cp<0 || cp>65535){return 0;}
+    val s:int=info.cmap;val seg:int=ler16(f,s+6)/2;val fim:int=s+14;val ini:int=fim+2*seg+2;val dlt:int=ini+2*seg;val rng:int=dlt+2*seg;
+    // Busca binária no fim de cada segmento.
+    let lo:int=0;let hi:int=seg-1;
+    while(lo<hi){val m:int=(lo+hi)/2;if(ler16(f,fim+2*m)<cp){lo=m+1;}else{hi=m;}}
+    val k:int=lo;if(seg==0 || ler16(f,fim+2*k)<cp){return 0;}
+    val c:int=ler16(f,ini+2*k);if(cp<c){return 0;}
+    val delta:int=lers16(f,dlt+2*k);val ro:int=ler16(f,rng+2*k);
+    if(ro==0){return (cp+delta)&65535;}
+    val g:int=ler16(f,rng+2*k+ro+2*(cp-c));if(g==0){return 0;}return (g+delta)&65535;
+}
+/// Avanço do glifo em unidades da fonte.
+public pure fn avanco(borrow f:slice<byte>,info:Info,g:int):int{
+    if(!info.ok || info.metricas<1){return 0;}let i:int=g;if(i>=info.metricas){i=info.metricas-1;}return ler16(f,info.hmtx+4*i);
+}
+pure fn inicio_glifo(borrow f:slice<byte>,info:Info,g:int):int{
+    if(g<0 || g>=info.glifos){return -1;}
+    if(info.loca_longa){val a:int=ler32(f,info.loca+4*g);if(ler32(f,info.loca+4*g+4)==a){return -1;}return info.glyf+a;}
+    val a:int=ler16(f,info.loca+2*g)*2;if(ler16(f,info.loca+2*g+2)*2==a){return -1;}return info.glyf+a;
+}
+
+// ---------------------------------------------------------------------------
+// Rasterização: `acc` acumula cobertura com sinal (largura w, altura h, +2 colunas).
+safe fn somar(borrow mut acc:*f64,i:int,v:f64):void{if(i>=0 && i<len(acc)){acc[i]=acc[i]+v;}}
+safe fn linha(borrow mut acc:*f64,w:int,h:int,ax:f64,ay:f64,bx:f64,by:f64):void{
+    if(ay==by){return;}
+    let x0p:f64=ax;let y0p:f64=ay;let x1p:f64=bx;let y1p:f64=by;let dir:f64=1.0;
+    if(ay>by){x0p=bx;y0p=by;x1p=ax;y1p=ay;dir= -1.0;}
+    val dxdy:f64=(x1p-x0p)/(y1p-y0p);let x:f64=x0p;
+    let ys:int=int(floor(y0p));if(ys<0){x=x-y0p*dxdy;ys=0;}
+    let ye:int=int(ceil(y1p));if(ye>h){ye=h;}
+    for(let y:int=ys;y<ye;y++){
+        val base:int=y*(w+2);
+        let topo:f64=f64(y);if(y0p>topo){topo=y0p;}let baixo:f64=f64(y+1);if(y1p<baixo){baixo=y1p;}
+        val dy:f64=baixo-topo;val xn:f64=x+dxdy*dy;val d:f64=dy*dir;
+        let xa:f64=x;let xb:f64=xn;if(xn<x){xa=xn;xb=x;}
+        val xaf:f64=floor(xa);val xai:int=int(xaf);val xbc:f64=ceil(xb);val xbi:int=int(xbc);
+        if(xbi<=xai+1){
+            val xm:f64=0.5*(x+xn)-xaf;somar(acc,base+xai,d-d*xm);somar(acc,base+xai+1,d*xm);
+        }else{
+            val s:f64=1.0/(xb-xa);val x0f:f64=xa-xaf;val a0:f64=0.5*s*(1.0-x0f)*(1.0-x0f);
+            val x1f:f64=xb-xbc+1.0;val am:f64=0.5*s*x1f*x1f;
+            somar(acc,base+xai,d*a0);
+            if(xbi==xai+2){somar(acc,base+xai+1,d*(1.0-a0-am));}
+            else{
+                val a1:f64=s*(1.5-x0f);somar(acc,base+xai+1,d*(a1-a0));
+                for(let xi:int=xai+2;xi<xbi-1;xi++){somar(acc,base+xi,d*s);}
+                val a2:f64=a1+f64(xbi-xai-3)*s;somar(acc,base+xbi-1,d*(1.0-a2-am));
+            }
+            somar(acc,base+xbi,d*am);
+        }
+        x=xn;
+    }
+}
+safe fn curva(borrow mut acc:*f64,w:int,h:int,ax:f64,ay:f64,cx:f64,cy:f64,bx:f64,by:f64):void{
+    val ddx:f64=ax-2.0*cx+bx;val ddy:f64=ay-2.0*cy+by;
+    let n:int=1+int(sqrt(sqrt(ddx*ddx+ddy*ddy)*4.0));if(n>16){n=16;}
+    let px:f64=ax;let py:f64=ay;
+    for(let i:int=1;i<=n;i++){
+        val t:f64=f64(i)/f64(n);val u:f64=1.0-t;
+        val qx:f64=u*u*ax+2.0*u*t*cx+t*t*bx;val qy:f64=u*u*ay+2.0*u*t*cy+t*t*by;
+        linha(acc,w,h,px,py,qx,qy);px=qx;py=qy;
+    }
+}
+/// Contornos do glifo `g` em `acc`: ponto da fonte (fx,fy) vai para ((fx+dx)*escala-ox, oy-(fy+dy)*escala).
+safe fn contornos(borrow f:slice<byte>,info:Info,g:int,dx:int,dy:int,escala:f64,ox:f64,oy:f64,borrow mut acc:*f64,w:int,h:int,profundidade:int):void{
+    val p:int=inicio_glifo(f,info,g);if(p<0 || profundidade>4){return;}
+    val n:int=lers16(f,p);
+    if(n<0){
+        // Composto: cada parte com deslocamento (escala ignorada; as fontes de texto não a usam nos acentos).
+        let q:int=p+10;let mais:bool=true;let voltas:int=0;
+        while(mais && voltas<32){voltas++;
+            val flags:int=ler16(f,q);val filho:int=ler16(f,q+2);q+=4;let ax:int=0;let ay:int=0;
+            if((flags&1)!=0){ax=lers16(f,q);ay=lers16(f,q+2);q+=4;}else{ax=int(f[q]);ay=int(f[q+1]);if(ax>=128){ax-=256;}if(ay>=128){ay-=256;}q+=2;}
+            if((flags&8)!=0){q+=2;}else if((flags&64)!=0){q+=4;}else if((flags&128)!=0){q+=8;}
+            if((flags&2)==0){ax=0;ay=0;}
+            contornos(f,info,filho,dx+ax,dy+ay,escala,ox,oy,acc,w,h,profundidade+1);
+            mais=(flags&32)!=0;
+        }
+        return;
+    }
+    if(n==0){return;}
+    val total:int=ler16(f,p+10+2*(n-1))+1;if(total<=0 || total>4096){return;}
+    own xs:*f64=alloc<f64>(total);own ys:*f64=alloc<f64>(total);own on:*bool=alloc<bool>(total);
+    let q:int=p+10+2*n;q+=2+ler16(f,q);
+    own fl:*int=alloc<int>(total);let k:int=0;
+    while(k<total){val b:int=int(f[q]);q++;fl[k]=b;k++;
+        if((b&8)!=0){val r:int=int(f[q]);q++;for(let j:int=0;j<r && k<total;j++){fl[k]=b;k++;}}}
+    let v:int=0;
+    for(let i:int=0;i<total;i++){val b:int=fl[i];
+        if((b&2)!=0){val d:int=int(f[q]);q++;if((b&16)!=0){v+=d;}else{v-=d;}}else if((b&16)==0){v+=lers16(f,q);q+=2;}
+        xs[i]=f64(v+dx)*escala-ox;on[i]=(b&1)!=0;}
+    v=0;
+    for(let i:int=0;i<total;i++){val b:int=fl[i];
+        if((b&4)!=0){val d:int=int(f[q]);q++;if((b&32)!=0){v+=d;}else{v-=d;}}else if((b&32)==0){v+=lers16(f,q);q+=2;}
+        ys[i]=oy-f64(v+dy)*escala;}
+    let comeco:int=0;
+    for(let c:int=0;c<n;c++){
+        val fim:int=ler16(f,p+10+2*c);if(fim<comeco || fim>=total){return;}
+        val m:int=fim-comeco+1;
+        // Ponto de partida: um ponto na curva (ou o meio entre dois de controle).
+        let sx:f64=xs[comeco];let sy:f64=ys[comeco];let primeiro:int=1;
+        if(!on[comeco]){
+            val ultimo:int=fim;
+            if(on[ultimo]){sx=xs[ultimo];sy=ys[ultimo];primeiro=0;}
+            else{sx=0.5*(xs[comeco]+xs[ultimo]);sy=0.5*(ys[comeco]+ys[ultimo]);primeiro=0;}
+        }
+        let px:f64=sx;let py:f64=sy;let temc:bool=false;let cx:f64=0.0;let cy:f64=0.0;
+        for(let t:int=primeiro;t<=m;t++){
+            val i:int=comeco+(t%m);
+            if(t==m && primeiro==0 && on[comeco]==false && on[fim]){}
+            val x:f64=xs[i];val y:f64=ys[i];
+            if(on[i]){
+                if(temc){curva(acc,w,h,px,py,cx,cy,x,y);temc=false;}else{linha(acc,w,h,px,py,x,y);}
+                px=x;py=y;
+            }else{
+                if(temc){val mx:f64=0.5*(cx+x);val my:f64=0.5*(cy+y);curva(acc,w,h,px,py,cx,cy,mx,my);px=mx;py=my;}
+                cx=x;cy=y;temc=true;
+            }
+        }
+        if(temc){curva(acc,w,h,px,py,cx,cy,sx,sy);}else{linha(acc,w,h,px,py,sx,sy);}
+        comeco=fim+1;
+    }
+}
+
+/// Glifos rasterizados por (glifo, tamanho em px): cobertura 0..255 num reservatório.
+public final class Cache{
+    private own chaves:*int;private own pool:*byte;private let n:int;private let usado:int;
+    fn init(borrow mut self):void{self.chaves=try_alloc<int>(1024*6);self.pool=try_alloc<byte>(4194304);}
+    fn is_open(borrow self):bool{return self.chaves!=null && self.pool!=null;}
+    /// Índice da entrada do glifo, rasterizando se preciso; -1 sem espaço.
+    fn pegar(borrow mut self,borrow f:slice<byte>,info:Info,g:int,px:int,variante:int):int{
+        val chave:int=(g*1024+px)*4+variante;
+        for(let i:int=0;i<self.n;i++){if(self.chaves[i*6]==chave){return i;}}
+        val escala:f64=f64(px)/f64(info.upem);
+        val p:int=inicio_glifo(f,info,g);
+        let x0:int=0;let y0:int=0;let x1:int=0;let y1:int=0;
+        if(p>=0){x0=int(floor(f64(lers16(f,p+2))*escala))-1;y0=int(floor(-f64(lers16(f,p+8))*escala))-1;
+            x1=int(ceil(f64(lers16(f,p+6))*escala))+1;y1=int(ceil(-f64(lers16(f,p+4))*escala))+1;}
+        val w:int=maximo(0,x1-x0);val h:int=maximo(0,y1-y0);
+        if(w*h>262144){return -1;}
+        if(self.n==1024 || self.usado+w*h>len(self.pool)){self.n=0;self.usado=0;}
+        val e:int=self.n;self.n++;val m:int=e*6;
+        self.chaves[m]=chave;self.chaves[m+1]=w;self.chaves[m+2]=h;self.chaves[m+3]=x0;self.chaves[m+4]=y0;self.chaves[m+5]=self.usado;
+        if(w>0 && h>0){
+            own acc:*f64=alloc<f64>((w+2)*h+2);for(let i:int=0;i<len(acc);i++){acc[i]=0.0;}
+            contornos(f,info,g,0,0,escala,f64(x0),f64(-y0)*1.0-0.0+0.0,acc,w,h,0);
+            let soma:f64=0.0;
+            for(let y:int=0;y<h;y++){soma=0.0;
+                for(let x:int=0;x<w+2;x++){soma=soma+acc[y*(w+2)+x];
+                    if(x<w){let c:f64=soma;if(c<0.0){c= -c;}if(c>1.0){c=1.0;}self.pool[self.usado+y*w+x]=byte(int(c*255.0+0.5));}}}
+        }
+        self.usado+=w*h;return e;
+    }
+    fn largura(borrow self,e:int):int{return self.chaves[e*6+1];}
+    fn altura(borrow self,e:int):int{return self.chaves[e*6+2];}
+    fn esquerda(borrow self,e:int):int{return self.chaves[e*6+3];}
+    fn topo(borrow self,e:int):int{return self.chaves[e*6+4];}
+    fn cobertura(borrow self,e:int,x:int,y:int):int{return int(self.pool[self.chaves[e*6+5]+y*self.chaves[e*6+1]+x]);}
+}
+pure fn maximo(a:int,b:int):int{if(a>b){return a;}return b;}
+
+/// Fonte embutida (0 regular, 1 negrito).
+public fn dados(negrito:bool):borrow(static) slice<byte>{if(negrito){return fonte_dados::negrito();}return fonte_dados::regular();}
+public fn avancos(negrito:bool):borrow(static) slice<byte>{if(negrito){return fonte_dados::negrito_avancos();}return fonte_dados::regular_avancos();}
+/// Largura de `texto` em px (tamanho em px), somando os avanços da fonte embutida.
+public safe fn largura(borrow texto:slice<byte>,px:int,negrito:bool):int{
+    borrow f:slice<byte>=dados(negrito);borrow tabela:slice<byte>=avancos(negrito);
+    let info:Info=new Info(0,0,0,0,0,false,1000,800,-200,0,false);let lida:bool=false;
+    let soma:int=0;let i:int=0;
+    while(i<len(texto)){
+        val b:int=int(texto[i]);let cp:int=b;let n:int=1;
+        if(b>=0xf0){cp=b&7;n=4;}else if(b>=0xe0){cp=b&15;n=3;}else if(b>=0xc0){cp=b&31;n=2;}
+        for(let k:int=1;k<n && i+k<len(texto);k++){cp=(cp<<6)|(int(texto[i+k])&63);}
+        if(cp<fonte_dados::AVANCOS){soma+=int(tabela[2*cp])|(int(tabela[2*cp+1])<<8);}
+        else{if(!lida){info=ler(f);lida=true;}soma+=avanco(f,info,glifo(f,info,cp));}
+        i+=n;
+    }
+    // Unidades da fonte (1000 por em) -> px, arredondado uma vez no fim.
+    return (soma*px+500)/1000;
+}

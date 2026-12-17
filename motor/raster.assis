@@ -2,6 +2,7 @@ namespace raster;
 import "std/binary.assis";
 import "std/hash.assis";
 import "fonte.assis";
+import "vetorial.assis";
 
 // Rasterizador por software: o navegador desenha em memória em qualquer
 // sistema e só depois entrega os pixels a uma janela nativa ou a um arquivo.
@@ -43,9 +44,22 @@ pure fn cobertura(a:Area,r:int,x:int,y:int):int{
     return n;
 }
 
+/// Mistura `cor` (alfa no byte baixo) com cobertura 0..255 no pixel (x,y) de um RGB de `largura` colunas.
+safe fn misturar_em(borrow mut pixels:*byte,largura:int,x:int,y:int,cor:int,cobertura:int):void{
+    val a:int=((cor&255)*cobertura+127)/255;if(a==0){return;}
+    val p:int=(y*largura+x)*3;
+    for(let k:int=0;k<3;k++){
+        val fonte_c:int=(cor>>(24-8*k))&255;val atual:int=int(pixels[p+k]);
+        pixels[p+k]=byte((fonte_c*a+atual*(255-a)+127)/255);
+    }
+}
+
 public final class Tela{
     private own pixels:*byte;private own glifos:*byte;
     private let largura_px:int;private let altura_px:int;private let aberta:bool;
+    // Fonte vetorial (Atkinson Hyperlegible embutida): ligada só enquanto a página é desenhada.
+    private let vetorial:bool;private own cache:vetorial::Cache;
+    private let info_regular:vetorial::Info;private let info_negrito:vetorial::Info;
 
     fn init(borrow mut self,largura:int,altura:int):void{
         if(largura<1 || altura<1 || largura>8192 || altura>8192){return;}
@@ -192,6 +206,58 @@ public final class Tela{
             }
         }
     }
+    /// Liga (true) ou desliga a fonte vetorial no texto que vier depois.
+    fn usar_vetorial(borrow mut self,ligado:bool):void{
+        if(ligado && self.cache==null){
+            self.cache=try_new vetorial::Cache();
+            self.info_regular=vetorial::ler(vetorial::dados(false));self.info_negrito=vetorial::ler(vetorial::dados(true));
+        }
+        self.vetorial=ligado && self.cache!=null && self.cache.is_open() && self.info_regular.ok && self.info_negrito.ok;
+    }
+    fn em_vetorial(borrow self):bool{return self.vetorial;}
+    /// A métrica do texto que esta tela desenha agora (a mesma de pintor::medir ou pintor::medir_vetorial).
+    /// Tamanho e peso em Q16, como no quadro; devolve a largura em px.
+    fn medir(borrow self,borrow conteudo:slice<byte>,tamanho:int,peso:int):int{
+        val px:int=(tamanho+32768)>>16;
+        if(self.vetorial){return vetorial::largura(conteudo,px,((peso+32768)>>16)>=600);}
+        return caracteres(conteudo)*avanco(px);
+    }
+    private fn glifo_vetorial(borrow mut self,g:int,x:int,base:int,tamanho:int,cor:int,recorte:Area,negrito:bool,italico:bool):void{
+        let variante:int=0;if(negrito){variante=1;}
+        val lim:Area=cortar(recorte,new Area(0,0,self.largura_px,self.altura_px));val largura_tela:int=self.largura_px;
+        val info:vetorial::Info=self.info_regular;val info_n:vetorial::Info=self.info_negrito;
+        // Cache e pixels saem juntos de self: depois de mover um campo não dá para usar outro.
+        own cache:vetorial::Cache=move(self.cache);own pixels:*byte=move(self.pixels);
+        let e:int= -1;
+        if(negrito){e=cache.pegar(vetorial::dados(true),info_n,g,tamanho,variante);}
+        else{e=cache.pegar(vetorial::dados(false),info,g,tamanho,variante);}
+        if(e>=0){
+            val w:int=cache.largura(e);val h:int=cache.altura(e);val x0:int=x+cache.esquerda(e);val y0:int=base+cache.topo(e);
+            for(let gy:int=0;gy<h;gy++){val py:int=y0+gy;if(py<lim.y || py>=lim.y+lim.altura){continue;}
+                // Itálico sintético: desliza ~1/5 da altura acima da linha de base.
+                let desvio:int=0;if(italico){desvio=(base-py)/5;}
+                for(let gx:int=0;gx<w;gx++){val px:int=x0+gx+desvio;if(px<lim.x || px>=lim.x+lim.largura){continue;}
+                    val c:int=cache.cobertura(e,gx,gy);if(c>0){misturar_em(pixels,largura_tela,px,py,cor,c);}}}
+        }
+        self.cache=move(cache);self.pixels=move(pixels);
+    }
+    private fn texto_vetorial(borrow mut self,borrow conteudo:slice<byte>,x:int,y:int,tamanho:int,cor:int,recorte:Area,negrito:bool,italico:bool):int{
+        // Linha de base: a célula do texto tem `tamanho` de altura dentro de uma linha de 1,25x.
+        val base:int=y+tamanho*83/100;
+        let unidades:int=0;let i:int=0;
+        borrow tabela:slice<byte>=vetorial::avancos(negrito);
+        while(i<len(conteudo)){
+            val b:int=int(conteudo[i]);let codigo:int=b;let n:int=1;
+            if(b>=0xf0){codigo=b&7;n=4;}else if(b>=0xe0){codigo=b&15;n=3;}else if(b>=0xc0){codigo=b&31;n=2;}
+            for(let k:int=1;k<n && i+k<len(conteudo);k++){codigo=(codigo<<6)|(int(conteudo[i+k])&63);}
+            let g:int=0;let adv:int=0;
+            if(negrito){g=vetorial::glifo(vetorial::dados(true),self.info_negrito,codigo);adv=vetorial::avanco(vetorial::dados(true),self.info_negrito,g);}
+            else{g=vetorial::glifo(vetorial::dados(false),self.info_regular,codigo);adv=vetorial::avanco(vetorial::dados(false),self.info_regular,g);}
+            if(codigo!=32 && codigo!=10){self.glifo_vetorial(g,x+(unidades*tamanho+500)/1000,base,tamanho,cor,recorte,negrito,italico);}
+            unidades+=adv;i+=n;
+        }
+        return (unidades*tamanho+500)/1000;
+    }
     /// Escreve texto UTF-8 numa linha a partir de (x,y); devolve a largura usada.
     fn texto(borrow mut self,borrow conteudo:slice<byte>,x:int,y:int,tamanho:int,cor:int,recorte:Area,negrito:bool):int{
         return self.texto_estilo(conteudo,x,y,tamanho,cor,recorte,negrito,false);
@@ -199,6 +265,7 @@ public final class Tela{
     /// Como texto, com itálico opcional (inclinado, mesma largura de avanço).
     fn texto_estilo(borrow mut self,borrow conteudo:slice<byte>,x:int,y:int,tamanho:int,cor:int,recorte:Area,negrito:bool,italico:bool):int{
         if(tamanho<4){return 0;}
+        if(self.vetorial){return self.texto_vetorial(conteudo,x,y,tamanho,cor,recorte,negrito,italico);}
         let cx:int=x;let i:int=0;
         while(i<len(conteudo)){
             val b:int=int(conteudo[i]);let codigo:int=b;let n:int=1;

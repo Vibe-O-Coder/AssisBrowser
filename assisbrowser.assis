@@ -32,11 +32,11 @@ value struct Opcoes{
     let valido:bool;let endereco:int;let estilo:int;let saida:int;let formato:int;
     let largura:int;let altura:int;let rolagem:int;let zoom:int;let texto:bool;let ajuda:bool;
     let janela:bool;let fechar_apos:int;let reduzir:bool;let avancar:int;let tema:int;
-    let busca:int;let webassis:int;
+    let busca:int;let webassis:int;let vetorial:bool;
 }
 
 safe fn ajuda():void{
-    print("AssisBrowser 0.7.0");
+    print("AssisBrowser 0.7.1");
     print("");
     print("Uso: assisbrowser <arquivo.htdl | busca> [opções]");
     print("");
@@ -56,6 +56,7 @@ safe fn ajuda():void{
     print("  --tema <nome>           claro (padrão), escuro ou contraste (alto contraste)");
     print("  --webassis <pasta>      corpus da WebAssis para buscar (rode antes: webassis servir <pasta>)");
     print("  --busca <mecanismo>     webassis (padrão, neste computador), google ou duckduckgo");
+    print("  --fonte <tipo>          vetorial (padrão: Atkinson Hyperlegible, antisserrilhada) ou bitmap");
     print("");
     print("Na janela: rolar com roda, setas, Page Up/Down, Espaço, Home, End;");
     print("Ctrl+roda, Ctrl++ e Ctrl+- dão zoom, Ctrl+0 volta a 100%; F5 ou Ctrl+R recarrega;");
@@ -83,11 +84,11 @@ safe fn ler_opcoes():Opcoes{
     let endereco:int=0;let estilo:int=0;let saida:int=0;let formato:int=0;
     let largura:int=1024;let altura:int=768;let rolagem:int=0;let zoom:int=100;let texto:bool=false;
     let em_janela:bool=false;let fechar_apos:int=0;let reduzir:bool=false;let com_movimento:bool=false;let avancar:int=0;let t:int=tema::CLARO;
-    let mecanismo:int=busca::WEBASSIS;let webassis:int=0;
+    let mecanismo:int=busca::WEBASSIS;let webassis:int=0;let vetorial:bool=true;
     let i:int=1;
     while(i<arg_count()){
         own a:cli::Argument=cli::argument(i);
-        if(igual(a,utf8("--ajuda")) || igual(a,utf8("--help")) || igual(a,utf8("-h"))){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0);}
+        if(igual(a,utf8("--ajuda")) || igual(a,utf8("--help")) || igual(a,utf8("-h"))){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0,false);}
         if(igual(a,utf8("--texto"))){texto=true;i++;continue;}
         if(igual(a,utf8("--janela"))){em_janela=true;i++;continue;}
         if(igual(a,utf8("--reduzir-movimento"))){reduzir=true;i++;continue;}
@@ -119,15 +120,22 @@ safe fn ler_opcoes():Opcoes{
             continue;
         }
         if(igual(a,utf8("--webassis"))){webassis=i+1;i+=2;continue;}
+        if(igual(a,utf8("--fonte"))){
+            own nome:cli::Argument=cli::argument(i+1);i+=2;
+            if(igual(nome,utf8("vetorial"))){vetorial=true;}
+            else if(igual(nome,utf8("bitmap"))){vetorial=false;}
+            else{print("assisbrowser: --fonte vetorial ou bitmap");return new Opcoes();}
+            continue;
+        }
         if(igual(a,utf8("--zoom"))){zoom=numero(i+1,50,400);i+=2;if(zoom<0){print("assisbrowser: --zoom entre 50 e 400");return new Opcoes();}continue;}
         if(a.ok && a.size>0 && a.data[0]!='-' && endereco==0){endereco=i;i++;continue;}
         print("assisbrowser: opção desconhecida (use --ajuda)");return new Opcoes();
     }
-    if(endereco==0){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0);}
+    if(endereco==0){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0,false);}
     if(saida==0 && !em_janela){texto=true;}
     // Preferência do sistema (GTK/KDE no Linux, "Mostrar animações" no Windows).
     if(!reduzir && !com_movimento){reduzir=preferencias::movimento_reduzido();}
-    return new Opcoes(true,endereco,estilo,saida,formato,largura,altura,rolagem,zoom,texto,false,em_janela,fechar_apos,reduzir,avancar,t,mecanismo,webassis);
+    return new Opcoes(true,endereco,estilo,saida,formato,largura,altura,rolagem,zoom,texto,false,em_janela,fechar_apos,reduzir,avancar,t,mecanismo,webassis,vetorial);
 }
 
 /// Explica o erro da aba no terminal e, se houver tela, numa página de erro.
@@ -255,8 +263,10 @@ safe fn desenhar(borrow guia:aba::Aba,borrow mut tela:raster::Tela,t:int,borrow 
     if(codigo==aba::OK){
         tela.limpar(tema::paleta(pintor::tema_da_pagina(guia.quadro(),t)).pagina);
         interface::desenhar_barra(tela,p,guia.titulo(),barra,aba::local(url),false,editando,voltar,avancar);
+        tela.usar_vetorial(guia.vetorial_ligado());
         pintor::pintar(guia.quadro(),guia.valores(),guia.em_foco(),t,tela,area.x+m,area.y+m,area);
-        selecao::pintar(guia.quadro(),guia.selecao_de(),guia.selecao_ate(),t,tela,area.x+m,area.y+m,area);
+        selecao::pintar(guia.quadro(),guia.selecao_de(),guia.selecao_ate(),t,tela,area.x+m,area.y+m,area,guia.metrica());
+        tela.usar_vetorial(false);
     }else{
         interface::desenhar_barra(tela,p,utf8("Erro"),barra,aba::local(url),codigo==aba::REDE_DESLIGADA,editando,voltar,avancar);
         explicar(guia,tela,p,true);
@@ -305,7 +315,7 @@ safe fn navegar(o:Opcoes,borrow mut b:busca::Busca,borrow url:slice<byte>,borrow
     own guias:owned::OwnedArray<aba::Aba>=new owned::OwnedArray<aba::Aba>();
     own historicos:owned::OwnedArray<navegacao::Historico>=new owned::OwnedArray<navegacao::Historico>();
     own rolagens:*int=alloc<int>(interface::MAXIMO_ABAS);own codigos:*int=alloc<int>(interface::MAXIMO_ABAS);
-    guias.push(new aba::Aba());guias.get_mut(0).reduzir_movimento(o.reduzir);historicos.push(new navegacao::Historico());historicos.get_mut(0).visitar(url);
+    guias.push(new aba::Aba());guias.get_mut(0).reduzir_movimento(o.reduzir);guias.get_mut(0).usar_vetorial(o.vetorial);historicos.push(new navegacao::Historico());historicos.get_mut(0).visitar(url);
     let atual:int=0;
     // A folha de --estilo vale só para a primeira página; as outras usam a vizinha.
     own estilo_atual:binary::Buffer=new binary::Buffer();estilo_atual.append(estilo);
@@ -325,7 +335,7 @@ safe fn navegar(o:Opcoes,borrow mut b:busca::Busca,borrow url:slice<byte>,borrow
     let trocar_para:int= -1;let fechar:int= -1;let nova:bool=false;let nova_destino:bool=false;
     while(!feito){
         if(nova && guias.size()<interface::MAXIMO_ABAS){
-            guias.push(new aba::Aba());guias.get_mut(guias.size()-1).reduzir_movimento(o.reduzir);historicos.push(new navegacao::Historico());
+            guias.push(new aba::Aba());guias.get_mut(guias.size()-1).reduzir_movimento(o.reduzir);guias.get_mut(guias.size()-1).usar_vetorial(o.vetorial);historicos.push(new navegacao::Historico());
             val n:int=guias.size()-1;rolagens[n]=0;codigos[n]=VAZIA;
             if(nova_destino){historicos.get_mut(n).visitar(destino.as_slice());codigos[n]=aba::OK;rolagens[n]= -1;}
             else{trocar_para=n;}
@@ -547,7 +557,7 @@ safe fn main():int{
     val area:raster::Area=interface::conteudo(o.largura,o.altura);
     val m:int=interface::MARGEM;
     own guia:aba::Aba=new aba::Aba();
-    guia.reduzir_movimento(o.reduzir);
+    guia.reduzir_movimento(o.reduzir);guia.usar_vetorial(o.vetorial);
     let codigo:int=busca::abrir(b,guia,url,slice_of(estilo.data,0,estilo_bytes),area.largura-2*m,area.altura-2*m,o.rolagem,o.zoom*65536/100);
     // --avancar: o mesmo relógio da janela, em passos de 16 ms, sem esperar de verdade.
     let falta:int=o.avancar;
@@ -562,7 +572,9 @@ safe fn main():int{
         if(com_tela){
             tela.limpar(tema::paleta(pintor::tema_da_pagina(guia.quadro(),o.tema)).pagina);
             interface::desenhar(tela,p,guia.titulo(),url,aba::local(url),false);
+            tela.usar_vetorial(guia.vetorial_ligado());
             pintor::pintar(guia.quadro(),guia.valores(),guia.em_foco(),o.tema,tela,area.x+m,area.y+m,area);
+            tela.usar_vetorial(false);
         }
     }else{
         if(com_tela){interface::desenhar(tela,p,utf8("Erro"),url,aba::local(url),codigo==aba::REDE_DESLIGADA);}
