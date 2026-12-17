@@ -156,7 +156,9 @@ teclado e o mouse falsos vêm de `tests/ferramentas/x11-entrada.assis`.
 | `motor/raster.assis` | rasterizador por software, PNG e PPM |
 | `motor/fonte.assis` | fonte bitmap 8x16 gerada por `tools/gerar-fonte.py` |
 | `motor/bibliotecas.assis` | bibliotecas de componentes `.htdc` ligadas no head (HTDL 0.6) |
-| `motor/acessibilidade.assis` | árvore acessível da página (papel, nome, estados) |
+| `motor/acessibilidade.assis` | árvore acessível da página (papel, nome, estados) e o espelho da janela |
+| `plataforma/dbus.assis` | cliente D-Bus mínimo (mensagens, socket Unix, autenticação) |
+| `plataforma/atspi.assis` | AT-SPI: publica a árvore e o foco para leitores de tela do Linux |
 | `motor/vetorial.assis` | leitor TrueType (cmap, glyf, hmtx) e rasterizador de contornos com cache |
 | `motor/fonte_dados.assis` | Atkinson Hyperlegible embutida, gerada por `tools/gerar-fonte-vetorial.py` de `fontes/` |
 | `motor/padrao.fs` | folha padrão do navegador (gera `motor/padrao.assis`) |

@@ -1,6 +1,7 @@
 """Testes de ponta a ponta do esqueleto do AssisBrowser."""
 import importlib.util
 import os
+import re
 import shutil
 import time
 import struct
@@ -79,7 +80,7 @@ class Navegador(unittest.TestCase):
         r = rodar('exemplos/formularios.htdl', '--arvore')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         linhas = r.stdout.splitlines()
-        self.assertEqual(linhas[0], 'janela "AssisBrowser"')
+        self.assertEqual(linhas[0], 'janela "Formulário de teste — AssisBrowser"')
         self.assertIn('  aba "Formulário de teste" [selecionada]', linhas)
         self.assertIn('  campo de endereço "exemplos/formularios.htdl"', linhas)
         self.assertIn('  documento "Formulário de teste"', linhas)
@@ -803,6 +804,66 @@ class JanelaX11(unittest.TestCase):
                                              fechar=1000, extra=ambiente)
         self.assertEqual(codigo, 0, texto)
         self.assertNotEqual(self.pagina(meio), self.pagina(direto))
+
+    def test_atspi_publica_a_arvore_e_o_foco(self):
+        # Barramento de acessibilidade próprio (dbus-daemon) e gdbus como leitor de tela.
+        if not shutil.which('dbus-daemon') or not shutil.which('gdbus'):
+            self.skipTest('sem dbus-daemon/gdbus')
+        daemon = subprocess.Popen(['dbus-daemon', '--session', '--nofork', '--print-address=1'],
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        try:
+            endereco = daemon.stdout.readline().strip()
+            ambiente = dict(os.environ, DISPLAY=self.display, AT_SPI_BUS_ADDRESS=endereco)
+            argumentos = [BIN, 'exemplos/formularios.htdl', '--janela', '--largura', 700, '--altura', 400, '--fechar-apos', 6000]
+            monitor = subprocess.Popen(['dbus-monitor', '--address', endereco, "type='signal',interface='org.a11y.atspi.Event.Object'"],
+                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) if shutil.which('dbus-monitor') else None
+            navegador = subprocess.Popen([str(a) for a in argumentos], cwd=REPO, env=ambiente,
+                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            time.sleep(1.0)
+            def chamar(*args):
+                r = subprocess.run(['gdbus', 'call', '--address', endereco, *args], capture_output=True, text=True, timeout=10,
+                                   env=dict(os.environ, LC_ALL='C.UTF-8'))
+                self.assertEqual(r.returncode, 0, r.stderr)
+                return r.stdout.strip()
+            nomes = chamar('--dest', 'org.freedesktop.DBus', '--object-path', '/org/freedesktop/DBus',
+                           '--method', 'org.freedesktop.DBus.ListNames')
+            nome = sorted(re.findall(r"':1\.(\d+)'", nomes), key=int)[0]
+            alvo = ['--dest', ':1.' + nome]
+            def objeto(caminho, metodo, *args):
+                return chamar(*alvo, '--object-path', '/org/a11y/atspi/accessible/' + caminho, '--method', metodo, *args)
+            self.assertEqual(objeto('root', 'org.a11y.atspi.Accessible.GetRole'), '(uint32 75,)')          # aplicação
+            self.assertEqual(objeto('1', 'org.a11y.atspi.Accessible.GetRole'), '(uint32 23,)')             # janela
+            self.assertIn('Formulário de teste', objeto('1', 'org.freedesktop.DBus.Properties.Get', 'org.a11y.atspi.Accessible', 'Name'))
+            self.assertEqual(objeto('7', 'org.a11y.atspi.Accessible.GetRole'), '(uint32 95,)')             # documento
+            self.assertEqual(objeto('9', 'org.a11y.atspi.Accessible.GetRole'), '(uint32 83,)')             # título
+            self.assertIn("'level': '1'", objeto('9', 'org.a11y.atspi.Accessible.GetAttributes'))
+            filhos = objeto('1', 'org.a11y.atspi.Accessible.GetChildren')
+            self.assertEqual(filhos.count('/org/a11y/atspi/accessible/'), 6)                               # aba, 3 botões, endereço, documento
+            # Tab leva o foco ao primeiro campo: o estado FOCUSED (bit 12) aparece nele.
+            r = subprocess.run([str(self.entrada), 'tecla:ff09', 'esperar:300'], env=ambiente, capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            focados = []
+            for k in range(1, 200):
+                r = subprocess.run(['gdbus', 'call', '--address', endereco, *alvo, '--object-path', '/org/a11y/atspi/accessible/%d' % k,
+                                    '--method', 'org.a11y.atspi.Accessible.GetState'], capture_output=True, text=True, timeout=10)
+                if 'UnknownObject' in r.stderr:
+                    break
+                estado = r.stdout
+                bits = [int(v) for v in re.findall(r'(\d+)(?=[,\]])', estado.replace('uint32', ''))]
+                if bits and bits[0] & (1 << 12):
+                    focados.append(k)
+            self.assertEqual(len(focados), 1, focados)
+            self.assertIn('Nome', objeto(str(focados[0]), 'org.freedesktop.DBus.Properties.Get', 'org.a11y.atspi.Accessible', 'Name'))
+            navegador.communicate(timeout=30)
+            if monitor:
+                monitor.terminate()
+                eventos = monitor.communicate(timeout=10)[0]
+                self.assertIn('StateChanged', eventos)
+                self.assertIn('focused', eventos)
+        finally:
+            daemon.terminate()
+            daemon.wait(timeout=10)
+            daemon.stdout.close()
 
     def test_arrastar_seleciona_e_ctrl_c_copia(self):
         comandos = ['esperar:150', 'segurar:42,188', 'mover:100,188', 'mover:156,188', 'esperar:100', 'soltar',

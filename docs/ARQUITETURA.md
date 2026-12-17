@@ -101,9 +101,10 @@ daqui.
   resto passa pelo cmap) e sem hinting nem kerning; negrito usa a variante
   Bold e itálico é inclinado (não há arquivo itálico). A moldura ainda usa a
   fonte bitmap.
-- A árvore acessível existe (`--arvore`), mas ainda não chega ao sistema:
-  AT-SPI (Linux), MSAA (Windows) e NSAccessibility (macOS) são as próximas
-  fases. Também faltam IME e cursor de mão em links.
+- A árvore acessível chega ao Linux por AT-SPI (só leitura: papel, nome,
+  estados, caixas e foco; faltam as interfaces Text, Action e Value e as
+  coordenadas de tela). MSAA (Windows) e NSAccessibility (macOS) são as
+  próximas fases. Também faltam IME e cursor de mão em links.
 
 ## Próximas etapas
 
@@ -211,6 +212,35 @@ um nível. Regras:
 página, um nó por linha. A proposta com as fases seguintes (AT-SPI por D-Bus em
 AssisScript, MSAA depois de `export fn` no AssisScript, NSAccessibility com a
 janela macOS) está em https://claude.ai/artifact/W1zyNmJyr5wPW4EQERWgfy.
+
+## AT-SPI no Linux (0.7.5)
+
+Leitores de tela do Linux (Orca) leem a árvore pelo barramento de
+acessibilidade, um D-Bus próprio. Tudo é AssisScript, sem libdbus nem
+libatspi:
+
+- `plataforma/dbus.assis`: cliente D-Bus mínimo. Escreve e lê mensagens
+  little-endian (tipos básicos, arrays, structs, variantes), conecta por
+  socket Unix (`unix:path=` e `unix:abstract=`), autentica com `EXTERNAL`
+  e chama `Hello`. Leitura sem bloquear (`MSG_DONTWAIT`), então o laço da
+  janela nunca espera o leitor de tela.
+- `plataforma/atspi.assis`: a `Ponte`. Pega o endereço do barramento em
+  `AT_SPI_BUS_ADDRESS` ou em `org.a11y.Bus.GetAddress` (barramento de
+  sessão), registra a aplicação com `Socket.Embed` e responde às
+  interfaces `Accessible`, `Component`, `Application`, `Properties`, `Peer`
+  e `Introspectable`. Sem barramento, a ponte fica desligada e o navegador
+  segue igual.
+- `acessibilidade::Espelho`: cópia plana da árvore da janela (moldura +
+  página), com as caixas já em coordenadas da janela. A ponte responde só a
+  partir do espelho, nunca do documento, então uma pergunta do leitor de
+  tela não toca a página.
+
+A cada quadro apresentado o navegador remonta o espelho; a ponte manda
+`Document.LoadComplete` quando o documento muda (outra aba ou outro endereço)
+e `StateChanged focused` + `Focus` quando o foco muda. A aplicação é
+`/org/a11y/atspi/accessible/root` e o nó `i` do espelho é
+`/org/a11y/atspi/accessible/<i+1>`. O teste `test_atspi_publica_a_arvore_e_o_foco`
+sobe um `dbus-daemon` próprio e confere a árvore e o foco com `gdbus`.
 
 ## Fonte vetorial (0.7.1)
 

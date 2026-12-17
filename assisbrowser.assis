@@ -28,6 +28,7 @@ import "motor/busca.assis";
 import "motor/rede.assis";
 import "motor/politica.assis";
 import "plataforma/janela.assis";
+import "plataforma/atspi.assis";
 import "std/time.assis";
 import "std/pageframe.assis";
 
@@ -229,18 +230,35 @@ safe fn explicar(borrow guia:aba::Aba,borrow mut tela:raster::Tela,p:tema::Palet
 }
 
 /// A página como texto: título, depois as linhas na ordem do layout.
-/// Árvore acessível da janela: moldura (uma aba) e a página, como um leitor de tela a recebe.
-safe fn mostrar_arvore(borrow guia:aba::Aba,borrow url:slice<byte>):void{
-    own saida:binary::Buffer=new binary::Buffer();
-    acessibilidade::linha(saida,0,acessibilidade::JANELA,"AssisBrowser",0,-1,0);
-    acessibilidade::linha(saida,1,acessibilidade::ABA,guia.titulo(),acessibilidade::SELECIONADA,-1,0);
-    acessibilidade::linha(saida,1,acessibilidade::BOTAO,"Voltar",acessibilidade::DESABILITADO,-1,0);
-    acessibilidade::linha(saida,1,acessibilidade::BOTAO,"Avançar",acessibilidade::DESABILITADO,-1,0);
-    acessibilidade::linha(saida,1,acessibilidade::BOTAO,"Recarregar",0,-1,0);
-    acessibilidade::linha(saida,1,acessibilidade::CAMPO_ENDERECO,url,0,-1,0);
+/// Árvore acessível da janela inteira: moldura (abas, botões, endereço) e a página.
+safe fn montar_espelho(borrow guia:aba::Aba,codigo:int,borrow url:slice<byte>,voltar:bool,avancar:bool,
+        largura:int,altura:int,borrow mut espelho:acessibilidade::Espelho):void{
+    espelho.limpar();
+    own titulo:binary::Buffer=new binary::Buffer();
+    if(codigo==aba::OK){titulo.append(guia.titulo());titulo.append(" — ");}
+    titulo.append("AssisBrowser");
+    val nada:pageframe::Rect=new pageframe::Rect();
+    espelho.por(acessibilidade::JANELA,0,-1,0,new pageframe::Rect(0,0,largura,altura),0,titulo.as_slice());
+    if(codigo==aba::OK){espelho.por(acessibilidade::ABA,acessibilidade::SELECIONADA,-1,0,nada,1,guia.titulo());}
+    else{espelho.por(acessibilidade::ABA,acessibilidade::SELECIONADA,-1,0,nada,1,"Erro");}
+    let e_voltar:int=0;if(!voltar){e_voltar=acessibilidade::DESABILITADO;}
+    let e_avancar:int=0;if(!avancar){e_avancar=acessibilidade::DESABILITADO;}
+    espelho.por(acessibilidade::BOTAO,e_voltar,-1,0,nada,1,"Voltar");
+    espelho.por(acessibilidade::BOTAO,e_avancar,-1,0,nada,1,"Avançar");
+    espelho.por(acessibilidade::BOTAO,0,-1,0,nada,1,"Recarregar");
+    espelho.por(acessibilidade::CAMPO_ENDERECO,0,-1,0,nada,1,url);
+    if(codigo!=aba::OK){return;}
+    val area:raster::Area=interface::conteudo(largura,altura);val m:int=interface::MARGEM;
     own arvore:acessibilidade::Arvore=new acessibilidade::Arvore();
     arvore.montar(guia.quadro(),guia.documento(),guia.em_foco(),1);
-    arvore.escrever(guia.quadro(),saida);
+    espelho.copiar(arvore,guia.quadro(),area.x+m,area.y+m,new pageframe::Rect(area.x,area.y,area.largura,area.altura));
+}
+
+/// --arvore: a árvore acessível da janela, um nó por linha.
+safe fn mostrar_arvore(borrow guia:aba::Aba,borrow url:slice<byte>,largura:int,altura:int):void{
+    own espelho:acessibilidade::Espelho=new acessibilidade::Espelho();
+    montar_espelho(guia,aba::OK,url,false,false,largura,altura,espelho);
+    own saida:binary::Buffer=new binary::Buffer();espelho.escrever(saida);
     // print já termina a linha.
     print(slice_of(saida.as_slice(),0,saida.size()-1));
 }
@@ -389,6 +407,10 @@ safe fn navegar(o:Opcoes,borrow mut b:busca::Busca,borrow url:slice<byte>,borrow
     let ir:int=0;e=abrir_de_novo(e,o.rolagem);
     // Pedidos sobre abas, feitos no fim de uma volta e atendidos no começo da próxima.
     let trocar_para:int= -1;let fechar:int= -1;let nova:bool=false;let nova_destino:bool=false;
+    // Acessibilidade: a árvore vai para o barramento AT-SPI (Linux) quando ele existe.
+    own ponte:atspi::Ponte=new atspi::Ponte();ponte.iniciar();
+    own espelho:acessibilidade::Espelho=new acessibilidade::Espelho();
+    own documento_servido:binary::Buffer=new binary::Buffer();
     while(!feito){
         if(nova && guias.size()<interface::MAXIMO_ABAS){
             guias.push(new aba::Aba());guias.get_mut(guias.size()-1).reduzir_movimento(o.reduzir);guias.get_mut(guias.size()-1).usar_vetorial(o.vetorial);historicos.push(new navegacao::Historico());
@@ -456,6 +478,15 @@ safe fn navegar(o:Opcoes,borrow mut b:busca::Busca,borrow url:slice<byte>,borrow
                 }
                 j.apresentar(tela);
             }
+            if(ponte.ativa()){
+                borrow h:navegacao::Historico=historicos.get(atual);
+                montar_espelho(guias.get(atual),codigo,h.endereco(),h.pode_voltar(),h.pode_avancar(),e.largura,e.altura,espelho);
+                // Documento novo: outra aba ou outro endereço.
+                own chave:binary::Buffer=new binary::Buffer();chave.append_int(atual);chave.push(byte(32));chave.append(h.endereco());
+                val novo:bool=codigo==aba::OK && (chave.size()!=documento_servido.size() || !str::equals(chave.as_slice(),documento_servido.as_slice()));
+                if(novo){documento_servido.clear();documento_servido.append(chave.as_slice());}
+                ponte.atualizar(espelho,novo);
+            }
             if(!titulo_posto){
                 own nome:binary::Buffer=new binary::Buffer();
                 if(codigo==aba::OK){nome.append(guias.get(atual).titulo());nome.append(utf8(" — "));}
@@ -467,6 +498,7 @@ safe fn navegar(o:Opcoes,borrow mut b:busca::Busca,borrow url:slice<byte>,borrow
         // da frente anima; as de fundo e a janela minimizada ficam paradas (o tempo não conta).
         val animando:bool=codigo==aba::OK && j.visivel() && guias.get(atual).movendo();
         let espera:int=50;if(animando){espera=16;}
+        ponte.atender();
         val ev:janela::Evento=j.esperar(espera);
         if(animando){
             val agora:int=monotonic_ms();val passou:int=agora-marco;
@@ -637,7 +669,7 @@ safe fn main():int{
                 print(sobre.as_slice());
             }
         }
-        if(o.arvore){mostrar_arvore(guia,url);}
+        if(o.arvore){mostrar_arvore(guia,url,o.largura,o.altura);}
         if(com_tela){
             tela.limpar(tema::paleta(pintor::tema_da_pagina(guia.quadro(),o.tema)).pagina);
             interface::desenhar(tela,p,guia.titulo(),url,aba::local(url),false);
