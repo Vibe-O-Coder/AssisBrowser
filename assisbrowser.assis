@@ -20,6 +20,7 @@ import "motor/pintor.assis";
 import "motor/interface.assis";
 import "motor/tema.assis";
 import "plataforma/preferencias.assis";
+import "motor/selecao.assis";
 import "motor/controle.assis";
 import "motor/navegacao.assis";
 import "plataforma/janela.assis";
@@ -33,7 +34,7 @@ value struct Opcoes{
 }
 
 safe fn ajuda():void{
-    print("AssisBrowser 0.5.1");
+    print("AssisBrowser 0.6.0");
     print("");
     print("Uso: assisbrowser <arquivo.htdl> [opções]");
     print("");
@@ -220,6 +221,7 @@ safe fn desenhar(borrow guia:aba::Aba,borrow mut tela:raster::Tela,t:int,borrow 
         tela.limpar(tema::paleta(pintor::tema_da_pagina(guia.quadro(),t)).pagina);
         interface::desenhar_barra(tela,p,guia.titulo(),barra,aba::local(url),false,editando,voltar,avancar);
         pintor::pintar(guia.quadro(),guia.valores(),guia.em_foco(),t,tela,area.x+m,area.y+m,area);
+        selecao::pintar(guia.quadro(),guia.selecao_de(),guia.selecao_ate(),t,tela,area.x+m,area.y+m,area);
     }else{
         interface::desenhar_barra(tela,p,utf8("Erro"),barra,aba::local(url),codigo==aba::REDE_DESLIGADA,editando,voltar,avancar);
         explicar(guia,tela,p,true);
@@ -412,6 +414,14 @@ safe fn navegar(o:Opcoes,borrow url:slice<byte>,borrow estilo:slice<byte>):int{
         }
         if(ctrl && ev.a==76){                                                            // Ctrl+L
             editando=true;digitado.clear();digitado.append(historicos.get(atual).endereco());e=so_redesenhar(e);continue;
+        }
+        // Seleção de texto: Ctrl+A seleciona a página, Ctrl+C copia (fora de um campo em edição).
+        if(ctrl && codigo==aba::OK && !guias.get(atual).editando_campo() && (ev.a==65 || ev.a==67)){
+            if(ev.a==65 && guias.get_mut(atual).selecionar_tudo()){e=so_redesenhar(e);}
+            if(ev.a==67 && guias.get(atual).tem_selecao()){
+                own copiado:binary::Buffer=new binary::Buffer();guias.get(atual).texto_selecionado(copiado);j.copiar(copiado.as_slice());
+            }
+            continue;
         }
         if(alt && ev.a==janela::ESQUERDA){if(historicos.get_mut(atual).voltar()){ir=2;}continue;}
         if(alt && ev.a==janela::DIREITA){if(historicos.get_mut(atual).avancar()){ir=2;}continue;}

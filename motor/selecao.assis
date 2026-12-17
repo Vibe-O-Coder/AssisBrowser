@@ -1,0 +1,73 @@
+namespace selecao;
+// Seleção de texto da página: posições são bytes do conteúdo do quadro
+// (Frame.run(j).start), que não mudam quando o layout é refeito com o mesmo
+// documento (rolagem, zoom, hover, molas). A fonte é monoespaçada, então a
+// coluna de um caractere vem do avanço (raster::avanco), como em pintor::medir.
+import "std/pageframe.assis";
+import "std/binary.assis";
+import "raster.assis";
+import "tema.assis";
+
+safe fn avanco_da_linha(borrow f:pageframe::Frame,j:int):int{
+    return raster::avanco(pageframe::pixels(f.box(f.run(j).box).text_size));
+}
+/// Byte de `texto` onde começa o caractere número `n` (ou o fim).
+safe fn byte_do_caractere(borrow texto:slice<byte>,n:int):int{
+    let visto:int=0;
+    for(let i:int=0;i<len(texto);i++){if((int(texto[i])&0xc0)!=0x80){if(visto==n){return i;}visto++;}}
+    return len(texto);
+}
+pure fn distancia(v:int,a:int,b:int):int{if(v<a){return a-v;}if(v>b){return v-b;}return 0;}
+
+/// Posição (byte do conteúdo) mais perto de (x,y), em coordenadas do quadro.
+/// A linha é a que contém y (ou a mais próxima); dentro dela, a borda de
+/// caractere mais próxima de x. -1 se a página não tem texto.
+public safe fn posicao(borrow f:pageframe::Frame,x:int,y:int):int{
+    let melhor:int= -1;let vertical:int=0;let horizontal:int=0;
+    for(let j:int=0;j<f.run_count();j++){val r:pageframe::Run=f.run(j);
+        val dv:int=distancia(y,r.bounds.y,r.bounds.y+r.bounds.height-1);val dh:int=distancia(x,r.bounds.x,r.bounds.x+r.bounds.width);
+        if(melhor<0 || dv<vertical || (dv==vertical && dh<horizontal)){melhor=j;vertical=dv;horizontal=dh;}
+    }
+    if(melhor<0){return -1;}
+    val r:pageframe::Run=f.run(melhor);val adv:int=avanco_da_linha(f,melhor);
+    let n:int=(x-r.bounds.x+adv/2)/adv;if(x<r.bounds.x){n=0;}
+    return r.start+byte_do_caractere(f.run_text(melhor),n);
+}
+/// Fim do conteúdo com texto (para Ctrl+A).
+public safe fn fim(borrow f:pageframe::Frame):int{
+    let n:int=0;for(let j:int=0;j<f.run_count();j++){val r:pageframe::Run=f.run(j);n=raster::maior(n,r.start+r.size);}return n;
+}
+/// Pinta o destaque translúcido sobre [a,b) já desenhado (dx,dy = origem do quadro na tela).
+public safe fn pintar(borrow f:pageframe::Frame,a:int,b:int,t:int,borrow mut tela:raster::Tela,dx:int,dy:int,janela:raster::Area):void{
+    if(a>=b){return;}
+    val cor:int=(tema::padrao(t,tema::SELECAO)&0xffffff00)|0x8c;
+    for(let j:int=0;j<f.run_count();j++){val r:pageframe::Run=f.run(j);
+        val de:int=raster::maior(a,r.start);val ate:int=raster::menor(b,r.start+r.size);
+        // Uma linha inteira dentro da seleção também destaca o fim (a quebra).
+        if(de>ate || (de==ate && !(a<=r.start && b>r.start+r.size))){continue;}
+        val adv:int=avanco_da_linha(f,j);borrow texto:slice<byte>=f.run_text(j);
+        val x0:int=r.bounds.x+raster::caracteres(slice_of(texto,0,de-r.start))*adv;
+        let x1:int=r.bounds.x+raster::caracteres(slice_of(texto,0,ate-r.start))*adv;
+        if(b>r.start+r.size){x1+=adv/2;}
+        val c:pageframe::Rect=f.content_clip(r.box);
+        val recorte:raster::Area=raster::cortar(new raster::Area(c.x+dx,c.y+dy,c.width,c.height),janela);
+        tela.retangulo(new raster::Area(x0+dx,r.bounds.y+dy,raster::maior(1,x1-x0),r.bounds.height),recorte,cor);
+    }
+}
+/// Texto de [a,b) em `saida`: linhas da mesma caixa juntas por espaço quando a
+/// quebra foi do layout, e por nova linha entre caixas ou linhas em alturas diferentes.
+public safe fn texto(borrow f:pageframe::Frame,a:int,b:int,borrow mut saida:binary::Buffer):void{
+    saida.clear();if(a>=b){return;}
+    let caixa:int= -1;let fim_anterior:int= -1;
+    for(let j:int=0;j<f.run_count();j++){val r:pageframe::Run=f.run(j);
+        val de:int=raster::maior(a,r.start);val ate:int=raster::menor(b,r.start+r.size);if(de>=ate){continue;}
+        if(caixa>=0){
+            if(r.box!=caixa){saida.append(utf8("\n"));}
+            else if(r.start>fim_anterior){
+                // Entre linhas da mesma caixa: a quebra do layout comeu um espaço; uma quebra forçada (byte 10) vira nova linha.
+                if(f.content_byte(fim_anterior)==10){saida.append(utf8("\n"));}else{saida.append(utf8(" "));}
+            }
+        }
+        saida.append(slice_of(f.run_text(j),de-r.start,ate-de));caixa=r.box;fim_anterior=r.start+r.size;
+    }
+}

@@ -163,6 +163,12 @@ G. **SansSCript na tela** (molas em 0.4.0, mundos físicos em 0.5.0): a página 
    com mola em `offsetX/Y` é `S301`. Abas de fundo e janela minimizada não
    animam (o tempo não conta), e a preferência de movimento do sistema (GTK, KDE,
    Windows) liga o modo reduzido, lida em `plataforma/preferencias.assis`.
+J. **Seleção e cópia** (feito em 0.6.0): posições são bytes do conteúdo do
+   quadro, estáveis entre layouts do mesmo documento; `motor/selecao.assis`
+   mapeia ponto -> posição (fonte monoespaçada), pinta o destaque e monta o
+   texto (espaço entre linhas quebradas pelo layout, nova linha entre caixas).
+   `Janela.copiar` vira dona do CLIPBOARD/PRIMARY no X11 e responde aos
+   SelectionRequest; no Windows usa CF_UNICODETEXT.
 H. **AssisWeb**: scripts de página isolados (worker do AssisScript), API
    limitada concedida pelo navegador.
 I. **Busca**: WebAssis como padrão, Google e DuckDuckGo como opções explícitas,

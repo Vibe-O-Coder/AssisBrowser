@@ -915,6 +915,10 @@ public final class Frame{
     }
     fn run(borrow self,index:int):Run{assert(self.active && index>=0 && index<self.lines);return self.runs[index];}
     fn run_text(borrow self,index:int):borrow(self) slice<byte>{val r:Run=self.run(index);return slice_of(self.content,r.start,r.size);}
+    /// Byte `position` do conteúdo de texto (10 = quebra forçada), ou -1 fora dele.
+    fn content_byte(borrow self,position:int):int{
+        if(!self.active || position<0 || position>=self.used){return -1;}return int(self.content[position]);
+    }
     /// Primeiro pedaço de estilo da linha `index`, ou -1 se a linha tem um estilo só (o da caixa).
     fn run_first_piece(borrow self,index:int):int{assert(self.active && index>=0 && index<self.lines);return self.first_piece[index];}
     fn piece_count(borrow self):int{return self.piece_total;}
