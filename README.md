@@ -41,7 +41,11 @@ F7 troca o tema (claro, escuro e alto contraste); `--tema` escolhe o inicial.
 
 Se houver `pagina.sscr` ao lado do `.htdl`, as molas do SansSCript animam a
 página (hover, foco e clique mudam o FluxStyle); `--reduzir-movimento` desliga
-a animação e leva tudo direto ao destino. Com `world` (SansSCript 0.3), os
+a animação e leva tudo direto ao destino. Isso já é o padrão quando o sistema
+pede menos movimento (GTK `gtk-enable-animations=false`, KDE
+`AnimationDurationFactor=0` ou "Mostrar animações" desligado no Windows);
+`--com-movimento` anima mesmo assim. Só a aba da frente anima, e nada anima com
+a janela minimizada. Com `world` (SansSCript 0.3), os
 corpos caem, se empilham e podem ser arrastados e arremessados com o mouse
 (veja `exemplos/movimento/bancada.htdl`).
 

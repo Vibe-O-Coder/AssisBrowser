@@ -481,10 +481,10 @@ class JanelaX11(unittest.TestCase):
         cls.xvfb.kill()
         cls.xvfb.wait()
 
-    def janela(self, pagina, comandos, *opcoes, fechar=3000):
+    def janela(self, pagina, comandos, *opcoes, fechar=3000, extra=None):
         """Abre a janela, manda `comandos` e devolve (código, segundos, png final)."""
         saida = TMP / ('janela-%d.png' % time.monotonic_ns())
-        ambiente = dict(os.environ, DISPLAY=self.display)
+        ambiente = dict(os.environ, DISPLAY=self.display, **(extra or {}))
         inicio = time.monotonic()
         argumentos = [BIN, pagina, '--janela', '--largura', 700, '--altura', 400, '--fechar-apos', fechar, '--png', saida, *opcoes]
         navegador = subprocess.Popen([str(a) for a in argumentos],
@@ -710,6 +710,21 @@ class JanelaX11(unittest.TestCase):
         fundo = [x for x in range(220, 684, 4) if pixel(x, 360) == self.AZUL]
         self.assertTrue(fundo, 'cartão azul não está no fundo à direita')
         self.assertNotEqual(pixel(40, 259), self.AZUL)
+
+    def test_preferencia_do_sistema_reduz_movimento(self):
+        # GTK com animações desligadas: igual a --reduzir-movimento; --com-movimento anima mesmo assim.
+        config = TMP / 'config-sem-animacao'
+        (config / 'gtk-3.0').mkdir(parents=True, exist_ok=True)
+        (config / 'gtk-3.0' / 'settings.ini').write_text('[Settings]\ngtk-enable-animations = false\n', encoding='utf-8')
+        ambiente = {'XDG_CONFIG_HOME': str(config)}
+        _, _, direto, _ = self.janela(self.sem_movimento(), ['esperar:100', 'mover:300,222', 'esperar:400'])
+        codigo, _, sistema, texto = self.janela(self.CARTOES, ['esperar:100', 'mover:300,222', 'esperar:400'], extra=ambiente)
+        self.assertEqual(codigo, 0, texto)
+        self.assertEqual(self.pagina(sistema), self.pagina(direto))
+        codigo, _, meio, texto = self.janela(self.CARTOES, ['esperar:100', 'mover:300,222'], '--com-movimento',
+                                             fechar=1000, extra=ambiente)
+        self.assertEqual(codigo, 0, texto)
+        self.assertNotEqual(self.pagina(meio), self.pagina(direto))
 
     def test_esc_fecha(self):
         codigo, segundos, _, texto = self.janela('exemplos/inicio.htdl', ['esperar:200', 'tecla:ff1b'], fechar=20000)

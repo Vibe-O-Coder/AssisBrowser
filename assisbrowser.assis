@@ -19,6 +19,7 @@ import "motor/raster.assis";
 import "motor/pintor.assis";
 import "motor/interface.assis";
 import "motor/tema.assis";
+import "plataforma/preferencias.assis";
 import "motor/controle.assis";
 import "motor/navegacao.assis";
 import "plataforma/janela.assis";
@@ -32,7 +33,7 @@ value struct Opcoes{
 }
 
 safe fn ajuda():void{
-    print("AssisBrowser 0.5.0");
+    print("AssisBrowser 0.5.1");
     print("");
     print("Uso: assisbrowser <arquivo.htdl> [opções]");
     print("");
@@ -46,7 +47,8 @@ safe fn ajuda():void{
     print("  --rolar <px>            rolagem vertical inicial");
     print("  --zoom <porcentagem>    zoom da página, 50 a 400 (padrão 100)");
     print("  --fechar-apos <ms>      fecha a janela sozinha (testes e demonstrações)");
-    print("  --reduzir-movimento     molas do SansSCript vão direto ao destino");
+    print("  --reduzir-movimento     molas do SansSCript vão direto ao destino (padrão se o sistema pede menos movimento)");
+    print("  --com-movimento         anima mesmo se o sistema pede menos movimento");
     print("  --avancar <ms>          sem janela: anima o SansSCript esse tempo antes de desenhar");
     print("  --tema <nome>           claro (padrão), escuro ou contraste (alto contraste)");
     print("");
@@ -73,7 +75,7 @@ safe fn numero(indice:int,minimo:int,maximo:int):int{
 safe fn ler_opcoes():Opcoes{
     let endereco:int=0;let estilo:int=0;let saida:int=0;let formato:int=0;
     let largura:int=1024;let altura:int=768;let rolagem:int=0;let zoom:int=100;let texto:bool=false;
-    let em_janela:bool=false;let fechar_apos:int=0;let reduzir:bool=false;let avancar:int=0;let t:int=tema::CLARO;
+    let em_janela:bool=false;let fechar_apos:int=0;let reduzir:bool=false;let com_movimento:bool=false;let avancar:int=0;let t:int=tema::CLARO;
     let i:int=1;
     while(i<arg_count()){
         own a:cli::Argument=cli::argument(i);
@@ -81,6 +83,7 @@ safe fn ler_opcoes():Opcoes{
         if(igual(a,utf8("--texto"))){texto=true;i++;continue;}
         if(igual(a,utf8("--janela"))){em_janela=true;i++;continue;}
         if(igual(a,utf8("--reduzir-movimento"))){reduzir=true;i++;continue;}
+        if(igual(a,utf8("--com-movimento"))){com_movimento=true;i++;continue;}
         if(i+1>=arg_count()){
             if(a.ok && a.size>0 && a.data[0]!='-' && endereco==0){endereco=i;i++;continue;}
             print("assisbrowser: opção incompleta ou desconhecida (use --ajuda)");return new Opcoes();
@@ -107,6 +110,8 @@ safe fn ler_opcoes():Opcoes{
     }
     if(endereco==0){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0);}
     if(saida==0 && !em_janela){texto=true;}
+    // Preferência do sistema (GTK/KDE no Linux, "Mostrar animações" no Windows).
+    if(!reduzir && !com_movimento){reduzir=preferencias::movimento_reduzido();}
     return new Opcoes(true,endereco,estilo,saida,formato,largura,altura,rolagem,zoom,texto,false,em_janela,fechar_apos,reduzir,avancar,t);
 }
 
@@ -355,10 +360,12 @@ safe fn navegar(o:Opcoes,borrow url:slice<byte>,borrow estilo:slice<byte>):int{
             }
         }
         if(o.fechar_apos>0 && time::remaining(prazo)<=0){feito=true;break;}
-        // SansSCript: enquanto houver mola em movimento, um quadro a cada ~16 ms.
-        let espera:int=50;if(codigo==aba::OK && guias.get(atual).movendo()){espera=16;}
+        // SansSCript: enquanto houver mola em movimento, um quadro a cada ~16 ms. Só a aba
+        // da frente anima; as de fundo e a janela minimizada ficam paradas (o tempo não conta).
+        val animando:bool=codigo==aba::OK && j.visivel() && guias.get(atual).movendo();
+        let espera:int=50;if(animando){espera=16;}
         val ev:janela::Evento=j.esperar(espera);
-        if(codigo==aba::OK && guias.get(atual).movendo()){
+        if(animando){
             val agora:int=monotonic_ms();val passou:int=agora-marco;
             if(passou>=12){marco=agora;codigo=guias.get_mut(atual).animar(passou);e=so_redesenhar(e);if(ev.tipo==janela::NADA){continue;}}
         }else{marco=monotonic_ms();}

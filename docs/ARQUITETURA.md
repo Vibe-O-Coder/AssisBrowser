@@ -160,8 +160,9 @@ G. **SansSCript na tela** (molas em 0.4.0, mundos físicos em 0.5.0): a página 
    é refeito quando as caixas relativas à região mudam (rolar não reinicia).
    O compositor soma `offset()` do corpo ao deslocamento; o ponteiro agarra,
    arrasta e arremessa corpos `draggable`, o foco protege o corpo, e um corpo
-   com mola em `offsetX/Y` é `S301`. Falta: pausar abas de fundo e ler a
-   preferência de movimento do sistema.
+   com mola em `offsetX/Y` é `S301`. Abas de fundo e janela minimizada não
+   animam (o tempo não conta), e a preferência de movimento do sistema (GTK, KDE,
+   Windows) liga o modo reduzido, lida em `plataforma/preferencias.assis`.
 H. **AssisWeb**: scripts de página isolados (worker do AssisScript), API
    limitada concedida pelo navegador.
 I. **Busca**: WebAssis como padrão, Google e DuckDuckGo como opções explícitas,

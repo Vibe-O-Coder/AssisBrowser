@@ -160,6 +160,8 @@ safe fn nativo_esperar(borrow mut e:*int,ms:int,borrow mut x:*byte,borrow mut ev
             if(l!=e[4] || a!=e[5]){e[4]=l;e[5]=a;ev[0]=TAMANHO;ev[1]=l;ev[2]=a;}return 1;
         }
         if(tipo==33 && ler64(x,56)==e[3]){ev[0]=FECHAR;return 1;}
+        // UnmapNotify/MapNotify: minimizada ou escondida, e de volta.
+        if(tipo==18){e[10]=1;return 1;}if(tipo==19){e[10]=0;return 1;}
     }
     return 1;
 }
@@ -205,6 +207,7 @@ extern("unused.so","user32.dll","CreateWindowExW") fn w_create(ex:u32,borrow cla
 extern("unused.so","user32.dll","ShowWindow") fn w_show(h:u64,modo:i32):i32;
 extern("unused.so","user32.dll","UpdateWindow") fn w_update(h:u64):i32;
 extern("unused.so","user32.dll","IsWindow") fn w_is_window(h:u64):i32;
+extern("unused.so","user32.dll","IsIconic") fn w_is_iconic(h:u64):i32;
 extern("unused.so","user32.dll","DestroyWindow") fn w_destroy(h:u64):i32;
 extern("unused.so","user32.dll","PeekMessageW") fn w_peek(borrow mut msg:*byte,h:u64,de:u32,ate:u32,remover:u32):i32;
 extern("unused.so","user32.dll","TranslateMessage") fn w_translate(borrow msg:*byte):i32;
@@ -285,6 +288,7 @@ safe fn nativo_esperar(borrow mut e:*int,ms:int,borrow mut m:*byte,borrow mut ev
         val mensagem:int=ler32(m,8);val wp:int=ler64(m,16);val lp:int=ler64(m,24);
         w_translate(m);w_dispatch(m);
         if(w_is_window(h)==i32(0)){e[8]=0;ev[0]=FECHAR;return 1;}
+        e[10]=0;if(w_is_iconic(h)!=i32(0)){e[10]=1;}
         own r:*byte=alloc<byte>(16);w_client(h,r);
         val l:int=ler32(r,8);val a:int=ler32(r,12);
         if(l>0 && a>0 && (l!=e[4] || a!=e[5])){e[4]=l;e[5]=a;ev[0]=TAMANHO;ev[1]=l;ev[2]=a;return 1;}
@@ -361,6 +365,8 @@ public final class Janela{
     fn erro(borrow self):int{return self.codigo;}
     fn largura(borrow self):int{return self.estado[4];}
     fn altura(borrow self):int{return self.estado[5];}
+    /// A janela está à vista? Minimizada ou escondida, as animações param.
+    fn visivel(borrow self):bool{return self.is_open() && self.estado[10]==0;}
 
     /// Espera até `ms` milissegundos (0..1000) por um evento; NADA se nenhum.
     fn esperar(borrow mut self,ms:int):Evento{
