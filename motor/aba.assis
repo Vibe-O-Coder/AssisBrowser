@@ -414,6 +414,8 @@ public final class Aba{
     fn erro_detalhe(borrow self):int{return self.detalhe;}
     fn quadro(borrow self):borrow(self) pageframe::Frame{assert(self.aberta);return self.atual;}
     fn titulo(borrow self):borrow(self) slice<byte>{assert(self.aberta);return self.atual.title();}
+    /// Documento da página aberta (para a árvore acessível).
+    fn documento(borrow self):borrow(self) documents::Document{assert(self.aberta);return self.loja.active_document();}
     fn endereco(borrow self):borrow(self) slice<byte>{return self.url.as_slice();}
     fn folha(borrow self):borrow(self) slice<byte>{return self.estilo_usado.as_slice();}
     fn close(borrow mut self):void{self.aberta=false;}

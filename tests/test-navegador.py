@@ -56,6 +56,27 @@ def ler_png(caminho):
 
 
 class Navegador(unittest.TestCase):
+    def test_arvore_acessivel(self):
+        r = rodar('exemplos/formularios.htdl', '--arvore')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        linhas = r.stdout.splitlines()
+        self.assertEqual(linhas[0], 'janela "AssisBrowser"')
+        self.assertIn('  aba "Formulário de teste" [selecionada]', linhas)
+        self.assertIn('  campo de endereço "exemplos/formularios.htdl"', linhas)
+        self.assertIn('  documento "Formulário de teste"', linhas)
+        self.assertIn('      título "Cadastro" nível 1', linhas)
+        self.assertIn('        campo de senha "Senha"', linhas)          # senha nunca é anunciada como texto comum
+        self.assertIn('        botão de opção "Manhã" [marcado]', linhas)
+        self.assertIn('        faixa "Nível" valor 25%', linhas)
+        self.assertIn('        grupo "Desativado" [desabilitado]', linhas)  # nome do grupo vem da legenda
+        self.assertIn('        botão "Enviar"', linhas)
+        # O FluxStyle da página não muda papel: o div type="button" de inicio.htdl segue botão.
+        r = rodar('exemplos/inicio.htdl', '--arvore')
+        self.assertIn('    botão "Abrir um documento HTDL"', r.stdout.splitlines())
+        self.assertIn('    título "Privado" nível 2', r.stdout.splitlines())
+        # Só a árvore: sem --texto junto.
+        self.assertNotIn('== ', r.stdout)
+
     def test_fonte_vetorial_antisserrilhada_e_bitmap_opcional(self):
         def png(*opcoes):
             saida = TMP / ('fonte-%s.png' % '-'.join(opcoes or ('padrao',)))
