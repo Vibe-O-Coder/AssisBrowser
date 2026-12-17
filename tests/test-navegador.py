@@ -56,6 +56,46 @@ def ler_png(caminho):
 
 
 class Navegador(unittest.TestCase):
+    def test_bibliotecas_de_componentes_htdl_06(self):
+        # O head liga loja.htdc; o navegador lê o arquivo e o parser expande x-produto.
+        r = rodar('exemplos/componentes-0.6/loja.htdl', '--texto')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        linhas = r.stdout.splitlines()
+        self.assertIn('# Café do cerrado', linhas)
+        self.assertIn('Preço sob consulta', linhas)       # texto padrão do slot vem da biblioteca
+        self.assertEqual(linhas.count('Envio grátis'), 2)  # x-selo, componente usado dentro de outro
+        pagina = (REPO / 'exemplos' / 'componentes-0.6' / 'loja.htdl').read_text(encoding='utf-8')
+        for src in ('nao-existe.htdc', 'https://exemplo.com/loja.htdc', '../inicio.htdl'):
+            caminho = REPO / 'exemplos' / 'componentes-0.6' / ('teste-%d.htdl' % len(src))
+            caminho.write_text(pagina.replace('src="loja.htdc"', 'src="%s"' % src), encoding='utf-8')
+            try:
+                r = rodar(caminho, '--texto')
+            finally:
+                caminho.unlink()
+            self.assertNotEqual(r.returncode, 0, src)
+            self.assertIn('código 208', r.stdout, src)    # H208 no components: a página não abre
+
+    def test_arvore_acessivel(self):
+        r = rodar('exemplos/formularios.htdl', '--arvore')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        linhas = r.stdout.splitlines()
+        self.assertEqual(linhas[0], 'janela "AssisBrowser"')
+        self.assertIn('  aba "Formulário de teste" [selecionada]', linhas)
+        self.assertIn('  campo de endereço "exemplos/formularios.htdl"', linhas)
+        self.assertIn('  documento "Formulário de teste"', linhas)
+        self.assertIn('      título "Cadastro" nível 1', linhas)
+        self.assertIn('        campo de senha "Senha"', linhas)          # senha nunca é anunciada como texto comum
+        self.assertIn('        botão de opção "Manhã" [marcado]', linhas)
+        self.assertIn('        faixa "Nível" valor 25%', linhas)
+        self.assertIn('        grupo "Desativado" [desabilitado]', linhas)  # nome do grupo vem da legenda
+        self.assertIn('        botão "Enviar"', linhas)
+        # O FluxStyle da página não muda papel: o div type="button" de inicio.htdl segue botão.
+        r = rodar('exemplos/inicio.htdl', '--arvore')
+        self.assertIn('    botão "Abrir um documento HTDL"', r.stdout.splitlines())
+        self.assertIn('    título "Privado" nível 2', r.stdout.splitlines())
+        # Só a árvore: sem --texto junto.
+        self.assertNotIn('== ', r.stdout)
+
     def test_fonte_vetorial_antisserrilhada_e_bitmap_opcional(self):
         def png(*opcoes):
             saida = TMP / ('fonte-%s.png' % '-'.join(opcoes or ('padrao',)))

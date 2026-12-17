@@ -21,6 +21,7 @@ import "motor/interface.assis";
 import "motor/tema.assis";
 import "plataforma/preferencias.assis";
 import "motor/selecao.assis";
+import "motor/acessibilidade.assis";
 import "motor/controle.assis";
 import "motor/navegacao.assis";
 import "motor/busca.assis";
@@ -34,7 +35,7 @@ value struct Opcoes{
     let valido:bool;let endereco:int;let estilo:int;let saida:int;let formato:int;
     let largura:int;let altura:int;let rolagem:int;let zoom:int;let texto:bool;let ajuda:bool;
     let janela:bool;let fechar_apos:int;let reduzir:bool;let avancar:int;let tema:int;
-    let busca:int;let webassis:int;let processo_rede:int;let vetorial:bool;
+    let busca:int;let webassis:int;let processo_rede:int;let vetorial:bool;let arvore:bool;
 }
 
 safe fn ajuda():void{
@@ -47,6 +48,7 @@ safe fn ajuda():void{
     print("  --ppm <saida.ppm>       o mesmo, em PPM");
     print("  --janela                abre a janela do navegador (Linux X11, Windows)");
     print("  --texto                 mostra a página como texto no terminal");
+    print("  --arvore                mostra a árvore acessível (o que um leitor de tela recebe)");
     print("  --largura <px>          largura da janela (padrão 1024)");
     print("  --altura <px>           altura da janela (padrão 768)");
     print("  --rolar <px>            rolagem vertical inicial");
@@ -89,12 +91,13 @@ safe fn ler_opcoes():Opcoes{
     let endereco:int=0;let estilo:int=0;let saida:int=0;let formato:int=0;
     let largura:int=1024;let altura:int=768;let rolagem:int=0;let zoom:int=100;let texto:bool=false;
     let em_janela:bool=false;let fechar_apos:int=0;let reduzir:bool=false;let com_movimento:bool=false;let avancar:int=0;let t:int=tema::CLARO;
-    let mecanismo:int=busca::WEBASSIS;let webassis:int=0;let processo_rede:int=0;let vetorial:bool=true;
+    let mecanismo:int=busca::WEBASSIS;let webassis:int=0;let processo_rede:int=0;let vetorial:bool=true;let arvore:bool=false;
     let i:int=1;
     while(i<arg_count()){
         own a:cli::Argument=cli::argument(i);
-        if(igual(a,utf8("--ajuda")) || igual(a,utf8("--help")) || igual(a,utf8("-h"))){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0,0,false);}
+        if(igual(a,utf8("--ajuda")) || igual(a,utf8("--help")) || igual(a,utf8("-h"))){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0,0,false,false);}
         if(igual(a,utf8("--texto"))){texto=true;i++;continue;}
+        if(igual(a,utf8("--arvore"))){arvore=true;i++;continue;}
         if(igual(a,utf8("--janela"))){em_janela=true;i++;continue;}
         if(igual(a,utf8("--reduzir-movimento"))){reduzir=true;i++;continue;}
         if(igual(a,utf8("--com-movimento"))){com_movimento=true;i++;continue;}
@@ -137,11 +140,11 @@ safe fn ler_opcoes():Opcoes{
         if(a.ok && a.size>0 && a.data[0]!='-' && endereco==0){endereco=i;i++;continue;}
         print("assisbrowser: opção desconhecida (use --ajuda)");return new Opcoes();
     }
-    if(endereco==0){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0,0,false);}
-    if(saida==0 && !em_janela){texto=true;}
+    if(endereco==0){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0,0,false,false);}
+    if(saida==0 && !em_janela && !arvore){texto=true;}
     // Preferência do sistema (GTK/KDE no Linux, "Mostrar animações" no Windows).
     if(!reduzir && !com_movimento){reduzir=preferencias::movimento_reduzido();}
-    return new Opcoes(true,endereco,estilo,saida,formato,largura,altura,rolagem,zoom,texto,false,em_janela,fechar_apos,reduzir,avancar,t,mecanismo,webassis,processo_rede,vetorial);
+    return new Opcoes(true,endereco,estilo,saida,formato,largura,altura,rolagem,zoom,texto,false,em_janela,fechar_apos,reduzir,avancar,t,mecanismo,webassis,processo_rede,vetorial,arvore);
 }
 
 /// Explica o erro da aba no terminal e, se houver tela, numa página de erro.
@@ -226,6 +229,22 @@ safe fn explicar(borrow guia:aba::Aba,borrow mut tela:raster::Tela,p:tema::Palet
 }
 
 /// A página como texto: título, depois as linhas na ordem do layout.
+/// Árvore acessível da janela: moldura (uma aba) e a página, como um leitor de tela a recebe.
+safe fn mostrar_arvore(borrow guia:aba::Aba,borrow url:slice<byte>):void{
+    own saida:binary::Buffer=new binary::Buffer();
+    acessibilidade::linha(saida,0,acessibilidade::JANELA,"AssisBrowser",0,-1,0);
+    acessibilidade::linha(saida,1,acessibilidade::ABA,guia.titulo(),acessibilidade::SELECIONADA,-1,0);
+    acessibilidade::linha(saida,1,acessibilidade::BOTAO,"Voltar",acessibilidade::DESABILITADO,-1,0);
+    acessibilidade::linha(saida,1,acessibilidade::BOTAO,"Avançar",acessibilidade::DESABILITADO,-1,0);
+    acessibilidade::linha(saida,1,acessibilidade::BOTAO,"Recarregar",0,-1,0);
+    acessibilidade::linha(saida,1,acessibilidade::CAMPO_ENDERECO,url,0,-1,0);
+    own arvore:acessibilidade::Arvore=new acessibilidade::Arvore();
+    arvore.montar(guia.quadro(),guia.documento(),guia.em_foco(),1);
+    arvore.escrever(guia.quadro(),saida);
+    // print já termina a linha.
+    print(slice_of(saida.as_slice(),0,saida.size()-1));
+}
+
 safe fn mostrar_texto(borrow guia:aba::Aba):void{
     borrow q:pageframe::Frame=guia.quadro();
     own linha:binary::Buffer=new binary::Buffer();
@@ -618,6 +637,7 @@ safe fn main():int{
                 print(sobre.as_slice());
             }
         }
+        if(o.arvore){mostrar_arvore(guia,url);}
         if(com_tela){
             tela.limpar(tema::paleta(pintor::tema_da_pagina(guia.quadro(),o.tema)).pagina);
             interface::desenhar(tela,p,guia.titulo(),url,aba::local(url),false);

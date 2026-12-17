@@ -10,6 +10,7 @@ import "std/str.assis";
 import "pintor.assis";
 import "padrao.assis";
 import "navegacao.assis";
+import "bibliotecas.assis";
 
 // Uma aba: documento HTDL, folha FluxStyle e o quadro diagramado.
 // Abre arquivos locais; páginas da rede chegam prontas por motor/rede
@@ -117,8 +118,7 @@ public final class Aba{
     /// Monta a página a partir do HTDL e da folha já lidos. `arquivo` é o
     /// caminho do documento (para achar o SansSCript vizinho) ou vazio.
     private fn montar(borrow mut self,borrow arquivo:slice<byte>,borrow fonte:slice<byte>,borrow regras:slice<byte>,largura:int,altura:int,rolagem:int,escala:int):int{
-        // O AssisScript ainda não separa empréstimos por campo, então o motor
-        // trabalha em variáveis locais e só depois passa a pertencer à aba.
+        // O motor nasce em variáveis locais e só passa para a aba se a página abrir inteira.
         own loja:documents::Store=try_new documents::Store(LIMITE_BYTES,LIMITE_NOS,100);
         own pagina:flowpage::Page=try_new flowpage::Page(regras,256,256,LIMITE_BYTES);
         own entradas:fluxstyle::Inputs=try_new fluxstyle::Inputs(256);
@@ -127,7 +127,20 @@ public final class Aba{
         // A folha padrão do navegador entra antes de avaliar a do autor.
         val padrao_codigo:int=padrao::aplicar(pagina);
         if(padrao_codigo!=0){self.codigo=ESTILO_INVALIDO;self.detalhe=padrao_codigo;return self.codigo;}
-        val diagnostico:htdl::Diagnostic=htdl::load_catalog(loja,1,fonte);
+        // HTDL 0.6: bibliotecas de componentes ligadas no head, na ordem da página.
+        // library_links só faz a sintaxe e descarta o candidato (instância 1); a página é a 2,
+        // porque a loja só aceita instâncias crescentes.
+        own links:htdl::Links=try_new htdl::Links(bibliotecas::ESPACO_LINKS);
+        if(links==null || !links.is_ready()){self.codigo=SEM_MEMORIA;return self.codigo;}
+        val total:int=htdl::library_links(loja,1,fonte,links);
+        let diagnostico:htdl::Diagnostic=new htdl::Diagnostic();
+        if(total<=0){diagnostico=htdl::load_catalog(loja,2,fonte);}
+        else{
+            own libs:htdl::Libraries=try_new htdl::Libraries(bibliotecas::CAPACIDADE);
+            if(libs==null || !libs.is_ready()){self.codigo=SEM_MEMORIA;return self.codigo;}
+            bibliotecas::buscar(arquivo,links,libs);
+            diagnostico=htdl::load_catalog_with(loja,2,fonte,libs);
+        }
         if(diagnostico.code!=0){self.codigo=HTDL_INVALIDO;self.detalhe=diagnostico.code;return self.codigo;}
         self.sobre=new doctree::NodeId();self.apertado=new doctree::NodeId();self.foco=new doctree::NodeId();self.decorrido=0;
         self.ancora= -1;self.ponta= -1;self.selecionando=false;
@@ -418,6 +431,8 @@ public final class Aba{
     fn erro_detalhe(borrow self):int{return self.detalhe;}
     fn quadro(borrow self):borrow(self) pageframe::Frame{assert(self.aberta);return self.atual;}
     fn titulo(borrow self):borrow(self) slice<byte>{assert(self.aberta);return self.atual.title();}
+    /// Documento da página aberta (para a árvore acessível).
+    fn documento(borrow self):borrow(self) documents::Document{assert(self.aberta);return self.loja.active_document();}
     fn endereco(borrow self):borrow(self) slice<byte>{return self.url.as_slice();}
     fn folha(borrow self):borrow(self) slice<byte>{return self.estilo_usado.as_slice();}
     fn close(borrow mut self):void{self.aberta=false;}

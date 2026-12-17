@@ -25,6 +25,7 @@ python3 tools/construir.py --windows                      # gera assisbrowser.ex
 ./assisbrowser exemplos/inicio.htdl --janela              # janela nativa
 ./assisbrowser exemplos/inicio.htdl --png inicio.png      # janela desenhada num PNG
 ./assisbrowser exemplos/inicio.htdl --texto               # página como texto
+./assisbrowser exemplos/inicio.htdl --arvore              # árvore acessível (o que um leitor de tela recebe)
 ./assisbrowser exemplos/inicio.htdl --zoom 150 --largura 800 --png zoom.png
 ./assisbrowser --ajuda
 ```
@@ -154,6 +155,8 @@ teclado e o mouse falsos vêm de `tests/ferramentas/x11-entrada.assis`.
 | `plataforma/janela.assis` | janela nativa: Xlib (Linux) e user32/gdi32 (Windows) |
 | `motor/raster.assis` | rasterizador por software, PNG e PPM |
 | `motor/fonte.assis` | fonte bitmap 8x16 gerada por `tools/gerar-fonte.py` |
+| `motor/bibliotecas.assis` | bibliotecas de componentes `.htdc` ligadas no head (HTDL 0.6) |
+| `motor/acessibilidade.assis` | árvore acessível da página (papel, nome, estados) |
 | `motor/vetorial.assis` | leitor TrueType (cmap, glyf, hmtx) e rasterizador de contornos com cache |
 | `motor/fonte_dados.assis` | Atkinson Hyperlegible embutida, gerada por `tools/gerar-fonte-vetorial.py` de `fontes/` |
 | `motor/padrao.fs` | folha padrão do navegador (gera `motor/padrao.assis`) |

@@ -1,0 +1,26 @@
+<div type="document" version="0.6" lang="pt-BR">
+  <div type="head">
+    <div type="title">Loja com biblioteca de componentes</div>
+    <div type="components" src="loja.htdc"></div>
+    <div type="component" name="x-vitrine" base="section">
+      <div type="heading" level="2"><div type="slot" name="titulo"></div></div>
+      <div type="slot" name="itens"></div>
+    </div>
+  </div>
+  <div type="body">
+    <div type="main">
+      <div type="x-vitrine">
+        <div type="slot" name="titulo">Cafés</div>
+        <div type="slot" name="itens">
+          <div type="x-produto">
+            <div type="slot" name="nome">Café do cerrado</div>
+            <div type="slot" name="preco">R$ 32,00</div>
+          </div>
+          <div type="x-produto">
+            <div type="slot" name="nome">Café do sul de Minas</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
