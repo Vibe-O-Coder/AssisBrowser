@@ -210,6 +210,22 @@ class Navegador(unittest.TestCase):
         self.assertIn('[ ••• ]', linhas)
         self.assertNotIn('xyz', r.stdout)
 
+    def test_componente_htdl_estilizado_pelo_nome(self):
+        # FS 0.4: `x-produto` escolhe só o article que veio do componente, não o article comum.
+        saida = TMP / 'componentes.png'
+        r = rodar('exemplos/componentes.htdl', '--png', saida, '--largura', 600, '--altura', 400)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, _, pixel = ler_png(saida)
+        fundo = [y for y in range(90, 400) if pixel(300, y) == 0xffe8a0]
+        self.assertTrue(fundo, 'fundo do componente')
+        texto = rodar('exemplos/componentes.htdl', '--texto')
+        self.assertIn('# Café', texto.stdout.splitlines())
+        self.assertIn('# Artigo comum', texto.stdout.splitlines())
+        # O article comum fica abaixo do componente e sem o fundo.
+        self.assertFalse([y for y in range(max(fundo) + 1, 400) if pixel(300, y) == 0xffe8a0])
+        cores = {pixel(x, y) for x in range(16, 300) for y in fundo}
+        self.assertIn(0xa03000, cores)  # x-produto > heading
+
     def test_folha_do_autor_substitui_a_padrao(self):
         pagina = TMP / 'autor.htdl'
         pagina.write_text('<div type="document" version="0.2" lang="pt-BR"><div type="head"><div type="title">t</div></div>'
