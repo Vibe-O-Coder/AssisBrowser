@@ -68,7 +68,7 @@ public pure fn pixels(q:int):int{return (q+32768)>>16;}
 /// Prende um tamanho entre mínimo e máximo (máximo -1 = sem limite). O mínimo vence.
 pure fn clamp_size(v:int,lo:int,hi:int):int{let r:int=v;if(hi>=0 && r>hi){r=hi;}if(r<lo){r=lo;}return r;}
 /// Tipos HTDL que viram caixa no quadro (para contar irmãos de uma row).
-pure fn boxed(kind:int):bool{return kind>=4 && kind!=10 && kind!=11 && kind!=24 && kind!=44 && kind!=48 && !inline_kind(kind) && kind!=7;}
+pure fn boxed(kind:int):bool{return kind>=4 && kind!=10 && kind!=11 && kind!=68 && kind!=24 && kind!=44 && kind!=48 && !inline_kind(kind) && kind!=7;}
 public pure fn same(a:doctree::NodeId,b:doctree::NodeId):bool{
     return a.instance==b.instance && a.slot==b.slot && a.generation==b.generation;
 }
@@ -124,7 +124,7 @@ safe fn local_profile(borrow document:documents::Document,forms:int):int{
     let reference_work:int=0;borrow tree:doctree::Tree=document.nodes();let n:doctree::NodeId=htdl::query(tree,0,utf8(""),new doctree::NodeId());
     while(!doctree::absent(n)){
         val k:int=htdl::kind(tree,n);
-        if(k==11 || k==23 || k>63 || (forms==0 && ((k>=20 && k<=22) || k==53 || k==54))){return 203;}
+        if(k==11 || k==23 || (k>63 && k!=68) || (forms==0 && ((k>=20 && k<=22) || k==53 || k==54))){return 203;}
         if(k==21 && forms<2 && pageedit::kind(tree,n)!=1){return 203;}
         if(k==20){
             reference_work+=document.source_size();
@@ -293,7 +293,7 @@ public final class Frame{
                 val field:int=pageedit::kind(tree,node);
                 if(field>1){kind=22+field;}
             }
-            if(kind>=4 && kind!=10 && kind!=11 && !self.hidden(tree,node)){
+            if(kind>=4 && kind!=10 && kind!=11 && kind!=68 && !self.hidden(tree,node)){
                 if(kind==7){
                     // Mixed inline author styles need shaped runs, outside this profile.
                     for(let k:int=1;k<=29;k++){if(page.has(document,node,k)){self.fail(203,node);return;}}

@@ -37,7 +37,7 @@ value struct Opcoes{
 }
 
 safe fn ajuda():void{
-    print("AssisBrowser 0.7.3");
+    print("AssisBrowser 0.7.4");
     print("");
     print("Uso: assisbrowser <arquivo.htdl | busca> [opções]");
     print("");

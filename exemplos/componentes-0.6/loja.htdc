@@ -1,0 +1,12 @@
+<!-- Biblioteca de componentes da loja (HTDL 0.6). Ligada pela página com
+     <div type="components" src="65_loja.htdc"></div> no head. -->
+<div type="library" version="0.6" lang="pt-BR">
+  <div type="component" name="x-produto" base="article">
+    <div type="heading" level="3"><div type="slot" name="nome">Produto</div></div>
+    <div type="paragraph"><div type="slot" name="preco">Preço sob consulta</div></div>
+    <div type="x-selo"><div type="slot" name="texto">Envio grátis</div></div>
+  </div>
+  <div type="component" name="x-selo" base="aside">
+    <div type="paragraph"><div type="strong"><div type="slot" name="texto"></div></div></div>
+  </div>
+</div>

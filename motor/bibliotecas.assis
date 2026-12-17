@@ -1,0 +1,38 @@
+namespace bibliotecas;
+// Bibliotecas de componentes (HTDL 0.6): o head liga arquivos .htdc com
+// <div type="components" src="...">, e o navegador entrega os textos ao parser
+// (htdl::Libraries + load_catalog_with), na ordem da página. O parser nunca
+// abre arquivos nem rede; quem busca é a aba, com as regras de endereço dos
+// links locais. Rede segue desligada: um .htdc https:// vira biblioteca
+// ausente (H208 no components dele).
+import "std/htdl.assis";
+import "std/binary.assis";
+import "std/fs.assis";
+import "std/unicode.assis";
+import "navegacao.assis";
+
+public const MAXIMO:int=8;
+/// Espaço da lista: 8 bibliotecas de até 256 KB.
+public const CAPACIDADE:int=2097152;
+
+/// Espaço para os src dos links: 8 endereços de até 4096 bytes.
+public const ESPACO_LINKS:int=32768;
+
+/// Busca as bibliotecas ligadas pela página `arquivo` (caminho local; vazio
+/// quando a página chegou pela memória) e as põe em `libs`, uma por link.
+/// Uma biblioteca que não abre (rede, arquivo ausente, grande demais) entra
+/// como ausente: o parser dá H208 no link dela.
+public safe fn buscar(borrow arquivo:slice<byte>,borrow links:htdl::Links,borrow mut libs:htdl::Libraries):void{
+    own destino:binary::Buffer=new binary::Buffer();own fragmento:binary::Buffer=new binary::Buffer();
+    for(let n:int=0;n<links.size();n++){
+        borrow src:slice<byte>=links.get(n);
+        let ok:bool=false;
+        // Até 256 KB, como o parser aceita; o tamanho é conferido antes de ler.
+        if(len(arquivo)>0 && navegacao::resolver(arquivo,src,destino,fragmento)==navegacao::PAGINA && fragmento.size()==0
+           && fs::is_file(destino.as_slice()) && fs::size(destino.as_slice())<=262144){
+            own texto:unicode::String=new unicode::String();
+            if(fs::read_text(destino.as_slice(),texto)){ok=libs.add(texto.as_slice());}
+        }
+        if(!ok){libs.add_missing();}
+    }
+}
