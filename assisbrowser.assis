@@ -36,7 +36,7 @@ value struct Opcoes{
 }
 
 safe fn ajuda():void{
-    print("AssisBrowser 0.7.1");
+    print("AssisBrowser 0.7.2");
     print("");
     print("Uso: assisbrowser <arquivo.htdl | busca> [opções]");
     print("");
@@ -250,7 +250,7 @@ safe fn controle_texto(borrow q:pageframe::Frame,borrow campos:pageedit::Fields,
     }
     linha.append(utf8("[ "));if(len(q.name(i))>0){linha.append(q.name(i));linha.append(utf8(": "));}
     val parte:int=q.gauge(i);
-    if(parte==pageframe::GAUGE_UNKNOWN){linha.append(utf8("…"));}else{raster::decimal(linha,(parte*100+32768)>>16);linha.append(utf8("%"));}
+    if(parte==pageframe::GAUGE_UNKNOWN){linha.append(utf8("…"));}else{linha.append_int((parte*100+32768)>>16);linha.append(utf8("%"));}
     linha.append(utf8(" ]"));
 }
 
@@ -289,7 +289,7 @@ pure fn abrir_de_novo(e:controle::Estado,rolagem:int):controle::Estado{return ne
 /// Tira o item `i` de uma lista mantendo a ordem dos outros.
 safe fn tirar_aba(borrow mut guias:owned::OwnedArray<aba::Aba>,borrow mut historicos:owned::OwnedArray<navegacao::Historico>,borrow mut rolagens:*int,borrow mut codigos:*int,i:int):void{
     val n:int=guias.size();
-    // Sem reatribuir `own` (lacuna 9): desempilha tudo e empilha de volta sem o item i.
+    // OwnedArray não remove no meio mantendo a ordem: desempilha tudo e empilha de volta sem o item i.
     own guias_resto:owned::OwnedArray<aba::Aba>=new owned::OwnedArray<aba::Aba>();
     own historicos_resto:owned::OwnedArray<navegacao::Historico>=new owned::OwnedArray<navegacao::Historico>();
     for(let k:int=n-1;k>=0;k--){

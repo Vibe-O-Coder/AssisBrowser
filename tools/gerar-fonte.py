@@ -61,9 +61,8 @@ texto = ['namespace fonte;',
          'public safe fn preencher(borrow mut destino:*byte):bool{',
          '    if(len(destino)<GLIFOS*LARGURA*ALTURA){return false;}',
          '    decodificar(utf8(']
-# O AssisScript ainda não junta literais em tempo de compilação, então os
-# dados vão numa única linha longa.
-texto += ['        "%s"' % dados]
+# Literais adjacentes se juntam em tempo de compilação: 128 dígitos por linha.
+texto += ['        "%s"' % dados[i:i + 128] for i in range(0, len(dados), 128)]
 texto += ['    ),destino);',
           '    return true;',
           '}',
