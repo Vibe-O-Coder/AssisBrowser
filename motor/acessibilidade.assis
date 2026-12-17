@@ -1,0 +1,210 @@
+namespace acessibilidade;
+// Árvore acessível da página: o que um leitor de tela precisa saber de cada
+// elemento (papel, nome, estados, valor, caixa), montada do quadro diagramado.
+// Os sistemas (AT-SPI, MSAA, NSAccessibility) só traduzem esta árvore.
+//
+// Regras (docs/ARQUITETURA.md, "Acessibilidade"):
+// - o papel vem do tipo HTDL; a folha FluxStyle não muda papel nem nome;
+// - o nome vem do a11y-label, do label for, do texto ou do alt (o quadro já
+//   resolve essa ordem em Frame.name);
+// - a página nunca lê esta árvore nem sabe se há leitor de tela.
+import "std/pageframe.assis";
+import "std/pageedit.assis";
+import "std/htdl.assis";
+import "std/binary.assis";
+
+// Papéis.
+public const NENHUM:int=0;
+public const DOCUMENTO:int=1;public const TITULO:int=2;public const PARAGRAFO:int=3;public const LINK:int=4;
+public const BOTAO:int=5;public const IMAGEM:int=6;public const LISTA:int=7;public const ITEM:int=8;
+public const ROTULO:int=9;public const CAIXA_MARCAR:int=10;public const OPCAO:int=11;public const FAIXA:int=12;
+public const CAMPO:int=13;public const CAMPO_NUMERO:int=14;public const AREA_TEXTO:int=15;public const ESCOLHA:int=16;
+public const FORMULARIO:int=17;public const PRINCIPAL:int=18;public const SECAO:int=19;public const CABECALHO:int=20;
+public const RODAPE:int=21;public const NAVEGACAO:int=22;public const TABELA:int=23;public const LINHA:int=24;
+public const CELULA:int=25;public const CELULA_CABECALHO:int=26;public const FIGURA:int=27;public const LEGENDA:int=28;
+public const ARTIGO:int=29;public const COMPLEMENTAR:int=30;public const DETALHES:int=31;public const RESUMO:int=32;
+public const CITACAO:int=33;public const PRE_FORMATADO:int=34;public const SEPARADOR:int=35;public const VIDEO:int=36;
+public const AUDIO:int=37;public const DEFINICOES:int=38;public const TERMO:int=39;public const DEFINICAO:int=40;
+public const DIALOGO:int=41;public const GRUPO:int=42;public const LEGENDA_GRUPO:int=43;public const PROGRESSO:int=44;
+public const MEDIDOR:int=45;
+// Moldura do navegador.
+public const JANELA:int=46;public const ABA:int=47;public const CAMPO_ENDERECO:int=48;
+public const CAMPO_SENHA:int=49;
+
+// Estados (bits).
+public const FOCO:int=1;public const DESABILITADO:int=2;public const MARCADO:int=4;public const OBRIGATORIO:int=8;
+public const OCULTO:int=16;public const SELECIONADA:int=32;public const FORA_DA_TELA:int=64;
+
+/// Papel de uma caixa do quadro (NENHUM = só arranjo, os filhos sobem um nível).
+public pure fn papel(kind:int,controle:int):int{
+    if(kind==6){return PARAGRAFO;}if(kind==8){return TITULO;}if(kind==9){return BOTAO;}if(kind==17){return LINK;}
+    if(kind==18){return LISTA;}if(kind==19){return ITEM;}if(kind==20){return ROTULO;}if(kind==22){return FORMULARIO;}
+    if(kind==23){return IMAGEM;}if(kind==12){return PRINCIPAL;}if(kind==13){return SECAO;}if(kind==14){return CABECALHO;}
+    if(kind==15){return RODAPE;}if(kind==16){return NAVEGACAO;}
+    if(kind==21){
+        if(controle==pageframe::CONTROL_CHECKBOX){return CAIXA_MARCAR;}
+        if(controle==pageframe::CONTROL_RADIO){return OPCAO;}
+        if(controle==pageframe::CONTROL_RANGE){return FAIXA;}
+        return CAMPO;
+    }
+    if(kind==24){return CAMPO;}if(kind==25){return CAMPO_NUMERO;}
+    if(kind==pageframe::SEPARATOR){return SEPARADOR;}if(kind==pageframe::QUOTE){return CITACAO;}
+    if(kind==pageframe::PREFORMATTED){return PRE_FORMATADO;}if(kind==pageframe::TABLE){return TABELA;}
+    if(kind==pageframe::ROW){return LINHA;}if(kind==pageframe::CELL){return CELULA;}
+    if(kind==pageframe::HEADER_CELL){return CELULA_CABECALHO;}if(kind==pageframe::FIGURE){return FIGURA;}
+    if(kind==pageframe::CAPTION){return LEGENDA;}if(kind==pageframe::ARTICLE){return ARTIGO;}
+    if(kind==pageframe::ASIDE){return COMPLEMENTAR;}if(kind==pageframe::DETAILS){return DETALHES;}
+    if(kind==pageframe::SUMMARY){return RESUMO;}if(kind==pageframe::SELECT){return ESCOLHA;}
+    if(kind==pageframe::TEXTAREA){return AREA_TEXTO;}if(kind==pageframe::VIDEO){return VIDEO;}
+    if(kind==pageframe::AUDIO){return AUDIO;}if(kind==pageframe::DEFINITIONS){return DEFINICOES;}
+    if(kind==pageframe::TERM){return TERMO;}if(kind==pageframe::DEFINITION){return DEFINICAO;}
+    if(kind==pageframe::DIALOG){return DIALOGO;}if(kind==pageframe::GROUP){return GRUPO;}
+    if(kind==pageframe::LEGEND){return LEGENDA_GRUPO;}if(kind==pageframe::PROGRESS){return PROGRESSO;}
+    if(kind==pageframe::METER){return MEDIDOR;}
+    return NENHUM;
+}
+
+/// Nome do papel em português, como o navegador o escreve em --arvore.
+public safe fn nome_do_papel(p:int):borrow(static) slice<byte>{
+    if(p==DOCUMENTO){return "documento";}if(p==TITULO){return "título";}if(p==PARAGRAFO){return "parágrafo";}
+    if(p==LINK){return "link";}if(p==BOTAO){return "botão";}if(p==IMAGEM){return "imagem";}if(p==LISTA){return "lista";}
+    if(p==ITEM){return "item";}if(p==ROTULO){return "rótulo";}if(p==CAIXA_MARCAR){return "caixa de marcar";}
+    if(p==OPCAO){return "botão de opção";}if(p==FAIXA){return "faixa";}if(p==CAMPO){return "campo de texto";}
+    if(p==CAMPO_NUMERO){return "campo numérico";}if(p==AREA_TEXTO){return "área de texto";}
+    if(p==ESCOLHA){return "lista de escolha";}if(p==FORMULARIO){return "formulário";}if(p==PRINCIPAL){return "principal";}
+    if(p==SECAO){return "seção";}if(p==CABECALHO){return "cabeçalho";}if(p==RODAPE){return "rodapé";}
+    if(p==NAVEGACAO){return "navegação";}if(p==TABELA){return "tabela";}if(p==LINHA){return "linha";}
+    if(p==CELULA){return "célula";}if(p==CELULA_CABECALHO){return "célula de cabeçalho";}if(p==FIGURA){return "figura";}
+    if(p==LEGENDA){return "legenda";}if(p==ARTIGO){return "artigo";}if(p==COMPLEMENTAR){return "complementar";}
+    if(p==DETALHES){return "detalhes";}if(p==RESUMO){return "resumo";}if(p==CITACAO){return "citação";}
+    if(p==PRE_FORMATADO){return "texto pré-formatado";}if(p==SEPARADOR){return "separador";}if(p==VIDEO){return "vídeo";}
+    if(p==AUDIO){return "áudio";}if(p==DEFINICOES){return "lista de definições";}if(p==TERMO){return "termo";}
+    if(p==DEFINICAO){return "definição";}if(p==DIALOGO){return "diálogo";}if(p==GRUPO){return "grupo";}
+    if(p==LEGENDA_GRUPO){return "legenda do grupo";}if(p==PROGRESSO){return "barra de progresso";}
+    if(p==MEDIDOR){return "medidor";}if(p==JANELA){return "janela";}if(p==ABA){return "aba";}
+    if(p==CAMPO_ENDERECO){return "campo de endereço";}if(p==CAMPO_SENHA){return "campo de senha";}
+    return "elemento";
+}
+
+/// Um nó da árvore: uma caixa do quadro (`caixa` >= 0) ou um link em linha
+/// (`trecho` >= 0, índice de Frame.text_span). `valor` é Q16 em faixa,
+/// progresso e medidor (-1 sem valor); `nivel` só vale para títulos.
+public value struct No{
+    let papel:int;let caixa:int;let trecho:int;let profundidade:int;
+    let estados:int;let valor:int;let nivel:int;let limites:pageframe::Rect;
+}
+
+/// Árvore da página atual. Refeita a cada quadro novo; não guarda ponteiros
+/// do documento, só índices do quadro que a montou.
+public final class Arvore{
+    private own nos:*No;private let total:int;private let capacidade:int;
+
+    fn init(borrow mut self):void{self.capacidade=64;self.nos=alloc<No>(self.capacidade);self.total=0;}
+    fn tamanho(borrow self):int{return self.total;}
+    fn no(borrow self,i:int):No{assert(i>=0 && i<self.total);return self.nos[i];}
+
+    private fn por(borrow mut self,n:No):void{
+        if(self.total==self.capacidade){
+            own maior:*No=alloc<No>(self.capacidade*2);
+            for(let i:int=0;i<self.total;i++){maior[i]=self.nos[i];}
+            self.nos=move(maior);self.capacidade=self.capacidade*2;
+        }
+        self.nos[self.total]=n;self.total++;
+    }
+
+    /// Monta a árvore do quadro: o documento é a raiz (profundidade `base`),
+    /// as caixas com papel ficam abaixo dele e os links em linha abaixo da caixa do texto.
+    fn montar(borrow mut self,borrow f:pageframe::Frame,borrow documento:documents::Document,foco:doctree::NodeId,base:int):void{
+        self.total=0;
+        self.por(new No(DOCUMENTO,-1,-1,base,0,-1,0,f.viewport()));
+        borrow arvore:doctree::Tree=documento.nodes();
+        // Pilha de ancestrais com papel: fim da subárvore de cada um.
+        own fins:*int=alloc<int>(f.size()+1);let topo:int=0;
+        for(let i:int=0;i<f.size();i++){
+            while(topo>0 && i>=fins[topo-1]){topo--;}
+            val b:pageframe::Box=f.box(i);
+            let p:int=papel(b.kind,f.control(i));
+            if(p==NENHUM){continue;}
+            if(p==CAMPO && f.masked(i)){p=CAMPO_SENHA;}
+            let estados:int=0;
+            if(pageframe::same(b.node,foco)){estados=estados|FOCO;}
+            if(b.disabled){estados=estados|DESABILITADO;}
+            if(f.checked(b.node)==1){estados=estados|MARCADO;}
+            val obrigatorio:doctree::NodeId=htdl::attribute(arvore,b.node,21);
+            if(!doctree::absent(obrigatorio) && htdl::value_equals(arvore,obrigatorio,"true")){estados=estados|OBRIGATORIO;}
+            val visivel:pageframe::Rect=pageframe::intersect(f.accessible_bounds(i),f.viewport());
+            if(visivel.width==0){estados=estados|FORA_DA_TELA;}
+            let nivel:int=0;
+            if(p==TITULO){
+                nivel=1;val n:doctree::NodeId=htdl::attribute(arvore,b.node,4);
+                if(!doctree::absent(n) && htdl::value_size(arvore,n)==1){
+                    val c:int=int(htdl::value_byte(arvore,n,0))-48;if(c>=1 && c<=6){nivel=c;}
+                }
+            }
+            val profundidade:int=base+1+topo;
+            self.por(new No(p,i,-1,profundidade,estados,f.gauge(i),nivel,f.accessible_bounds(i)));
+            fins[topo]=f.subtree_end(i);topo++;
+            // Links dentro do texto desta caixa.
+            for(let t:int=0;t<f.text_span_count();t++){
+                val s:pageframe::TextSpan=f.text_span(t);
+                if(s.box!=i || (s.flags&pageframe::INLINE_LINK)==0){continue;}
+                let e:int=0;if(pageframe::same(s.node,foco)){e=FOCO;}
+                self.por(new No(LINK,-1,t,profundidade+1,e,-1,0,f.accessible_bounds(i)));
+            }
+        }
+    }
+
+    /// Nome acessível do nó `i` (bytes do quadro `f` que montou a árvore).
+    fn nome(borrow self,borrow f:pageframe::Frame,i:int):borrow(f) slice<byte>{
+        val n:No=self.no(i);
+        if(n.trecho>=0){return f.span_text(n.trecho);}
+        if(n.caixa>=0){
+            // Grupo sem nome próprio: o nome é o da legenda dele.
+            if(n.papel==GRUPO && len(f.name(n.caixa))==0){
+                for(let j:int=n.caixa+1;j<f.subtree_end(n.caixa);j++){if(f.box(j).kind==pageframe::LEGEND){return f.name(j);}}
+            }
+            return f.name(n.caixa);
+        }
+        return f.title();
+    }
+
+    /// Escreve a árvore em texto, um nó por linha, recuado pela profundidade:
+    /// `papel "nome" nível N [estados] valor X%`.
+    fn escrever(borrow self,borrow f:pageframe::Frame,borrow mut saida:binary::Buffer):void{
+        for(let i:int=0;i<self.total;i++){
+            val n:No=self.no(i);
+            linha(saida,n.profundidade,n.papel,self.nome(f,i),n.estados,n.valor,n.nivel);
+        }
+    }
+}
+
+/// Uma linha do texto de --arvore.
+public safe fn linha(borrow mut saida:binary::Buffer,profundidade:int,p:int,borrow nome:slice<byte>,estados:int,valor:int,nivel:int):void{
+    for(let k:int=0;k<profundidade;k++){saida.append("  ");}
+    saida.append(nome_do_papel(p));
+    if(len(nome)>0){
+        saida.append(" \"");
+        // Quebras de linha viram espaço: um nó, uma linha.
+        for(let k:int=0;k<len(nome);k++){val c:int=int(nome[k]);if(c==10 || c==13 || c==9){saida.push(byte(32));}else{saida.push(nome[k]);}}
+        saida.append("\"");
+    }
+    if(nivel>0){saida.append(" nível ");saida.append_int(nivel);}
+    if(estados!=0){
+        saida.append(" [");let primeiro:bool=true;
+        for(let bit:int=1;bit<=FORA_DA_TELA;bit=bit*2){
+            if((estados&bit)==0){continue;}
+            if(!primeiro){saida.append(", ");}primeiro=false;
+            saida.append(nome_do_estado(bit));
+        }
+        saida.append("]");
+    }
+    if(valor>=0){saida.append(" valor ");saida.append_int((valor*100+32768)>>16);saida.append("%");}
+    saida.append("\n");
+}
+
+public safe fn nome_do_estado(bit:int):borrow(static) slice<byte>{
+    if(bit==FOCO){return "foco";}if(bit==DESABILITADO){return "desabilitado";}if(bit==MARCADO){return "marcado";}
+    if(bit==OBRIGATORIO){return "obrigatório";}if(bit==OCULTO){return "oculto";}if(bit==SELECIONADA){return "selecionada";}
+    if(bit==FORA_DA_TELA){return "fora da tela";}
+    return "?";
+}

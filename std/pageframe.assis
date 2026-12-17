@@ -930,6 +930,8 @@ public final class Frame{
     }
     fn text_span_count(borrow self):int{return self.inline_total;}
     fn text_span(borrow self,index:int):TextSpan{assert(self.active && index>=0 && index<self.inline_total);return self.inlines[index];}
+    /// Texto de um trecho em linha (bytes [start,end) do conteúdo).
+    fn span_text(borrow self,index:int):borrow(self) slice<byte>{val t:TextSpan=self.text_span(index);return slice_of(self.content,t.start,t.end-t.start);}
     /// Link em linha que fica no ponto (x,y), dentro da caixa `index`.
     private fn inline_link_at(borrow self,index:int,x:int,y:int):doctree::NodeId{
         for(let k:int=0;k<self.piece_total;k++){val q:Piece=self.pieces[k];

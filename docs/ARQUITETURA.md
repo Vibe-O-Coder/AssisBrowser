@@ -101,9 +101,9 @@ daqui.
   resto passa pelo cmap) e sem hinting nem kerning; negrito usa a variante
   Bold e itálico é inclinado (não há arquivo itálico). A moldura ainda usa a
   fonte bitmap.
-- Janela sem acessibilidade (MSAA/AT-SPI), IME, seleção de texto, cursor de
-  mão em links, abas múltiplas ou histórico. O provider Windows do AssisScript
-  tem MSAA e IME prontos; trazê-los é parte da etapa B.
+- A árvore acessível existe (`--arvore`), mas ainda não chega ao sistema:
+  AT-SPI (Linux), MSAA (Windows) e NSAccessibility (macOS) são as próximas
+  fases. Também faltam IME e cursor de mão em links.
 
 ## Próximas etapas
 
@@ -174,6 +174,27 @@ H. **AssisWeb**: scripts de página isolados (worker do AssisScript), API
    limitada concedida pelo navegador.
 I. **Busca**: WebAssis como padrão, Google e DuckDuckGo como opções explícitas,
    sem fallback silencioso para outro provedor.
+
+## Acessibilidade (0.7.3)
+
+`motor/acessibilidade.assis` monta a árvore acessível do quadro: cada caixa
+com papel vira um nó (papel, índice da caixa, profundidade, estados, valor Q16,
+nível de título, caixa na tela), e os links em linha viram filhos da caixa do
+texto. Caixas só de arranjo (`body`, `container`) não entram, e os filhos sobem
+um nível. Regras:
+
+- o papel vem do tipo HTDL e do controle (`input` vira caixa de marcar, opção,
+  faixa, campo ou campo de senha); o FluxStyle não muda papel nem nome;
+- o nome é o de `Frame.name` (`a11y-label`, `label for`, texto, `alt`); um
+  grupo sem nome usa a legenda;
+- estados: foco, desabilitado, marcado, obrigatório, fora da tela;
+- a árvore não guarda ponteiros do documento, só índices do quadro que a
+  montou, e a página nunca a lê.
+
+`--arvore` imprime a moldura (janela, aba, botões, endereço) e a árvore da
+página, um nó por linha. A proposta com as fases seguintes (AT-SPI por D-Bus em
+AssisScript, MSAA depois de `export fn` no AssisScript, NSAccessibility com a
+janela macOS) está em https://claude.ai/artifact/W1zyNmJyr5wPW4EQERWgfy.
 
 ## Fonte vetorial (0.7.1)
 
