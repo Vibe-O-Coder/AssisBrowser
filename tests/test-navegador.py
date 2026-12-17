@@ -326,10 +326,11 @@ class Navegador(unittest.TestCase):
 
     def test_rede_recusada_sem_conexao(self):
         saida = TMP / 'rede.png'
-        r = rodar('https://example.com/', '--png', saida)
+        # A rede abre só https (e http para este computador); outros esquemas não saem.
+        r = rodar('ftp://example.com/', '--png', saida)
         self.assertEqual(r.returncode, 3)
-        self.assertIn('endereço de rede recusado', r.stdout)
-        self.assertIn('nada foi enviado', r.stdout)
+        self.assertIn('esquema que o navegador não busca', r.stdout)
+        self.assertIn('Nada foi enviado', r.stdout)
         _, _, pixel = ler_png(saida)
         cores = {pixel(x, y) for x in range(0, 1024, 3) for y in range(80, 200, 2)}
         self.assertIn(0xb42318, cores)  # título da página de erro
@@ -742,7 +743,7 @@ class JanelaX11(unittest.TestCase):
         self.assertEqual(codigo, 0, texto)
         colado = self.saida_entrada
         self.assertIn('colado:AssisBrowser\nUm navegador para HTDL, FluxStyle e SansSCript, escrito em AssisScript.\nPrivado\n', colado)
-        self.assertIn('Sem telemetria. Nesta versão nada sai da máquina: só arquivos locais abrem.', colado)
+        self.assertIn('Sem telemetria. Só HTTPS, sem cookies nem Referer, e nada de outra origem.', colado)
 
     def test_esc_fecha(self):
         codigo, segundos, _, texto = self.janela('exemplos/inicio.htdl', ['esperar:200', 'tecla:ff1b'], fechar=20000)

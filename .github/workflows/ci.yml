@@ -44,6 +44,18 @@ jobs:
         run: python3 tests/test-navegador.py
       - name: Busca pela barra (serviço local da WebAssis)
         run: python3 tests/test-busca.py
+      - name: Rede (política, processo de rede, HTTP local e HTTPS com autoridade de teste)
+        run: |
+          # Autoridade de teste só para esta máquina da CI: o HTTPS confiável usa os
+          # certificados do sistema, como num computador de verdade.
+          D=$RUNNER_TEMP/tls-teste && mkdir -p $D && cd $D
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=AssisBrowser Teste CA" -keyout ca.key -out ca.pem
+          openssl req -newkey rsa:2048 -nodes -subj "/CN=localhost" -keyout servidor.key -out servidor.csr
+          printf 'subjectAltName=DNS:localhost\n' > ext.cnf
+          openssl x509 -req -in servidor.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile ext.cnf -out servidor.pem
+          sudo cp ca.pem /usr/local/share/ca-certificates/assisbrowser-teste.crt && sudo update-ca-certificates
+          cd $GITHUB_WORKSPACE
+          ASSISBROWSER_TESTE_TLS=$D python3 tests/test-rede.py
       - name: Página inicial renderizada
         run: |
           export ASSIS_PATH=$PWD:$PWD/.htdl:$PWD/.fluxstyle:$PWD/.sanscript
@@ -53,6 +65,7 @@ jobs:
           ./assisbrowser exemplos/inicio.htdl --texto
           ./assisbrowser exemplos/html-parecido.htdl --png html-parecido.png --altura 1100
           .assisscript/bin/assis build --target windows-x64 assisbrowser.assis -o assisbrowser.exe
+          .assisscript/bin/assis build --target windows-x64 assisbrowser-rede.assis -o assisbrowser-rede.exe
       - uses: actions/upload-artifact@v4
         with:
           name: inicio-png
@@ -62,7 +75,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: assisbrowser-windows
-          path: assisbrowser.exe
+          path: |
+            assisbrowser.exe
+            assisbrowser-rede.exe
   windows:
     needs: linux
     runs-on: windows-latest
@@ -81,3 +96,5 @@ jobs:
         run: python tests/test-janela-windows.py assisbrowser.exe
       - name: Busca pela barra no Windows (Winsock em 127.0.0.1)
         run: python tests/test-busca-windows.py assisbrowser.exe
+      - name: Rede no Windows (processo de rede e WinHTTP)
+        run: python tests/test-rede-windows.py assisbrowser.exe

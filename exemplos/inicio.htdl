@@ -7,7 +7,7 @@
       <div type="container" id="cartoes">
         <div type="container" class="cartao">
           <div type="heading" level="2" class="cartao-titulo">Privado</div>
-          <div type="paragraph">Sem telemetria. Nesta versão nada sai da máquina: só arquivos locais abrem.</div>
+          <div type="paragraph">Sem telemetria. Só HTTPS, sem cookies nem Referer, e nada de outra origem.</div>
         </div>
         <div type="container" class="cartao">
           <div type="heading" level="2" class="cartao-titulo">Seu jeito</div>
