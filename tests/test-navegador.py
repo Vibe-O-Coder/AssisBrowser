@@ -56,6 +56,25 @@ def ler_png(caminho):
 
 
 class Navegador(unittest.TestCase):
+    def test_bibliotecas_de_componentes_htdl_06(self):
+        # O head liga loja.htdc; o navegador lê o arquivo e o parser expande x-produto.
+        r = rodar('exemplos/componentes-0.6/loja.htdl', '--texto')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        linhas = r.stdout.splitlines()
+        self.assertIn('# Café do cerrado', linhas)
+        self.assertIn('Preço sob consulta', linhas)       # texto padrão do slot vem da biblioteca
+        self.assertEqual(linhas.count('Envio grátis'), 2)  # x-selo, componente usado dentro de outro
+        pagina = (REPO / 'exemplos' / 'componentes-0.6' / 'loja.htdl').read_text(encoding='utf-8')
+        for src in ('nao-existe.htdc', 'https://exemplo.com/loja.htdc', '../inicio.htdl'):
+            caminho = REPO / 'exemplos' / 'componentes-0.6' / ('teste-%d.htdl' % len(src))
+            caminho.write_text(pagina.replace('src="loja.htdc"', 'src="%s"' % src), encoding='utf-8')
+            try:
+                r = rodar(caminho, '--texto')
+            finally:
+                caminho.unlink()
+            self.assertNotEqual(r.returncode, 0, src)
+            self.assertIn('código 208', r.stdout, src)    # H208 no components: a página não abre
+
     def test_arvore_acessivel(self):
         r = rodar('exemplos/formularios.htdl', '--arvore')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
