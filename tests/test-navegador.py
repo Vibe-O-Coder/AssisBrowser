@@ -493,6 +493,7 @@ class JanelaX11(unittest.TestCase):
             time.sleep(0.8)
             r = subprocess.run([str(self.entrada), *comandos], env=ambiente, capture_output=True, text=True, timeout=30)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.saida_entrada = r.stdout
         saida_texto, _ = navegador.communicate(timeout=60)
         return navegador.returncode, time.monotonic() - inicio, saida, saida_texto
 
@@ -725,6 +726,23 @@ class JanelaX11(unittest.TestCase):
                                              fechar=1000, extra=ambiente)
         self.assertEqual(codigo, 0, texto)
         self.assertNotEqual(self.pagina(meio), self.pagina(direto))
+
+    def test_arrastar_seleciona_e_ctrl_c_copia(self):
+        comandos = ['esperar:150', 'segurar:42,188', 'mover:100,188', 'mover:149,188', 'esperar:100', 'soltar',
+                    'ctrl:63', 'esperar:150', 'colar']
+        codigo, _, final, texto = self.janela('exemplos/inicio.htdl', comandos)
+        self.assertEqual(codigo, 0, texto)
+        self.assertIn('colado:Um navegador\n', self.saida_entrada + '\n')
+        _, _, pixel = ler_png(final)
+        self.assertNotEqual(pixel(95, 182), 0xffffff)       # destaque da seleção atrás do texto
+        self.assertEqual(pixel(200, 182), 0xffffff)         # fora da seleção
+
+    def test_ctrl_a_seleciona_a_pagina(self):
+        codigo, _, _, texto = self.janela('exemplos/inicio.htdl', ['esperar:150', 'ctrl:61', 'ctrl:63', 'esperar:150', 'colar'])
+        self.assertEqual(codigo, 0, texto)
+        colado = self.saida_entrada
+        self.assertIn('colado:AssisBrowser\nUm navegador para HTDL, FluxStyle e SansSCript, escrito em AssisScript.\nPrivado\n', colado)
+        self.assertIn('Sem telemetria. Nesta versão nada sai da máquina: só arquivos locais abrem.', colado)
 
     def test_esc_fecha(self):
         codigo, segundos, _, texto = self.janela('exemplos/inicio.htdl', ['esperar:200', 'tecla:ff1b'], fechar=20000)

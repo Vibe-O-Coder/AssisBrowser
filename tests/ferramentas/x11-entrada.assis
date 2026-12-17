@@ -2,7 +2,7 @@
 // testar a janela do navegador no Xvfb. Cada argumento é um comando:
 //   esperar:<ms>   tecla:<keysym hex>   ctrl:<keysym hex>   alt:<keysym hex>
 //   roda:<n>   clicar:<x>,<y>   meio:<x>,<y>   mover:<x>,<y>   digitar:<texto ASCII>
-//   segurar:<x>,<y> (aperta o botão 1 sem soltar)   soltar
+//   segurar:<x>,<y> (aperta o botão 1 sem soltar)   soltar   colar (imprime o CLIPBOARD)
 import "std/cli.assis";
 import "std/time.assis";
 
@@ -14,6 +14,16 @@ extern("libX11.so.6","unused.dll","XKeysymToKeycode") fn x_keycode(d:u64,simbolo
 extern("libXtst.so.6","unused.dll","XTestFakeKeyEvent") fn xt_tecla(d:u64,codigo:u32,apertar:i32,atraso:u64):i32;
 extern("libXtst.so.6","unused.dll","XTestFakeButtonEvent") fn xt_botao(d:u64,botao:u32,apertar:i32,atraso:u64):i32;
 extern("libXtst.so.6","unused.dll","XTestFakeMotionEvent") fn xt_mover(d:u64,tela:i32,x:i32,y:i32,atraso:u64):i32;
+extern("libX11.so.6","unused.dll","XDefaultRootWindow") fn x_root(d:u64):u64;
+extern("libX11.so.6","unused.dll","XCreateSimpleWindow") fn x_create(d:u64,pai:u64,x:i32,y:i32,l:u32,a:u32,borda:u32,cor_borda:u64,fundo:u64):u64;
+extern("libX11.so.6","unused.dll","XInternAtom") fn x_atom(d:u64,borrow nome:*byte,so_existente:i32):u64;
+extern("libX11.so.6","unused.dll","XConvertSelection") fn x_convert(d:u64,selecao:u64,alvo:u64,propriedade:u64,w:u64,tempo:u64):i32;
+extern("libX11.so.6","unused.dll","XPending") fn x_pending(d:u64):i32;
+extern("libX11.so.6","unused.dll","XNextEvent") fn x_next(d:u64,borrow mut ev:*byte):i32;
+extern("libX11.so.6","unused.dll","XGetWindowProperty") fn x_get_property(d:u64,w:u64,propriedade:u64,inicio:i64,tamanho:i64,apagar:i32,tipo:u64,
+    borrow mut tipo_real:*byte,borrow mut formato:*byte,borrow mut itens:*byte,borrow mut resto:*byte,borrow mut dados:*byte):i32;
+extern("libX11.so.6","unused.dll","XFree") fn x_free(p:u64):i32;
+extern("libc.so.6","unused.dll","memcpy") fn c_copiar(borrow mut destino:*byte,origem:u64,n:u64):u64;
 
 safe fn numero(borrow t:slice<byte>,de:int,ate:int,base:int):int{
     let v:int=0;
@@ -28,6 +38,31 @@ safe fn comeca(borrow t:slice<byte>,borrow p:slice<byte>):bool{
     if(len(t)<len(p)){return false;}for(let i:int=0;i<len(p);i++){if(t[i]!=p[i]){return false;}}return true;
 }
 safe fn esperar(ms:int):void{time::wait_until(time::after(ms));}
+safe fn cnome(borrow t:slice<byte>,borrow mut saida:*byte):void{for(let i:int=0;i<len(t);i++){saida[i]=t[i];}saida[len(t)]=byte(0);}
+safe fn ler64(borrow m:*byte,em:int):int{let v:int=0;for(let k:int=0;k<8;k++){v|=int(m[em+k])<<(8*k);}return v;}
+/// Pede o CLIPBOARD como UTF8_STRING e imprime "colado:<texto>" (ou "colado-nada").
+safe fn colar(d:u64):void{
+    unsafe{
+        val w:u64=x_create(d,x_root(d),i32(0),i32(0),u32(1),u32(1),u32(0),u64(0),u64(0));
+        own n1:*byte=alloc<byte>(32);cnome(utf8("CLIPBOARD"),n1);own n2:*byte=alloc<byte>(32);cnome(utf8("UTF8_STRING"),n2);
+        own n3:*byte=alloc<byte>(32);cnome(utf8("ASSIS_COLAR"),n3);
+        val prop:u64=x_atom(d,n3,i32(0));
+        x_convert(d,x_atom(d,n1,i32(0)),x_atom(d,n2,i32(0)),prop,w,u64(0));x_flush(d);
+        own ev:*byte=alloc<byte>(192);let ok:bool=false;
+        for(let tentativa:int=0;tentativa<200 && !ok;tentativa++){
+            while(x_pending(d)>i32(0)){x_next(d,ev);if(int(ev[0])==31){ok=true;}}
+            if(!ok){esperar(10);}
+        }
+        if(!ok || ler64(ev,56)==0){print("colado-nada");return;}
+        own tipo:*byte=alloc<byte>(8);own formato:*byte=alloc<byte>(8);own itens:*byte=alloc<byte>(8);own resto:*byte=alloc<byte>(8);own dados:*byte=alloc<byte>(8);
+        x_get_property(d,w,prop,i64(0),i64(65536),i32(1),u64(0),tipo,formato,itens,resto,dados);
+        val n:int=ler64(itens,0);val p:u64=u64(ler64(dados,0));
+        own texto:*byte=alloc<byte>(n+1);if(n>0 && p!=u64(0)){c_copiar(texto,p,u64(n));}
+        if(p!=u64(0)){x_free(p);}
+        own linha:*byte=alloc<byte>(n+7);cnome(utf8("colado:"),linha);for(let i:int=0;i<n;i++){linha[7+i]=texto[i];}
+        print(slice_of(linha,0,n+7));
+    }
+}
 
 safe fn main():int{
     unsafe{
@@ -68,6 +103,7 @@ safe fn main():int{
                 xt_botao(d,u32(1),i32(1),u64(0));
             }
             else if(comeca(t,utf8("soltar"))){xt_botao(d,u32(1),i32(0),u64(0));}
+            else if(comeca(t,utf8("colar"))){x_sync(d,i32(0));colar(d);}
             else if(comeca(t,utf8("clicar:")) || comeca(t,utf8("meio:"))){
                 let inicio:int=7;let botao:u32=u32(1);if(comeca(t,utf8("meio:"))){inicio=5;botao=u32(2);}
                 let virgula:int=inicio;while(virgula<len(t) && t[virgula]!=','){virgula++;}

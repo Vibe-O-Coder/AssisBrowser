@@ -38,6 +38,9 @@ um clique no endereço editam a barra: Enter abre, Esc cancela. Ctrl+T abre uma
 aba, Ctrl+W fecha a aba (a janela, na última), Ctrl+Tab e Ctrl+Shift+Tab
 trocam de aba, Ctrl+1 a Ctrl+9 escolhem uma. Esc e Ctrl+Q fecham a janela.
 F7 troca o tema (claro, escuro e alto contraste); `--tema` escolhe o inicial.
+Arrastar o mouse sobre o texto seleciona; Ctrl+A seleciona a página inteira e
+Ctrl+C copia para a área de transferência do sistema (CLIPBOARD e PRIMARY no
+X11, texto Unicode no Windows).
 
 Se houver `pagina.sscr` ao lado do `.htdl`, as molas do SansSCript animam a
 página (hover, foco e clique mudam o FluxStyle); `--reduzir-movimento` desliga

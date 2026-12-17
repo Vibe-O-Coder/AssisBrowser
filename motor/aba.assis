@@ -2,6 +2,7 @@ namespace aba;
 import "std/pageframe.assis";
 import "std/pageedit.assis";
 import "std/motionpage.assis";
+import "selecao.assis";
 import "../plataforma/janela.assis";
 import "std/fs.assis";
 import "std/binary.assis";
@@ -75,8 +76,10 @@ public final class Aba{
     // tempo a avançar no próximo layout.
     private own movimento:motionpage::Page;private let sobre:doctree::NodeId;private let apertado:doctree::NodeId;
     private let reduzir:bool;private let decorrido:int;
+    // Seleção de texto: âncora e ponta (bytes do conteúdo do quadro), -1 sem seleção.
+    private let ancora:int;private let ponta:int;private let selecionando:bool;
 
-    fn init(borrow mut self):void{self.url=new binary::Buffer();self.estilo_usado=new binary::Buffer();}
+    fn init(borrow mut self):void{self.url=new binary::Buffer();self.estilo_usado=new binary::Buffer();self.ancora= -1;self.ponta= -1;}
 
     /// Carrega `endereco` (HTDL) e, se houver, a folha `estilo` (vazia = procurar a vizinha).
     fn abrir(borrow mut self,borrow endereco:slice<byte>,borrow estilo:slice<byte>,largura:int,altura:int,rolagem:int,escala:int):int{
@@ -106,6 +109,7 @@ public final class Aba{
         val diagnostico:htdl::Diagnostic=htdl::load_catalog(loja,1,fonte.as_slice());
         if(diagnostico.code!=0){self.codigo=HTDL_INVALIDO;self.detalhe=diagnostico.code;return self.codigo;}
         self.sobre=new doctree::NodeId();self.apertado=new doctree::NodeId();self.foco=new doctree::NodeId();self.decorrido=0;
+        self.ancora= -1;self.ponta= -1;self.selecionando=false;
         val estilos:int=pagina.refresh_host(loja.active_document(),self.sobre,self.foco,self.apertado,self.reduzir,0,0,65536);
         if(estilos!=0){self.codigo=ESTILO_INVALIDO;self.detalhe=estilos;return self.codigo;}
         // SansSCript ao lado da página: molas (0.2) sobre os destinos do FluxStyle.
@@ -191,6 +195,11 @@ public final class Aba{
         if(!self.aberta){return false;}
         // Arrastando um corpo de um mundo: ele segue o ponteiro no próximo quadro.
         if(self.movimento!=null && self.movimento.holding()){self.movimento.drag(x,y);return false;}
+        // Arrastando para selecionar texto: a ponta segue o ponteiro.
+        if(self.selecionando){
+            val p:int=selecao::posicao(self.atual,x,y);if(p<0 || p==self.ponta){return false;}
+            self.ponta=p;return true;
+        }
         val no:doctree::NodeId=self.atual.node_at(self.loja.active_document(),x,y);
         if(pageframe::same(no,self.sobre)){return false;}
         self.sobre=no;val ee:int=self.estilizar();
@@ -202,15 +211,40 @@ public final class Aba{
         if(!self.aberta){return false;}
         let no:doctree::NodeId=new doctree::NodeId();
         if(baixo){no=self.atual.node_at(self.loja.active_document(),x,y);}
+        let agarrou:bool=false;
         if(self.movimento!=null && self.movimento.is_open()){
-            if(baixo){own movimento:motionpage::Page=move(self.movimento);movimento.grab(self.loja.active_document(),no,x,y);self.movimento=move(movimento);}
+            if(baixo){own movimento:motionpage::Page=move(self.movimento);agarrou=movimento.grab(self.loja.active_document(),no,x,y);self.movimento=move(movimento);}
             else{self.movimento.release();}
         }
+        // Texto: apertar fora de controles começa uma seleção (um clique só a desfaz).
+        let mudou_selecao:bool=false;
+        if(baixo){
+            val t:int=self.tipo(no);val tinha:bool=self.ancora!=self.ponta;
+            if(!agarrou && (t==OUTRO || t==NENHUM) && y>=0){
+                self.ancora=selecao::posicao(self.atual,x,y);self.ponta=self.ancora;self.selecionando=self.ancora>=0;
+            }else{self.ancora= -1;self.ponta= -1;self.selecionando=false;}
+            mudou_selecao=tinha;
+        }else{self.selecionando=false;}
+        if(mudou_selecao && pageframe::same(no,self.apertado)){return true;}
         if(pageframe::same(no,self.apertado)){return false;}
         self.apertado=no;
         if(self.estilizar()!=OK){return true;}
         self.refazer(new doctree::NodeId(),new doctree::NodeId(),0);return true;
     }
+    /// Começo e fim da seleção de texto (iguais sem seleção).
+    fn selecao_de(borrow self):int{if(self.ancora<self.ponta){return self.ancora;}return self.ponta;}
+    fn selecao_ate(borrow self):int{if(self.ancora<self.ponta){return self.ponta;}return self.ancora;}
+    fn tem_selecao(borrow self):bool{return self.aberta && self.ancora>=0 && self.ancora!=self.ponta;}
+    /// Ctrl+A: todo o texto da página.
+    fn selecionar_tudo(borrow mut self):bool{
+        if(!self.aberta){return false;}self.ancora=0;self.ponta=selecao::fim(self.atual);self.selecionando=false;return self.ponta>0;
+    }
+    /// Texto selecionado (vazio sem seleção).
+    fn texto_selecionado(borrow self,borrow mut saida:binary::Buffer):void{
+        saida.clear();if(!self.tem_selecao()){return;}selecao::texto(self.atual,self.selecao_de(),self.selecao_ate(),saida);
+    }
+    /// Há um campo de texto em edição? (Então Ctrl+A/Ctrl+C são do campo.)
+    fn editando_campo(borrow self):bool{return self.aberta && campo_de_texto(self.loja,self.foco);}
     /// O foco mudou (Tab, clique): reavalia self.focused.
     fn refocar(borrow mut self):void{
         if(!self.aberta){return;}

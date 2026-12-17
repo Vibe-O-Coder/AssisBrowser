@@ -1,5 +1,6 @@
 namespace janela;
 import "../motor/raster.assis";
+import "std/binary.assis";
 
 // Janela nativa do AssisBrowser, escrita em AssisScript puro sobre a ABI C
 // do sistema: Xlib no Linux e user32/gdi32 no Windows. O navegador desenha
@@ -21,6 +22,8 @@ public const MOVER:int=6;      // a = x, b = y
 public const RODA:int=7;       // a = passos (positivo = para baixo)
 public const TAMANHO:int=8;    // a = largura, b = altura
 public const EXPOR:int=9;      // a janela precisa ser redesenhada
+// Interno: outro programa pediu o texto copiado (SelectionRequest do X11).
+const PEDIDO:int=11;
 
 // Modificadores.
 public const SHIFT:int=1;
@@ -83,6 +86,8 @@ extern("libX11.so.6","unused.dll","XFree") fn x_free(p:u64):i32;
 extern("libX11.so.6","unused.dll","XFlush") fn x_flush(d:u64):i32;
 extern("libX11.so.6","unused.dll","XConnectionNumber") fn x_fd(d:u64):i32;
 extern("libc.so.6","unused.dll","poll") fn c_poll(borrow mut fds:*byte,n:u64,ms:i32):i32;
+extern("libX11.so.6","unused.dll","XSetSelectionOwner") fn x_set_owner(d:u64,selecao:u64,w:u64,tempo:u64):i32;
+extern("libX11.so.6","unused.dll","XSendEvent") fn x_send(d:u64,w:u64,propagar:i32,mascara:int,borrow ev:*byte):i32;
 
 safe fn nativo_disponivel():bool{return true;}
 
@@ -162,6 +167,7 @@ safe fn nativo_esperar(borrow mut e:*int,ms:int,borrow mut x:*byte,borrow mut ev
         if(tipo==33 && ler64(x,56)==e[3]){ev[0]=FECHAR;return 1;}
         // UnmapNotify/MapNotify: minimizada ou escondida, e de volta.
         if(tipo==18){e[10]=1;return 1;}if(tipo==19){e[10]=0;return 1;}
+        if(tipo==30){ev[0]=PEDIDO;return 1;}
     }
     return 1;
 }
@@ -187,6 +193,36 @@ safe fn nativo_titulo(borrow mut e:*int,borrow titulo:slice<byte>):void{
     }
 }
 
+safe fn atomo(d:u64,borrow nome:slice<byte>):u64{
+    own c:*byte=alloc<byte>(len(nome)+1);cstr(nome,c);let a:u64=u64(0);unsafe{a=x_atom(d,c,i32(0));}return a;
+}
+/// Fica dono do CLIPBOARD e do PRIMARY; o texto é entregue em nativo_atender.
+safe fn nativo_copiar(borrow mut e:*int,borrow texto:slice<byte>):int{
+    val d:u64=u64(e[0]);val w:u64=u64(e[1]);val clipboard:u64=atomo(d,utf8("CLIPBOARD"));
+    unsafe{x_set_owner(d,clipboard,w,u64(0));x_set_owner(d,u64(1),w,u64(0));x_flush(d);}
+    return 0;
+}
+/// Responde a um SelectionRequest (evento cru em `x`) com TARGETS, UTF8_STRING, STRING ou TEXT.
+safe fn nativo_atender(borrow mut e:*int,borrow x:*byte,borrow texto:slice<byte>):void{
+    val d:u64=u64(e[0]);
+    val requerente:int=ler64(x,40);val selecao:int=ler64(x,48);val alvo:int=ler64(x,56);let propriedade:int=ler64(x,64);val tempo:int=ler64(x,72);
+    if(propriedade==0){propriedade=alvo;}
+    val utf:int=int(atomo(d,utf8("UTF8_STRING")));val alvos:int=int(atomo(d,utf8("TARGETS")));val txt:int=int(atomo(d,utf8("TEXT")));
+    unsafe{
+        if(alvo==alvos){
+            own lista:*byte=alloc<byte>(32);por64(lista,0,alvos);por64(lista,8,utf);por64(lista,16,31);por64(lista,24,txt);
+            x_change_property(d,u64(requerente),u64(propriedade),u64(4),i32(32),i32(0),lista,i32(4));
+        }else if(alvo==utf || alvo==31 || alvo==txt){
+            own dados:*byte=alloc<byte>(len(texto)+1);for(let i:int=0;i<len(texto);i++){dados[i]=texto[i];}
+            let tipo:int=alvo;if(alvo==txt){tipo=utf;}
+            x_change_property(d,u64(requerente),u64(propriedade),u64(tipo),i32(8),i32(0),dados,i32(len(texto)));
+        }else{propriedade=0;}
+        own resposta:*byte=alloc<byte>(192);for(let i:int=0;i<192;i++){resposta[i]=byte(0);}
+        por32(resposta,0,31);por32(resposta,16,1);por64(resposta,32,requerente);por64(resposta,40,selecao);
+        por64(resposta,48,alvo);por64(resposta,56,propriedade);por64(resposta,64,tempo);
+        x_send(d,u64(requerente),i32(0),0,resposta);x_flush(d);
+    }
+}
 safe fn nativo_fechar(borrow mut e:*int):void{
     if(e[8]==0){return;}e[8]=0;
     unsafe{val d:u64=u64(e[0]);x_destroy(d,u64(e[1]));x_close(d);}
@@ -208,6 +244,15 @@ extern("unused.so","user32.dll","ShowWindow") fn w_show(h:u64,modo:i32):i32;
 extern("unused.so","user32.dll","UpdateWindow") fn w_update(h:u64):i32;
 extern("unused.so","user32.dll","IsWindow") fn w_is_window(h:u64):i32;
 extern("unused.so","user32.dll","IsIconic") fn w_is_iconic(h:u64):i32;
+extern("unused.so","user32.dll","OpenClipboard") fn w_open_clip(h:u64):i32;
+extern("unused.so","user32.dll","EmptyClipboard") fn w_empty_clip():i32;
+extern("unused.so","user32.dll","SetClipboardData") fn w_set_clip(formato:u32,dados:u64):u64;
+extern("unused.so","user32.dll","CloseClipboard") fn w_close_clip():i32;
+extern("unused.so","kernel32.dll","GlobalAlloc") fn w_galloc(flags:u32,n:u64):u64;
+extern("unused.so","kernel32.dll","GlobalLock") fn w_glock(h:u64):u64;
+extern("unused.so","kernel32.dll","GlobalUnlock") fn w_gunlock(h:u64):i32;
+extern("unused.so","kernel32.dll","GlobalFree") fn w_gfree(h:u64):u64;
+extern("unused.so","kernel32.dll","RtlMoveMemory") fn w_move(destino:u64,borrow origem:*byte,n:u64):void;
 extern("unused.so","user32.dll","DestroyWindow") fn w_destroy(h:u64):i32;
 extern("unused.so","user32.dll","PeekMessageW") fn w_peek(borrow mut msg:*byte,h:u64,de:u32,ate:u32,remover:u32):i32;
 extern("unused.so","user32.dll","TranslateMessage") fn w_translate(borrow msg:*byte):i32;
@@ -334,6 +379,36 @@ safe fn nativo_titulo(borrow mut e:*int,borrow titulo:slice<byte>):void{
     unsafe{w_set_title(u64(e[1]),t);}
 }
 
+/// UTF-8 -> UTF-16LE terminado em zero (CF_UNICODETEXT), com CRLF; bytes inválidos viram U+FFFD.
+safe fn utf16(borrow texto:slice<byte>,borrow mut saida:*byte):int{
+    let i:int=0;let n:int=0;
+    while(i<len(texto)){
+        val b:int=int(texto[i]);let c:int=0xfffd;let k:int=1;
+        if(b<0x80){c=b;}else if(b>=0xc2 && b<0xe0 && i+1<len(texto)){c=((b&31)<<6)|(int(texto[i+1])&63);k=2;}
+        else if(b>=0xe0 && b<0xf0 && i+2<len(texto)){c=((b&15)<<12)|((int(texto[i+1])&63)<<6)|(int(texto[i+2])&63);k=3;}
+        else if(b>=0xf0 && b<0xf5 && i+3<len(texto)){c=((b&7)<<18)|((int(texto[i+1])&63)<<12)|((int(texto[i+2])&63)<<6)|(int(texto[i+3])&63);k=4;}
+        if(c==10){saida[n]=byte(13);saida[n+1]=byte(0);n+=2;}
+        if(c>=0x10000){val v:int=c-0x10000;val alto:int=0xd800+(v>>10);val baixo:int=0xdc00+(v&1023);
+            saida[n]=byte(alto&255);saida[n+1]=byte(alto>>8);saida[n+2]=byte(baixo&255);saida[n+3]=byte(baixo>>8);n+=4;}
+        else{saida[n]=byte(c&255);saida[n+1]=byte(c>>8);n+=2;}
+        i+=k;
+    }
+    saida[n]=byte(0);saida[n+1]=byte(0);return n+2;
+}
+safe fn nativo_copiar(borrow mut e:*int,borrow texto:slice<byte>):int{
+    own dados:*byte=alloc<byte>(len(texto)*6+8);val n:int=utf16(texto,dados);
+    unsafe{
+        val h:u64=u64(e[1]);if(w_open_clip(h)==i32(0)){return -5;}
+        w_empty_clip();val memoria:u64=w_galloc(u32(2),u64(n));
+        if(memoria==u64(0)){w_close_clip();return -5;}
+        val p:u64=w_glock(memoria);if(p==u64(0)){w_gfree(memoria);w_close_clip();return -5;}
+        w_move(p,dados,u64(n));w_gunlock(memoria);
+        if(w_set_clip(u32(13),memoria)==u64(0)){w_gfree(memoria);w_close_clip();return -5;}
+        w_close_clip();
+    }
+    return 0;
+}
+safe fn nativo_atender(borrow mut e:*int,borrow x:*byte,borrow texto:slice<byte>):void{}
 safe fn nativo_fechar(borrow mut e:*int):void{
     if(e[8]==0){return;}e[8]=0;
     unsafe{val h:u64=u64(e[1]);if(w_is_window(h)!=i32(0)){w_destroy(h);}}
@@ -348,6 +423,8 @@ safe fn nativo_esperar(borrow mut e:*int,ms:int,borrow mut x:*byte,borrow mut ev
 safe fn nativo_apresentar(borrow mut e:*int,borrow mut pixels:*byte,largura:int,altura:int):int{return -3;}
 safe fn nativo_titulo(borrow mut e:*int,borrow titulo:slice<byte>):void{}
 safe fn nativo_fechar(borrow mut e:*int):void{}
+safe fn nativo_copiar(borrow mut e:*int,borrow texto:slice<byte>):int{return -3;}
+safe fn nativo_atender(borrow mut e:*int,borrow x:*byte,borrow texto:slice<byte>):void{}
 }
 
 /// Há janela nativa neste sistema (Linux com X11, Windows). macOS ainda não.
@@ -355,10 +432,13 @@ public safe fn disponivel():bool{return nativo_disponivel();}
 
 public final class Janela{
     private own estado:*int;private own bruto:*byte;private own evento:*int;private own pixels:*byte;
+    // Último texto copiado (Ctrl+C): entregue a quem colar enquanto a janela for dona da seleção.
+    private own copiado:binary::Buffer;
     private let codigo:int;
 
     fn init(borrow mut self,largura:int,altura:int,borrow titulo:slice<byte>):void{
         self.estado=alloc<int>(16);self.bruto=alloc<byte>(256);self.evento=alloc<int>(4);self.pixels=alloc<byte>(0);
+        self.copiado=new binary::Buffer();
         own e:*int=move(self.estado);self.codigo=nativo_abrir(largura,altura,titulo,e);self.estado=move(e);
     }
     fn is_open(borrow self):bool{return self.codigo==0 && self.estado[8]==1;}
@@ -376,6 +456,11 @@ public final class Janela{
         self.estado=move(e);self.bruto=move(b);self.evento=move(v);
         if(r<0){self.codigo=r;return new Evento(FECHAR,0,0,0);}
         if(r==0){return new Evento(NADA,0,0,0);}
+        if(self.evento[0]==PEDIDO){
+            own e2:*int=move(self.estado);own b2:*byte=move(self.bruto);own c2:binary::Buffer=move(self.copiado);
+            nativo_atender(e2,b2,c2.as_slice());self.estado=move(e2);self.bruto=move(b2);self.copiado=move(c2);
+            return new Evento(NADA,0,0,0);
+        }
         return new Evento(self.evento[0],self.evento[1],self.evento[2],self.evento[3]);
     }
     /// Mostra a tela inteira na janela.
@@ -387,6 +472,11 @@ public final class Janela{
         own e:*int=move(self.estado);
         val r:int=nativo_apresentar(e,p,tela.largura(),tela.altura());
         self.estado=move(e);self.pixels=move(p);return r;
+    }
+    /// Copia `texto` (UTF-8) para a área de transferência do sistema. 0 se deu certo.
+    fn copiar(borrow mut self,borrow texto:slice<byte>):int{
+        if(!self.is_open()){return -2;}self.copiado.clear();self.copiado.append(texto);
+        own e:*int=move(self.estado);val r:int=nativo_copiar(e,texto);self.estado=move(e);return r;
     }
     /// Título da janela (UTF-8).
     fn titulo(borrow mut self,borrow texto:slice<byte>):void{
