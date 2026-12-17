@@ -173,3 +173,24 @@ H. **AssisWeb**: scripts de página isolados (worker do AssisScript), API
    limitada concedida pelo navegador.
 I. **Busca**: WebAssis como padrão, Google e DuckDuckGo como opções explícitas,
    sem fallback silencioso para outro provedor.
+
+## Busca pela barra (0.7.0)
+
+`motor/busca.assis` decide se o texto da barra é endereço ou busca e monta o
+destino: `webassis:<consulta>` (padrão), `https://www.google.com/search?q=` ou
+`https://duckduckgo.com/?q=` (só com `--busca`). O endereço `webassis:` é
+interceptado antes da aba ler arquivo: `busca::abrir` lê
+`<pasta>/.webassis/servico` (porta e chave de 64 hex gravadas por
+`webassis servir`), faz `GET /v1/busca?q=...` e `GET /v1/folha.fs` em
+`127.0.0.1` com `Host` exato e `X-WebAssis-Key`, confere status e
+`Content-Length` e entrega HTDL e folha a `Aba.abrir_fonte` (o mesmo
+`montar` de `Aba.abrir`, sem arquivo e sem SansSCript vizinho). Links da
+página de resultados são resolvidos a partir de `<pasta>/.webassis/busca.htdl`,
+então os `../caminho` da WebAssis caem nas páginas do corpus.
+
+`plataforma/local.assis` é a única conexão do navegador: um socket TCP
+bloqueante com prazo (libc no Linux, Winsock no Windows; macOS ainda não),
+sempre para 127.0.0.1. Não usa o `std/http` (libcurl), que viraria dependência
+de inicialização no Linux e permitiria qualquer host. A camada de rede com
+permissões por origem continua sendo a etapa própria do roadmap; quando ela
+chegar, Google e DuckDuckGo passam por ela, nunca por aqui.

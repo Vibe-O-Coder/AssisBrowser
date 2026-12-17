@@ -23,6 +23,7 @@ import "plataforma/preferencias.assis";
 import "motor/selecao.assis";
 import "motor/controle.assis";
 import "motor/navegacao.assis";
+import "motor/busca.assis";
 import "plataforma/janela.assis";
 import "std/time.assis";
 import "std/pageframe.assis";
@@ -31,12 +32,13 @@ value struct Opcoes{
     let valido:bool;let endereco:int;let estilo:int;let saida:int;let formato:int;
     let largura:int;let altura:int;let rolagem:int;let zoom:int;let texto:bool;let ajuda:bool;
     let janela:bool;let fechar_apos:int;let reduzir:bool;let avancar:int;let tema:int;
+    let busca:int;let webassis:int;
 }
 
 safe fn ajuda():void{
-    print("AssisBrowser 0.6.0");
+    print("AssisBrowser 0.7.0");
     print("");
-    print("Uso: assisbrowser <arquivo.htdl> [opções]");
+    print("Uso: assisbrowser <arquivo.htdl | busca> [opções]");
     print("");
     print("  --estilo <arquivo.fs>   folha FluxStyle (padrão: <arquivo>.fs ao lado, se existir)");
     print("  --png <saida.png>       desenha a janela do navegador num PNG");
@@ -52,6 +54,8 @@ safe fn ajuda():void{
     print("  --com-movimento         anima mesmo se o sistema pede menos movimento");
     print("  --avancar <ms>          sem janela: anima o SansSCript esse tempo antes de desenhar");
     print("  --tema <nome>           claro (padrão), escuro ou contraste (alto contraste)");
+    print("  --webassis <pasta>      corpus da WebAssis para buscar (rode antes: webassis servir <pasta>)");
+    print("  --busca <mecanismo>     webassis (padrão, neste computador), google ou duckduckgo");
     print("");
     print("Na janela: rolar com roda, setas, Page Up/Down, Espaço, Home, End;");
     print("Ctrl+roda, Ctrl++ e Ctrl+- dão zoom, Ctrl+0 volta a 100%; F5 ou Ctrl+R recarrega;");
@@ -62,7 +66,9 @@ safe fn ajuda():void{
     print("Espaço marca, setas movem o range, Enter segue o link em foco e Esc tira o foco.");
     print("F7 troca o tema: claro, escuro e alto contraste.");
     print("");
-    print("Nesta versão só arquivos locais abrem; endereços de rede são recusados.");
+    print("Texto na barra (ou no lugar do arquivo) que não parece endereço vira busca; \"?\" no começo força busca.");
+    print("");
+    print("Nesta versão só arquivos locais e a WebAssis local abrem; endereços de rede são recusados.");
 }
 
 safe fn igual(borrow a:cli::Argument,borrow b:slice<byte>):bool{return a.ok && str::equals(slice_of(a.data,0,a.size),b);}
@@ -77,10 +83,11 @@ safe fn ler_opcoes():Opcoes{
     let endereco:int=0;let estilo:int=0;let saida:int=0;let formato:int=0;
     let largura:int=1024;let altura:int=768;let rolagem:int=0;let zoom:int=100;let texto:bool=false;
     let em_janela:bool=false;let fechar_apos:int=0;let reduzir:bool=false;let com_movimento:bool=false;let avancar:int=0;let t:int=tema::CLARO;
+    let mecanismo:int=busca::WEBASSIS;let webassis:int=0;
     let i:int=1;
     while(i<arg_count()){
         own a:cli::Argument=cli::argument(i);
-        if(igual(a,utf8("--ajuda")) || igual(a,utf8("--help")) || igual(a,utf8("-h"))){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0);}
+        if(igual(a,utf8("--ajuda")) || igual(a,utf8("--help")) || igual(a,utf8("-h"))){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0);}
         if(igual(a,utf8("--texto"))){texto=true;i++;continue;}
         if(igual(a,utf8("--janela"))){em_janela=true;i++;continue;}
         if(igual(a,utf8("--reduzir-movimento"))){reduzir=true;i++;continue;}
@@ -105,21 +112,49 @@ safe fn ler_opcoes():Opcoes{
             else{print("assisbrowser: --tema claro, escuro ou contraste");return new Opcoes();}
             continue;
         }
+        if(igual(a,utf8("--busca"))){
+            own nome:cli::Argument=cli::argument(i+1);i+=2;
+            mecanismo=busca::por_nome(slice_of(nome.data,0,nome.size));
+            if(mecanismo==0){print("assisbrowser: --busca webassis, google ou duckduckgo");return new Opcoes();}
+            continue;
+        }
+        if(igual(a,utf8("--webassis"))){webassis=i+1;i+=2;continue;}
         if(igual(a,utf8("--zoom"))){zoom=numero(i+1,50,400);i+=2;if(zoom<0){print("assisbrowser: --zoom entre 50 e 400");return new Opcoes();}continue;}
         if(a.ok && a.size>0 && a.data[0]!='-' && endereco==0){endereco=i;i++;continue;}
         print("assisbrowser: opção desconhecida (use --ajuda)");return new Opcoes();
     }
-    if(endereco==0){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0);}
+    if(endereco==0){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0);}
     if(saida==0 && !em_janela){texto=true;}
     // Preferência do sistema (GTK/KDE no Linux, "Mostrar animações" no Windows).
     if(!reduzir && !com_movimento){reduzir=preferencias::movimento_reduzido();}
-    return new Opcoes(true,endereco,estilo,saida,formato,largura,altura,rolagem,zoom,texto,false,em_janela,fechar_apos,reduzir,avancar,t);
+    return new Opcoes(true,endereco,estilo,saida,formato,largura,altura,rolagem,zoom,texto,false,em_janela,fechar_apos,reduzir,avancar,t,mecanismo,webassis);
 }
 
 /// Explica o erro da aba no terminal e, se houver tela, numa página de erro.
 safe fn explicar(borrow guia:aba::Aba,borrow mut tela:raster::Tela,p:tema::Paleta,com_tela:bool):void{
     val c:int=guia.erro();
-    if(c==aba::REDE_DESLIGADA){
+    val mecanismo:int=busca::de_rede(guia.endereco());
+    if(c==aba::REDE_DESLIGADA && mecanismo!=0){
+        if(mecanismo==busca::GOOGLE){print("assisbrowser: a busca no Google precisa de rede, que está desligada nesta versão. Nada foi enviado.");}
+        else{print("assisbrowser: a busca no DuckDuckGo precisa de rede, que está desligada nesta versão. Nada foi enviado.");}
+        print("Para buscar neste computador: --busca webassis --webassis <pasta>.");
+        if(com_tela){
+            if(mecanismo==busca::GOOGLE){interface::erro(tela,p,utf8("Google precisa de rede"),utf8("A rede está desligada nesta versão e nada foi enviado. Use --busca webassis para buscar neste computador."));}
+            else{interface::erro(tela,p,utf8("DuckDuckGo precisa de rede"),utf8("A rede está desligada nesta versão e nada foi enviado. Use --busca webassis para buscar neste computador."));}
+        }
+    }else if(c==busca::SEM_PASTA){
+        print("assisbrowser: para buscar na WebAssis, abra com --webassis <pasta> (a pasta indexada).");
+        if(com_tela){interface::erro(tela,p,utf8("WebAssis sem pasta"),utf8("Abra o navegador com --webassis <pasta> e rode webassis servir <pasta>."));}
+    }else if(c==busca::DESLIGADA){
+        print("assisbrowser: a WebAssis não está rodando. Rode: webassis servir <pasta>");
+        if(com_tela){interface::erro(tela,p,utf8("WebAssis desligada"),utf8("Rode webassis servir <pasta> e tecle F5. A busca acontece só neste computador."));}
+    }else if(c==busca::RECUSOU){
+        print("assisbrowser: a WebAssis recusou a busca, status HTTP",guia.erro_detalhe());
+        if(com_tela){interface::erro(tela,p,utf8("A WebAssis recusou a busca"),utf8("Confira a consulta (só -palavra não basta) e se a pasta foi indexada."));}
+    }else if(c==busca::RESPOSTA_INVALIDA){
+        print("assisbrowser: resposta inesperada do serviço da WebAssis.");
+        if(com_tela){interface::erro(tela,p,utf8("Resposta inesperada"),utf8("O serviço local não respondeu como a WebAssis. Reinicie webassis servir."));}
+    }else if(c==aba::REDE_DESLIGADA){
         print("assisbrowser: endereço de rede recusado. Esta versão só abre arquivos locais; nada foi enviado.");
         if(com_tela){interface::erro(tela,p,utf8("Rede desligada"),utf8("Esta versão só abre arquivos locais. Nenhuma conexão foi feita."));}
     }else if(c==aba::ARQUIVO_AUSENTE){
@@ -229,9 +264,9 @@ safe fn desenhar(borrow guia:aba::Aba,borrow mut tela:raster::Tela,t:int,borrow 
 }
 
 /// Abre `destino` na aba com o tamanho, a rolagem e o zoom de `e`.
-safe fn carregar(borrow mut guia:aba::Aba,borrow destino:slice<byte>,borrow estilo:slice<byte>,e:controle::Estado):int{
+safe fn carregar(borrow mut b:busca::Busca,borrow mut guia:aba::Aba,borrow destino:slice<byte>,borrow estilo:slice<byte>,e:controle::Estado):int{
     val area:raster::Area=interface::conteudo(e.largura,e.altura);val m:int=interface::MARGEM;
-    return guia.abrir(destino,estilo,raster::maior(80,area.largura-2*m),raster::maior(40,area.altura-2*m),e.rolagem,e.zoom*65536/100);
+    return busca::abrir(b,guia,destino,estilo,raster::maior(80,area.largura-2*m),raster::maior(40,area.altura-2*m),e.rolagem,e.zoom*65536/100);
 }
 safe fn rediagramar(borrow mut guia:aba::Aba,e:controle::Estado):int{
     val area:raster::Area=interface::conteudo(e.largura,e.altura);val m:int=interface::MARGEM;
@@ -261,7 +296,7 @@ const VAZIA:int= -1;
 /// Modo interativo: abre a janela, desenha e reage a teclado, mouse e roda.
 /// Links para outras páginas locais abrem na mesma aba e entram no histórico;
 /// o botão do meio abre o link numa aba nova, em segundo plano.
-safe fn navegar(o:Opcoes,borrow url:slice<byte>,borrow estilo:slice<byte>):int{
+safe fn navegar(o:Opcoes,borrow mut b:busca::Busca,borrow url:slice<byte>,borrow estilo:slice<byte>):int{
     if(!janela::disponivel()){print("assisbrowser: janela nativa ainda não existe neste sistema; use --png ou --texto");return 4;}
     own j:janela::Janela=new janela::Janela(o.largura,o.altura,utf8("AssisBrowser"));
     if(!j.is_open()){print("assisbrowser: não consegui abrir a janela, código",j.erro());return 4;}
@@ -276,7 +311,7 @@ safe fn navegar(o:Opcoes,borrow url:slice<byte>,borrow estilo:slice<byte>):int{
     own estilo_atual:binary::Buffer=new binary::Buffer();estilo_atual.append(estilo);
     own digitado:binary::Buffer=new binary::Buffer();let editando:bool=false;
     own href:binary::Buffer=new binary::Buffer();own destino:binary::Buffer=new binary::Buffer();
-    own fragmento:binary::Buffer=new binary::Buffer();
+    own fragmento:binary::Buffer=new binary::Buffer();own base:binary::Buffer=new binary::Buffer();
     let area:raster::Area=interface::conteudo(e.largura,e.altura);
     let codigo:int=aba::OK;
     own tela:raster::Tela=new raster::Tela(e.largura,e.altura);
@@ -318,7 +353,7 @@ safe fn navegar(o:Opcoes,borrow url:slice<byte>,borrow estilo:slice<byte>):int{
         }
         if(e.recarregar && codigo!=VAZIA){
             area=interface::conteudo(e.largura,e.altura);
-            codigo=carregar(guias.get_mut(atual),historicos.get(atual).endereco(),estilo_atual.as_slice(),e);
+            codigo=carregar(b,guias.get_mut(atual),historicos.get(atual).endereco(),estilo_atual.as_slice(),e);
             if(codigo==aba::OK && fragmento.size()>0){
                 val alvo:int=guias.get(atual).rolagem_do_id(fragmento.as_slice());
                 if(alvo>0){e=rolar_para(e,alvo);codigo=rediagramar(guias.get_mut(atual),e);}
@@ -405,7 +440,7 @@ safe fn navegar(o:Opcoes,borrow url:slice<byte>,borrow estilo:slice<byte>):int{
                 if(ev.a==janela::APAGAR){navegacao::apagar(digitado);}
                 else if(ev.a==janela::ESC){editando=codigo==VAZIA;}
                 else if(ev.a==janela::ENTER && digitado.size()>0){
-                    editando=false;destino.clear();destino.append(digitado.as_slice());fragmento.clear();ir=1;
+                    editando=false;busca::destino(digitado.as_slice(),b.mecanismo(),destino);fragmento.clear();ir=1;
                     if(codigo==VAZIA){codigo=aba::OK;codigos[atual]=codigo;}
                 }
                 e=so_redesenhar(e);continue;
@@ -425,6 +460,12 @@ safe fn navegar(o:Opcoes,borrow url:slice<byte>,borrow estilo:slice<byte>):int{
         }
         if(alt && ev.a==janela::ESQUERDA){if(historicos.get_mut(atual).voltar()){ir=2;}continue;}
         if(alt && ev.a==janela::DIREITA){if(historicos.get_mut(atual).avancar()){ir=2;}continue;}
+        // Na página de resultados da WebAssis, Enter na caixa de busca faz a nova busca.
+        if(codigo==aba::OK && ev.tipo==janela::TECLA && ev.a==janela::ENTER && !ctrl && !alt &&
+           busca::da_webassis(historicos.get(atual).endereco()) && len(guias.get(atual).texto_do_foco())>0){
+            destino.clear();destino.append(utf8("webassis:"));destino.append(guias.get(atual).texto_do_foco());
+            fragmento.clear();ir=1;continue;
+        }
         // Formulários: com foco num elemento da página, Tab, texto, Espaço, setas e Esc vão para ele.
         let seguir:bool=false;let botao_link:int=1;
         if(codigo==aba::OK && !alt && (ev.tipo==janela::TECLA || ev.tipo==janela::TEXTO)){
@@ -460,7 +501,9 @@ safe fn navegar(o:Opcoes,borrow url:slice<byte>,borrow estilo:slice<byte>):int{
             seguir=true;botao_link=ev.c;
         }
         if(seguir){
-            val tipo:int=navegacao::resolver(historicos.get(atual).endereco(),href.as_slice(),destino,fragmento);
+            // Na busca da WebAssis, os links são relativos à pasta .webassis do corpus.
+            b.base(historicos.get(atual).endereco(),base);
+            val tipo:int=navegacao::resolver(base.as_slice(),href.as_slice(),destino,fragmento);
             if(botao_link==2){
                 // Botão do meio: aba nova em segundo plano (o #fragmento fica para quando abrir).
                 if(tipo==navegacao::PAGINA || tipo==navegacao::REDE){nova=true;nova_destino=true;}
@@ -493,13 +536,19 @@ safe fn main():int{
     own endereco:cli::Argument=cli::argument(o.endereco);
     own estilo:cli::Argument=cli::argument(o.estilo);
     let estilo_bytes:int=estilo.size;if(o.estilo==0 || !estilo.ok){estilo_bytes=0;}
-    borrow url:slice<byte>=slice_of(endereco.data,0,endereco.size);
-    if(o.janela){return navegar(o,url,slice_of(estilo.data,0,estilo_bytes));}
+    own pasta:cli::Argument=cli::argument(o.webassis);
+    let pasta_bytes:int=pasta.size;if(o.webassis==0 || !pasta.ok){pasta_bytes=0;}
+    own b:busca::Busca=new busca::Busca(slice_of(pasta.data,0,pasta_bytes),o.busca);
+    // Texto que não parece endereço vira busca, como na barra.
+    own alvo:binary::Buffer=new binary::Buffer();
+    busca::destino(slice_of(endereco.data,0,endereco.size),b.mecanismo(),alvo);
+    borrow url:slice<byte>=alvo.as_slice();
+    if(o.janela){return navegar(o,b,url,slice_of(estilo.data,0,estilo_bytes));}
     val area:raster::Area=interface::conteudo(o.largura,o.altura);
     val m:int=interface::MARGEM;
     own guia:aba::Aba=new aba::Aba();
     guia.reduzir_movimento(o.reduzir);
-    let codigo:int=guia.abrir(url,slice_of(estilo.data,0,estilo_bytes),area.largura-2*m,area.altura-2*m,o.rolagem,o.zoom*65536/100);
+    let codigo:int=busca::abrir(b,guia,url,slice_of(estilo.data,0,estilo_bytes),area.largura-2*m,area.altura-2*m,o.rolagem,o.zoom*65536/100);
     // --avancar: o mesmo relógio da janela, em passos de 16 ms, sem esperar de verdade.
     let falta:int=o.avancar;
     while(codigo==aba::OK && falta>0){val passo:int=raster::menor(16,falta);codigo=guia.animar(passo);falta-=passo;}
