@@ -1,0 +1,6 @@
+<div type="document" version="0.4" lang="pt-BR"><div type="head"><div type="title">Componentes</div>
+<div type="component" name="x-produto" base="article"><div type="heading" level="2"><div type="slot" name="nome"></div></div><div type="paragraph"><div type="slot" name="preco">sob consulta</div></div></div></div>
+<div type="body"><div type="main">
+<div type="x-produto"><div type="slot" name="nome">Café</div><div type="slot" name="preco">R$ 5</div></div>
+<div type="article"><div type="heading" level="2">Artigo comum</div></div>
+</div></div></div>
