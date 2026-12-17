@@ -39,7 +39,7 @@ jobs:
           git -C .sanscript checkout -q FETCH_HEAD
       - run: make -C .assisscript -B bin/assis
       - name: Xvfb e XTEST para os testes de janela
-        run: sudo apt-get update -q && sudo apt-get install -y -q xvfb libx11-6 libxtst6
+        run: sudo apt-get update -q && sudo apt-get install -y -q xvfb libx11-6 libxtst6 dbus libglib2.0-bin
       - name: Testes do navegador
         run: python3 tests/test-navegador.py
       - name: Busca pela barra (serviço local da WebAssis)

@@ -208,3 +208,72 @@ public safe fn nome_do_estado(bit:int):borrow(static) slice<byte>{
     if(bit==FORA_DA_TELA){return "fora da tela";}
     return "?";
 }
+
+/// Cópia da árvore da janela inteira (moldura e página) que não depende do
+/// quadro: o que a ponte com o sistema (AT-SPI) serve entre um desenho e outro.
+/// Cada nó tem papel, estados, valor, nível, caixa em coordenadas da janela,
+/// pai e o nome copiado.
+public const ESPELHO_CAMPOS:int=12;
+public final class Espelho{
+    private own nos:*int;private own nomes:binary::Buffer;private own pilha:*int;
+    private let total:int;private let capacidade:int;private let foco:int;
+    fn init(borrow mut self):void{
+        self.capacidade=128;self.nos=alloc<int>(self.capacidade*ESPELHO_CAMPOS);self.nomes=new binary::Buffer();
+        self.pilha=alloc<int>(64);self.total=0;self.foco= -1;
+    }
+    fn limpar(borrow mut self):void{self.total=0;self.nomes.clear();self.foco= -1;}
+    fn tamanho(borrow self):int{return self.total;}
+    /// Índice do nó com foco, ou -1.
+    fn focado(borrow self):int{return self.foco;}
+    private fn campo(borrow self,i:int,k:int):int{assert(i>=0 && i<self.total);return self.nos[i*ESPELHO_CAMPOS+k];}
+    fn papel(borrow self,i:int):int{return self.campo(i,0);}
+    fn estados(borrow self,i:int):int{return self.campo(i,1);}
+    fn valor(borrow self,i:int):int{return self.campo(i,2);}
+    fn nivel(borrow self,i:int):int{return self.campo(i,3);}
+    fn limites(borrow self,i:int):pageframe::Rect{return new pageframe::Rect(self.campo(i,4),self.campo(i,5),self.campo(i,6),self.campo(i,7));}
+    fn pai(borrow self,i:int):int{return self.campo(i,8);}
+    fn nome(borrow self,i:int):borrow(self) slice<byte>{return slice_of(self.nomes.as_slice(),self.campo(i,9),self.campo(i,10));}
+    fn profundidade(borrow self,i:int):int{return self.campo(i,11);}
+    /// Filhos de `i` (-1 = raízes), em ordem.
+    fn filhos(borrow self,i:int):int{let n:int=0;for(let k:int=0;k<self.total;k++){if(self.campo(k,8)==i){n++;}}return n;}
+    fn filho(borrow self,i:int,ordem:int):int{
+        let n:int=0;for(let k:int=0;k<self.total;k++){if(self.campo(k,8)==i){if(n==ordem){return k;}n++;}}return -1;
+    }
+    fn indice_no_pai(borrow self,i:int):int{
+        val p:int=self.pai(i);let n:int=0;for(let k:int=0;k<i;k++){if(self.campo(k,8)==p){n++;}}return n;
+    }
+    /// Acrescenta um nó na profundidade `profundidade` (0 = raiz); o pai é o
+    /// último nó acrescentado com profundidade menor.
+    fn por(borrow mut self,p:int,estados:int,valor:int,nivel:int,r:pageframe::Rect,profundidade:int,borrow nome:slice<byte>):void{
+        if(profundidade<0 || profundidade>=64){return;}
+        if(self.total==self.capacidade){
+            own maior:*int=alloc<int>(self.capacidade*2*ESPELHO_CAMPOS);
+            for(let i:int=0;i<self.total*ESPELHO_CAMPOS;i++){maior[i]=self.nos[i];}
+            self.nos=move(maior);self.capacidade=self.capacidade*2;
+        }
+        let pai:int= -1;if(profundidade>0){pai=self.pilha[profundidade-1];}
+        val b:int=self.total*ESPELHO_CAMPOS;
+        self.nos[b]=p;self.nos[b+1]=estados;self.nos[b+2]=valor;self.nos[b+3]=nivel;
+        self.nos[b+4]=r.x;self.nos[b+5]=r.y;self.nos[b+6]=r.width;self.nos[b+7]=r.height;self.nos[b+8]=pai;
+        self.nos[b+9]=self.nomes.size();
+        for(let k:int=0;k<len(nome);k++){val c:int=int(nome[k]);if(c==10 || c==13 || c==9){self.nomes.push(byte(32));}else{self.nomes.push(nome[k]);}}
+        self.nos[b+10]=self.nomes.size()-self.nos[b+9];self.nos[b+11]=profundidade;
+        self.pilha[profundidade]=self.total;
+        if((estados&FOCO)!=0){self.foco=self.total;}
+        self.total++;
+    }
+    /// Escreve em texto, como --arvore.
+    fn escrever(borrow self,borrow mut saida:binary::Buffer):void{
+        for(let i:int=0;i<self.total;i++){linha(saida,self.profundidade(i),self.papel(i),self.nome(i),self.estados(i),self.valor(i),self.nivel(i));}
+    }
+    /// Copia a árvore da página, com as caixas deslocadas por (dx,dy) para
+    /// coordenadas da janela e recortadas pela área `area` da página.
+    fn copiar(borrow mut self,borrow a:Arvore,borrow f:pageframe::Frame,dx:int,dy:int,area:pageframe::Rect):void{
+        for(let i:int=0;i<a.tamanho();i++){
+            val n:No=a.no(i);
+            val r:pageframe::Rect=pageframe::intersect(new pageframe::Rect(n.limites.x+dx,n.limites.y+dy,n.limites.width,n.limites.height),area);
+            let caixa:pageframe::Rect=r;if(n.papel==DOCUMENTO){caixa=area;}
+            self.por(n.papel,n.estados,n.valor,n.nivel,caixa,n.profundidade,a.nome(f,i));
+        }
+    }
+}
