@@ -108,6 +108,14 @@ class Busca(unittest.TestCase):
         self.assertEqual(r.returncode, 3)
         self.assertIn('resposta inesperada', r.stdout)
 
+    def test_arquivo_do_servico_com_crlf(self):
+        outro = TMP / 'crlf'
+        (outro / '.webassis').mkdir(parents=True)
+        (outro / '.webassis' / 'servico').write_bytes(
+            b'webassis-servico 1\r\n%d\r\n%s\r\n' % (self.servidor.server_port, self.servidor.chave.encode()))
+        r = rodar('pao', '--webassis', outro, '--texto')
+        self.assertEqual(r.returncode, 0, r.stdout)
+
     def test_chave_errada_e_recusada(self):
         outro = TMP / 'outro'
         (outro / '.webassis').mkdir(parents=True)

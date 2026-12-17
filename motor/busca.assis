@@ -135,9 +135,14 @@ public final class Busca{
         let l1:int=0;while(l1<len(c) && c[l1]!=10){l1++;}
         let l2:int=l1+1;while(l2<len(c) && c[l2]!=10){l2++;}
         let l3:int=l2+1;while(l3<len(c) && c[l3]!=10){l3++;}
-        if(l3>len(c) || l2>=len(c) || !str::equals(slice_of(c,0,l1),utf8("webassis-servico 1"))){return RESPOSTA_INVALIDA;}
-        val porta:int=numero(slice_of(c,l1+1,l2-l1-1));
-        borrow chave:slice<byte>=slice_of(c,l2+1,l3-l2-1);
+        if(l3>len(c) || l2>=len(c)){return RESPOSTA_INVALIDA;}
+        // Aceita CRLF (arquivo editado ou gravado no Windows).
+        let f1:int=l1;if(f1>0 && c[f1-1]==13){f1--;}
+        let f2:int=l2;if(f2>l1+1 && c[f2-1]==13){f2--;}
+        let f3:int=l3;if(f3>l2+1 && c[f3-1]==13){f3--;}
+        if(!str::equals(slice_of(c,0,f1),utf8("webassis-servico 1"))){return RESPOSTA_INVALIDA;}
+        val porta:int=numero(slice_of(c,l1+1,f2-l1-1));
+        borrow chave:slice<byte>=slice_of(c,l2+1,f3-l2-1);
         if(porta<1 || porta>65535 || len(chave)!=64){return RESPOSTA_INVALIDA;}
         own pedido:binary::Buffer=new binary::Buffer();
         pedido.append(utf8("GET "));pedido.append(caminho);pedido.append(utf8(" HTTP/1.1\r\nHost: 127.0.0.1:"));pedido.append_int(porta);
