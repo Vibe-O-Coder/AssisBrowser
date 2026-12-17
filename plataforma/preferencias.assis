@@ -1,0 +1,66 @@
+namespace preferencias;
+// Preferências do sistema que valem para a página (por enquanto, "reduzir movimento").
+// Só lê: nada é gravado e nenhum processo externo é chamado.
+import "std/io.assis";
+import "std/fs.assis";
+import "std/unicode.assis";
+import "std/binary.assis";
+
+/// A linha `chave=valor` (espaços ignorados) existe em `texto` com um dos valores dados?
+safe fn tem_linha(borrow texto:slice<byte>,borrow chave:slice<byte>,borrow valor_a:slice<byte>,borrow valor_b:slice<byte>):bool{
+    let i:int=0;
+    while(i<len(texto)){
+        let fim:int=i;while(fim<len(texto) && texto[fim]!=byte(10)){fim++;}
+        let a:int=i;while(a<fim && (texto[a]==byte(32) || texto[a]==byte(9))){a++;}
+        let igual:int=a;while(igual<fim && texto[igual]!=byte(61)){igual++;}
+        if(igual<fim){
+            let k:int=igual;while(k>a && (texto[k-1]==byte(32) || texto[k-1]==byte(9))){k--;}
+            let v:int=igual+1;while(v<fim && (texto[v]==byte(32) || texto[v]==byte(9))){v++;}
+            let w:int=fim;while(w>v && (texto[w-1]==byte(32) || texto[w-1]==byte(9) || texto[w-1]==byte(13))){w--;}
+            if(mesmo(slice_of(texto,a,k-a),chave) && (mesmo(slice_of(texto,v,w-v),valor_a) || mesmo(slice_of(texto,v,w-v),valor_b))){return true;}
+        }
+        i=fim+1;
+    }
+    return false;
+}
+safe fn mesmo(borrow a:slice<byte>,borrow b:slice<byte>):bool{
+    if(len(a)!=len(b)){return false;}for(let i:int=0;i<len(a);i++){if(a[i]!=b[i]){return false;}}return true;
+}
+/// Lê `pasta/arquivo` e procura a linha. false se o arquivo não existe.
+safe fn arquivo_diz(borrow pasta:slice<byte>,borrow arquivo:slice<byte>,borrow chave:slice<byte>,borrow a:slice<byte>,borrow b:slice<byte>):bool{
+    own caminho:binary::Buffer=new binary::Buffer();caminho.append(pasta);caminho.append(utf8("/"));caminho.append(arquivo);
+    if(!fs::is_file(caminho.as_slice())){return false;}
+    own texto:unicode::String=new unicode::String();
+    if(!fs::read_text(caminho.as_slice(),texto)){return false;}
+    return tem_linha(texto.as_slice(),chave,a,b);
+}
+
+platform("linux"){
+/// GTK (gtk-enable-animations=false em settings.ini, GNOME e quem segue o GTK)
+/// e KDE (AnimationDurationFactor=0 em kdeglobals), na pasta de configuração do usuário.
+safe fn nativo_reduzido():bool{
+    own pasta:unicode::String=new unicode::String();
+    if(!io::env(utf8("XDG_CONFIG_HOME"),pasta) || pasta.size()==0){
+        if(!io::env(utf8("HOME"),pasta) || pasta.size()==0){return false;}
+        pasta.append(utf8("/.config"));
+    }
+    if(arquivo_diz(pasta.as_slice(),utf8("gtk-4.0/settings.ini"),utf8("gtk-enable-animations"),utf8("false"),utf8("0"))){return true;}
+    if(arquivo_diz(pasta.as_slice(),utf8("gtk-3.0/settings.ini"),utf8("gtk-enable-animations"),utf8("false"),utf8("0"))){return true;}
+    return arquivo_diz(pasta.as_slice(),utf8("kdeglobals"),utf8("AnimationDurationFactor"),utf8("0"),utf8("0.0"));
+}
+}
+platform("windows-x64"){
+extern("unused.so","user32.dll","SystemParametersInfoW") fn w_spi(acao:u32,param:u32,borrow mut dados:*byte,flags:u32):i32;
+/// SPI_GETCLIENTAREAANIMATION (0x1042): "Mostrar animações no Windows" desligado.
+safe fn nativo_reduzido():bool{
+    own valor:*byte=alloc<byte>(4);valor[0]=byte(1);
+    unsafe{if(w_spi(u32(0x1042),u32(0),valor,u32(0))==i32(0)){return false;}}
+    return valor[0]==byte(0) && valor[1]==byte(0) && valor[2]==byte(0) && valor[3]==byte(0);
+}
+}
+platform("macos"){
+safe fn nativo_reduzido():bool{return false;}
+}
+
+/// O sistema pede menos movimento? (A opção --reduzir-movimento também liga.)
+public safe fn movimento_reduzido():bool{return nativo_reduzido();}
