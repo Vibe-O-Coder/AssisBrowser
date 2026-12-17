@@ -1,20 +1,20 @@
 # Lacunas do AssisScript encontradas no AssisBrowser
 
-Cada item atrapalhou o código do navegador e vira proposta de recurso da
-linguagem, tratada em PR separado no repositório do AssisScript. A coluna
-"contorno" diz o que o navegador faz até lá.
+**Situação: todas resolvidas.** As 9 lacunas entraram na linguagem pelos PRs
+65, 66 e 71 do AssisScript (master `dbb5846`), e o navegador já não usa os
+contornos (0.7.2). A tabela fica como registro do que mudou.
 
-| # | Lacuna | Onde apareceu | Contorno atual | Proposta |
+| # | Lacuna | Onde apareceu | Contorno que existia | Como ficou |
 | --- | --- | --- | --- | --- |
-| 1 | Empréstimos não se separam por campo: `self.pagina.refresh(self.loja.active_document(), ...)` dá A400 | `motor/aba.assis` | mover campos para locais, usar, devolver | empréstimos disjuntos por campo em `self` |
-| 2 | Função não devolve texto literal (`fn nome():slice<byte>{return utf8("...");}` exige origem borrow) | mensagens de erro, fonte | mensagens escritas direto no ponto de uso | origem estática para literais (`borrow(static)`) |
-| 3 | Literais de texto não se juntam em tempo de compilação | `motor/fonte.assis` (12 KB numa linha) | uma linha longa | concatenação de literais adjacentes ou texto multilinha |
-| 4 | `utf8("\x89")` grava o ponto de código U+0089 (2 bytes), não o byte 0x89 | assinatura PNG | `push(byte(0x89))` | literal de bytes (`b"\x89PNG"`) |
-| 5 | `val` não guarda `slice<byte>` e `pure fn` não recebe slices | vários | `borrow x:slice<byte>=...`, `safe fn` | aceitar slices emprestados em `val` e em `pure fn` sem efeitos |
-| 6 | `utf8(...)` só aceita literal; inteiro vira texto só com `str()`, que não vira `slice<byte>` | cabeçalho PPM | `raster::decimal` escrito à mão | `fmt` de inteiro direto para `binary::Buffer`/`slice` |
-| 7 | Classe com `drop` não deixa mover campos nos próprios métodos (A400 "consumido parcialmente"), e com a lacuna 1 isso força escolher entre `drop` e métodos que usam dois campos | `plataforma/janela.assis` | sem `drop`; quem usa chama `fechar()` | permitir mover e devolver o campo dentro do método (ou empréstimos por campo) |
-| 8 | Não há como obter o endereço de um buffer para pôr dentro de uma struct C (ex.: `lpszClassName` do `WNDCLASSEXW`) | `plataforma/janela.assis` | `lstrcpyW` devolve o endereço do destino | `address_of(buffer):u64` em `unsafe` |
-| 9 | Variáveis `own` não podem ser reatribuídas (`tela=new Tela(...)`) | redimensionar a janela | método `Tela.redimensionar` | permitir reatribuir `own` liberando o valor anterior |
+| 1 | Empréstimos não se separavam por campo: `self.pagina.refresh(self.loja.active_document(), ...)` dava A400 | `motor/aba.assis` | mover campos para locais, usar, devolver | campos de `self` usados direto (`refazer`, `estilizar`, `Janela`, `Tela`) |
+| 2 | Função não devolvia texto literal | mensagens de erro, fonte | mensagens no ponto de uso | `borrow(static)`; `motor/fonte_dados.assis` devolve a fonte TrueType assim |
+| 3 | Literais não se juntavam em tempo de compilação | `motor/fonte.assis` (12 KB numa linha) | uma linha longa | literais adjacentes, 128 dígitos por linha (`tools/gerar-fonte.py`) |
+| 4 | `utf8("\x89")` gravava U+0089 (2 bytes) | assinatura PNG | `push(byte(0x89))` | `b"\x89PNG\r\n\x1a\n"` |
+| 5 | `val` não guardava `slice<byte>`; `pure fn` não recebia slices | vários | `borrow x:slice<byte>=...`, `safe fn` | aceito pela linguagem; o código antigo continua válido |
+| 6 | Inteiro não virava texto num `Buffer` | cabeçalho PPM, medidor | `raster::decimal` à mão | `binary::Buffer.append_int` |
+| 7 | Classe com `drop` não movia campos nos próprios métodos | `plataforma/janela.assis` | sem `drop`; `fechar()` manual | `Janela.drop` fecha a janela; `fechar()` continua para fechar antes |
+| 8 | Sem endereço de buffer para struct C (`lpszClassName`) | `plataforma/janela.assis` | `lstrcpyW` devolvia o endereço | `address_of(buffer)` em `unsafe` |
+| 9 | `own` não podia ser reatribuído | redimensionar a janela | `Tela.redimensionar` | permitido; `redimensionar` fica porque guarda o atlas e a cache de glifos |
 
 Limites do motor (não da linguagem), registrados em `docs/ARQUITETURA.md`:
 `pageframe` com 256 caixas, `flowpage` com 256 nós estilizados, sem
