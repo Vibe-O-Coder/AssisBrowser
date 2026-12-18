@@ -94,7 +94,7 @@ libcurl no Linux, o WinHTTP no Windows. Sem ele, só a rede falha.
 - Só HTTPS, com os certificados do sistema. `http://` vira `https://`; HTTP
   puro só para este computador (`localhost`, `127.0.0.1`, `[::1]`). Outros
   esquemas são recusados sem conexão.
-- Cada pedido leva GET, `User-Agent: AssisBrowser/0.8.1` (igual para todos),
+- Cada pedido leva GET, `User-Agent: AssisBrowser/0.8.3` (igual para todos),
   `Accept` de HTDL e `Sec-GPC: 1`. Nada de cookie, `Referer`, idioma, cache ou
   proxy implícito.
 - Até 5 redirecionamentos, cada um conferido de novo; a barra mostra o
@@ -104,7 +104,7 @@ libcurl no Linux, o WinHTTP no Windows. Sem ele, só a rede falha.
 - Páginas HTML são recusadas por enquanto (o conversor entra na próxima
   entrega). Não há downloads.
 
-### Perfis (0.8.1)
+### Perfis (0.8.3)
 
 Cada perfil é uma pasta com as decisões de permissão por site (`sites.tsv`) e
 o armazenamento das páginas separado por origem (cota de 5 MiB por site):

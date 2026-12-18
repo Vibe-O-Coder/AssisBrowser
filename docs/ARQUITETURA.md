@@ -148,7 +148,7 @@ E. **Abas, histórico, favoritos e configurações.** Feito em 0.3.0: links entr
    o próprio motor carregado; trocar de aba não relê o arquivo. Falta:
    favoritos, configurações e personalização da moldura em FluxStyle, perfil
    local, limpeza de dados por site.
-F. **Rede com permissões** (entrega 1 feita em 0.8.0, perfis em 0.8.1, veja
+F. **Rede com permissões** (entrega 1 feita em 0.8.0, perfis em 0.8.3, veja
    "Rede" abaixo): HTTP(S) do AssisScript (`std/http`) num processo à parte,
    por trás de uma política por origem; perfis com decisões por site e
    armazenamento particionado. Falta: ligar `net`/`storage` do AssisWeb na aba
@@ -327,7 +327,7 @@ Proposta e decisões: [AssisBrowser: rede, permissões e perfis](https://claude.
   cabeçalhos; HTTPS confiável com uma autoridade de teste instalada no sistema
   pela CI; TLS não confiável recusado; link relativo na janela) e
   `tests/test-rede-windows.py` (CreateProcessW e WinHTTP).
-- **Perfis** (`motor/perfil.assis`, `plataforma/pastas.assis`, 0.8.1): uma
+- **Perfis** (`motor/perfil.assis`, `plataforma/pastas.assis`, 0.8.3): uma
   pasta por perfil com `sites.tsv` (origem, permissão, `permitir`/`negar`) e
   `armazenamento/<32 hex do SHA-256 da origem>.dat` (cabeçalho, origem, depois
   entradas `"<nc> <nv>\n"` + bytes, sem escape). `perfil::Armazenamento` é o
