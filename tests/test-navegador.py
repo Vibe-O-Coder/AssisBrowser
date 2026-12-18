@@ -76,6 +76,19 @@ class Navegador(unittest.TestCase):
             self.assertNotEqual(r.returncode, 0, src)
             self.assertIn('código 208', r.stdout, src)    # H208 no components: a página não abre
 
+    def test_cena_3d_mostra_o_conteudo_alternativo(self):
+        # HTDL 0.7: sem compositor 3D, model/camera/light somem e o resto da scene aparece.
+        r = rodar('exemplos/cena-3d.htdl', '--texto')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('Seu navegador não mostra 3D', r.stdout)
+        self.assertIn('Depois da cena.', r.stdout)
+        r = rodar('exemplos/cena-3d.htdl', '--arvore')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        linhas = r.stdout.splitlines()
+        self.assertIn('      grupo "Vitrine 3D do tênis"', linhas)
+        self.assertIn('        parágrafo "Seu navegador não mostra 3D: veja a foto do tênis abaixo."', linhas)
+        self.assertEqual(len(linhas), 12, r.stdout)       # nenhum nó para model, camera ou light
+
     def test_arvore_acessivel(self):
         r = rodar('exemplos/formularios.htdl', '--arvore')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
