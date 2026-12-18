@@ -211,6 +211,16 @@ página, um nó por linha. A proposta com as fases seguintes (AT-SPI por D-Bus e
 AssisScript, MSAA depois de `export fn` no AssisScript, NSAccessibility com a
 janela macOS) está em https://claude.ai/artifact/W1zyNmJyr5wPW4EQERWgfy.
 
+## Cenas 3D da HTDL 0.7 (0.8.1)
+
+`scene` (tipo 70) já é aceita, mas o compositor 3D ainda não existe (é da
+frente "Levar FluxStyle e SansSCript ao 3D em tempo real"). Até lá o
+`pageframe` trata a `scene` como um bloco comum e esconde `model`, `camera` e
+`light` (71..73) com toda a subárvore, inclusive componentes com base
+`model`. O que sobra é o conteúdo alternativo, como a spec pede quando o
+aparelho não desenha 3D. Na árvore acessível a cena é um grupo com o nome do
+`a11y-label`. Exemplo em `exemplos/cena-3d.htdl`.
+
 ## AT-SPI no Linux (0.7.5)
 
 Leitores de tela do Linux (Orca) leem a árvore pelo barramento de

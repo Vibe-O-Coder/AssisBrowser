@@ -77,7 +77,7 @@ public pure fn interactive(kind:int):bool{return kind==9 || kind==17 || kind==21
 public pure fn structural(kind:int):bool{
     return kind==4 || kind==5 || (kind>=12 && kind<=16) || kind==18 || kind==19 || kind==22 ||
         kind==QUOTE || kind==TABLE || kind==ROW || kind==FIGURE || kind==ARTICLE || kind==ASIDE || kind==DETAILS ||
-        kind==DEFINITIONS || kind==DEFINITION || kind==DIALOG || kind==GROUP;
+        kind==DEFINITIONS || kind==DEFINITION || kind==DIALOG || kind==GROUP || kind==SCENE;
 }
 // HTDL 0.2 (tipos 24..45) entram no quadro como 100+tipo, para não colidir com
 // os tipos internos 22..25 dos campos editáveis.
@@ -90,6 +90,9 @@ public const DETAILS:int=141;public const SUMMARY:int=142;public const SELECT:in
 public const VIDEO:int=146;public const AUDIO:int=147;public const DEFINITIONS:int=149;public const TERM:int=150;
 public const DEFINITION:int=151;public const DIALOG:int=152;public const GROUP:int=153;public const LEGEND:int=154;
 public const PROGRESS:int=155;public const METER:int=156;
+/// HTDL 0.7: até o compositor 3D existir, a scene mostra só o conteúdo alternativo.
+public const SCENE:int=70;
+pure fn scene_part(kind:int):bool{return kind>=71 && kind<=73;}
 /// Controle de um input (kind 21): caixa de marcar, botão de opção ou faixa (range).
 public const CONTROL_CHECKBOX:int=0;public const CONTROL_RADIO:int=1;public const CONTROL_RANGE:int=2;
 /// Medidor sem valor (progress indeterminado).
@@ -124,7 +127,7 @@ safe fn local_profile(borrow document:documents::Document,forms:int):int{
     let reference_work:int=0;borrow tree:doctree::Tree=document.nodes();let n:doctree::NodeId=htdl::query(tree,0,utf8(""),new doctree::NodeId());
     while(!doctree::absent(n)){
         val k:int=htdl::kind(tree,n);
-        if(k==11 || k==23 || (k>63 && k!=68) || (forms==0 && ((k>=20 && k<=22) || k==53 || k==54))){return 203;}
+        if(k==11 || k==23 || (k>63 && k!=68 && k!=SCENE && !scene_part(k)) || (forms==0 && ((k>=20 && k<=22) || k==53 || k==54))){return 203;}
         if(k==21 && forms<2 && pageedit::kind(tree,n)!=1){return 203;}
         if(k==20){
             reference_work+=document.source_size();
@@ -178,6 +181,8 @@ public final class Frame{
         let n:doctree::NodeId=node;
         while(!doctree::absent(n)){
             if(htdl::value_equals(tree,htdl::attribute(tree,n,7),utf8("true"))){return true;}
+            // model, camera e light (e os model dentro de model) são do compositor 3D.
+            if(tree.kind(n)==1 && scene_part(htdl::kind(tree,n))){return true;}
             // dialog começa fechado (HTDL 0.3): só aparece com open="true".
             if(tree.kind(n)==1 && htdl::kind(tree,n)==52 && !htdl::value_equals(tree,htdl::attribute(tree,n,35),utf8("true"))){return true;}
             // Conteúdo de details fechado: só o summary aparece.
