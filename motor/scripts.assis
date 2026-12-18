@@ -97,6 +97,22 @@ public final class Script{
         }
         return true;
     }
+    /// Próximo pedido de rede do script: o id (>=0) e o endereço em `url`,
+    /// como a página escreveu, ou -1 se não há. `metodo` diz GET (0) ou POST (1).
+    fn pedido(borrow mut self,borrow mut url:binary::Buffer):int{
+        url.clear();if(!self.ativo()){return -1;}
+        val id:int=self.pagina.pending_request();if(id<0){return -1;}
+        for(let b:int=0;b<self.pagina.request_url_size(id);b++){url.push(self.pagina.request_url_byte(id,b));}
+        return id;
+    }
+    fn metodo(borrow self,id:int):int{if(self.pagina==null){return -1;}return self.pagina.request_method(id);}
+    /// Resposta do navegador ao pedido `id`: status HTTP, -1 recusado pela
+    /// política, -2 falha de rede. Roda o handler do script.
+    fn responder(borrow mut self,id:int,status:int,borrow corpo:slice<byte>):bool{
+        if(!self.ativo()){return false;}
+        if(self.pagina.deliver_response(id,status,corpo)!=0){return false;}
+        self.rodar();return true;
+    }
     /// Linhas novas do console desde a última chamada, "nível: texto" por linha.
     fn console(borrow mut self,borrow mut saida:binary::Buffer):int{
         if(self.pagina==null){return 0;}let novas:int=0;

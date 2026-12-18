@@ -28,6 +28,7 @@ import "motor/busca.assis";
 import "motor/rede.assis";
 import "motor/politica.assis";
 import "motor/scripts.assis";
+import "rede/protocolo.assis";
 import "plataforma/janela.assis";
 import "plataforma/atspi.assis";
 import "std/time.assis";
@@ -162,6 +163,30 @@ safe fn mostrar_console(borrow mut guia:aba::Aba):void{
             print(linha.as_slice());inicio=k+1;
         }
     }
+}
+/// Pedidos de rede do script da página. Só GET da mesma origem de uma página
+/// da rede passa, pelo mesmo processo de rede das páginas; o resto recebe -1
+/// sem sair da máquina, e falha de rede vira -2. true se respondeu algum.
+safe fn atender_pedidos(borrow mut b:busca::Busca,borrow mut guia:aba::Aba):bool{
+    let algum:bool=false;
+    own url:binary::Buffer=new binary::Buffer();
+    for(let k:int=0;k<8;k++){
+        val id:int=guia.pedido_do_script(url);if(id<0){break;}
+        let status:int= -1;
+        own resposta:protocolo::Resposta=new protocolo::Resposta();
+        own alvo:binary::Buffer=new binary::Buffer();own normal:binary::Buffer=new binary::Buffer();
+        own pagina:binary::Buffer=new binary::Buffer();pagina.append(guia.endereco());
+        if(guia.metodo_do_pedido(id)==0 && politica::remoto(pagina.as_slice()) &&
+           politica::resolver(pagina.as_slice(),url.as_slice(),alvo) &&
+           politica::normalizar(alvo.as_slice(),normal)==politica::OK &&
+           politica::mesma_origem(pagina.as_slice(),normal.as_slice())){
+            val r:int=b.pedir_pela_rede(politica::sem_fragmento(normal.as_slice()),resposta);
+            if(r==aba::OK){status=resposta.status();}else{status= -2;}
+        }
+        if(status>0){guia.responder_script(id,status,resposta.corpo());}else{guia.responder_script(id,status,"");}
+        algum=true;
+    }
+    return algum;
 }
 /// Avisa no terminal quando o script da página não roda.
 safe fn avisar_script(borrow guia:aba::Aba):void{
@@ -532,6 +557,7 @@ safe fn navegar(o:Opcoes,borrow mut b:busca::Busca,borrow url:slice<byte>,borrow
         val animando:bool=codigo==aba::OK && j.visivel() && guias.get(atual).movendo();
         let espera:int=50;if(animando){espera=16;}
         mostrar_console(guias.get_mut(atual));
+        if(codigo==aba::OK && atender_pedidos(b,guias.get_mut(atual))){e=so_redesenhar(e);continue;}
         ponte.atender();
         val ev:janela::Evento=j.esperar(espera);
         if(animando){
@@ -687,6 +713,8 @@ safe fn main():int{
     // --avancar: o mesmo relógio da janela, em passos de 16 ms, sem esperar de verdade.
     let falta:int=o.avancar;
     while(codigo==aba::OK && falta>0){val passo:int=raster::menor(16,falta);codigo=guia.animar(passo);falta-=passo;}
+    // Script da página: atende a rede antes de desenhar (uma resposta pode pedir outra).
+    for(let rodada:int=0;rodada<8 && codigo==aba::OK;rodada++){if(!atender_pedidos(b,guia)){break;}}
     own tela:raster::Tela=try_new raster::Tela(o.largura,o.altura);
     val com_tela:bool=o.saida!=0 && tela!=null && tela.is_open();
     if(o.saida!=0 && !com_tela){print("assisbrowser: memória insuficiente para a janela");return 4;}

@@ -96,6 +96,16 @@ public final class Aba{
     fn usar_compilado(borrow mut self,borrow caminho:slice<byte>):void{self.compilado.clear();self.compilado.append(caminho);}
     fn script_estado(borrow self):int{return self.script.estado();}
     fn script_detalhe(borrow self):int{return self.script.detalhe();}
+    /// Pedido de rede do script da página (id >= 0), com o endereço em `url`.
+    fn pedido_do_script(borrow mut self,borrow mut url:binary::Buffer):int{return self.script.pedido(url);}
+    fn metodo_do_pedido(borrow self,id:int):int{return self.script.metodo(id);}
+    /// Entrega a resposta ao script e refaz o layout com o que ele mudou.
+    fn responder_script(borrow mut self,id:int,status:int,borrow corpo:slice<byte>):bool{
+        if(!self.script.responder(id,status,corpo)){return false;}
+        if(!self.script.aplicar(self.pagina)){self.pagina.script_clear();}
+        if(self.aberta){self.refazer(new doctree::NodeId(),new doctree::NodeId(),0);}
+        return true;
+    }
     /// Linhas novas do console da página.
     fn console(borrow mut self,borrow mut saida:binary::Buffer):int{return self.script.console(saida);}
 

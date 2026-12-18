@@ -241,8 +241,13 @@ https://claude.ai/artifact/Bq6iVztcEuH5TFqroAxfB3 (processo auxiliar,
 recomendado). Até lá a página abre sem o script e o terminal avisa; para
 desenvolvimento, `--script-compilado <arquivo.asv3>` roda um bytecode pronto
 (`assis build pagina.assis --target page-asv2 -o pagina.asv3`). Exemplo em
-`exemplos/assisweb/contador.htdl`. Faltam `net` (pela política da 0.8.0) e
-`storage` (no perfil).
+`exemplos/assisweb/contador.htdl`.
+
+`net`: a cada volta do laço a aba entrega os pedidos do script. Só GET de uma
+página da rede para a **mesma origem** sai, pelo mesmo processo de rede das
+páginas (sem seguir redirecionamento; o status volta para o script). Outra
+origem, POST ou página local recebem -1 sem nada sair da máquina; falha de
+rede vira -2. Falta o `storage` (no perfil).
 
 ## Cenas 3D da HTDL 0.7 (0.8.1)
 
