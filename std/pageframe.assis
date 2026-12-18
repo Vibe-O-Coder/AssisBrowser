@@ -90,9 +90,22 @@ public const DETAILS:int=141;public const SUMMARY:int=142;public const SELECT:in
 public const VIDEO:int=146;public const AUDIO:int=147;public const DEFINITIONS:int=149;public const TERM:int=150;
 public const DEFINITION:int=151;public const DIALOG:int=152;public const GROUP:int=153;public const LEGEND:int=154;
 public const PROGRESS:int=155;public const METER:int=156;
-/// HTDL 0.7: até o compositor 3D existir, a scene mostra só o conteúdo alternativo.
+/// HTDL 0.7: a scene vira uma caixa desenhada pelo compositor 3D (motor/cena3d). Os filhos
+/// dela (model, camera, light e o conteúdo alternativo) não viram caixa.
 public const SCENE:int=70;
 pure fn scene_part(kind:int):bool{return kind>=71 && kind<=73;}
+/// Um item de cena (model, camera ou light) com os destinos do FS 0.5 ou a apresentação do SSC 0.4.
+/// role: 71 model, 72 camera, 73 light. shape do model: 0 grupo, 1 box, 2 sphere, 3 plane, 4 cylinder,
+/// 5 cone, 6 arquivo .glb (etapa 3). Câmera: 1 perspective, 2 orthographic. Luz: 1 ambient,
+/// 2 directional, 3 point, 4 spot. x..z em unidades de cena, rotações em graus, escalas em Q16.
+public value struct SceneItem{
+    let scene:int;let parent:int;let role:int;let shape:int;let color:int;let node:doctree::NodeId;
+    let x:int;let y:int;let z:int;let rotate_x:int;let rotate_y:int;let rotate_z:int;let scale_x:int;let scale_y:int;let scale_z:int;
+}
+/// Itens de cena por página e palavras por item.
+public const SCENE_ITEMS:int=256;const ITEM:int=20;
+/// Cor padrão de um model sem paint.background e fundo padrão da scene.
+public const MODEL_COLOR:int=0x7c9cbfff;public const SCENE_BACKGROUND:int=0xe9eef2ff;
 /// Controle de um input (kind 21): caixa de marcar, botão de opção ou faixa (range).
 public const CONTROL_CHECKBOX:int=0;public const CONTROL_RADIO:int=1;public const CONTROL_RANGE:int=2;
 /// Medidor sem valor (progress indeterminado).
@@ -165,6 +178,8 @@ public final class Frame{
     // Page script changes (AssisWeb), copied from flowpage at layout time.
     private own changed_nodes:*doctree::NodeId;private own changed_flags:*int;private own changed_at:*int;private own changed_size:*int;
     private own changed_text:*byte;private let changed_total:int;
+    // HTDL 0.7: itens de cena (ITEM palavras cada).
+    private own items:*int;private let item_total:int;
     private fn fail(borrow mut self,code:int,node:doctree::NodeId):void{
         if(self.code==0){self.code=code;self.failed=node;}
     }
@@ -216,8 +231,10 @@ public final class Frame{
             let c:int= -1;if(tree.kind(n)==1){c=self.change(n);}
             if(c>=0){if((self.changed_flags[c]&flowpage::SCRIPT_HIDDEN)!=0){return true;}}
             else if(htdl::value_equals(tree,htdl::attribute(tree,n,7),utf8("true"))){return true;}
-            // model, camera e light (e os model dentro de model) são do compositor 3D.
+            // model, camera e light (e os model dentro de model) são do compositor 3D, e o
+            // conteúdo alternativo da scene não aparece enquanto ela é desenhada.
             if(tree.kind(n)==1 && scene_part(htdl::kind(tree,n))){return true;}
+            if(tree.kind(n)==1 && !doctree::absent(tree.parent(n)) && htdl::kind(tree,tree.parent(n))==SCENE){return true;}
             // dialog começa fechado (HTDL 0.3): só aparece com open="true".
             if(tree.kind(n)==1 && htdl::kind(tree,n)==52 && !htdl::value_equals(tree,htdl::attribute(tree,n,35),utf8("true"))){return true;}
             // Conteúdo de details fechado: só o summary aparece.
@@ -315,7 +332,8 @@ public final class Frame{
         self.data=try_alloc<int>(256*STRIDE);self.content=try_alloc<byte>(2*document.source_size()+2048+2*65536);self.runs=try_alloc<pageframe::Run>(32768);
         self.inlines=try_alloc<pageframe::TextSpan>(4096);self.stops=try_alloc<doctree::NodeId>(4096);
         self.pieces=try_alloc<pageframe::Piece>(32768);self.first_piece=try_alloc<int>(32768);
-        if(self.data==null || self.content==null || self.runs==null || self.inlines==null || self.stops==null ||
+        self.items=try_alloc<int>(SCENE_ITEMS*ITEM);
+        if(self.items==null || self.data==null || self.content==null || self.runs==null || self.inlines==null || self.stops==null ||
            self.pieces==null || self.first_piece==null){self.fail(401,new doctree::NodeId());return;}
         if(!self.copy_changes(page)){self.fail(401,new doctree::NodeId());return;}
         self.width=width;self.height=height;self.scroll=scroll_y;
@@ -327,6 +345,7 @@ public final class Frame{
         let node:doctree::NodeId=htdl::query(tree,0,utf8(""),new doctree::NodeId());
         while(!doctree::absent(node)){
             val element:int=htdl::kind(tree,node);let kind:int=element;
+            if(scene_part(element)){if(!self.scene_item(page,document,tree,node,element)){return;}}
             // TextSpan (e links dentro de texto), presentation, option e track não
             // viram caixas: o texto deles é coletado pelo bloco ancestral. A decisão
             // usa o tipo HTDL, antes de os campos editáveis virarem 24/25.
@@ -368,7 +387,7 @@ public final class Frame{
                     self.data[p+13]=self.property(page,document,node,5,0);self.data[p+14]=self.property(page,document,node,6,0);
                     let background:int=0;if(kind==9 || kind==SELECT){background=0xd9e6e4ff;}
                     if(kind==HEADER_CELL){background=0xeef1f4ff;}if(kind==PREFORMATTED){background=0xf3f5f7ff;}
-                    if(kind==VIDEO){background=0x1f2933ff;}if(kind==AUDIO){background=0xeef1f4ff;}
+                    if(kind==VIDEO){background=0x1f2933ff;}if(kind==AUDIO){background=0xeef1f4ff;}if(kind==SCENE){background=SCENE_BACKGROUND;}
                     if(kind==DIALOG || editable(kind)){background=0xffffffff;}
                     let foreground:int=TEXT_COLOR;if(kind==17){foreground=LINK_COLOR;}if(kind==VIDEO){foreground=0xf5f7faff;}
                     if(kind==CAPTION){foreground=CAPTION_COLOR;}if(kind==QUOTE){foreground=QUOTE_COLOR;}
@@ -426,6 +445,11 @@ public final class Frame{
                             self.data[p+8]=clamp_size(self.data[p+8]+grown,self.data[p+P_MIN_WIDTH],self.data[p+P_MAX_WIDTH]);
                         }
                     }else{self.data[p+8]=clamp_size(self.data[p+8],self.data[p+P_MIN_WIDTH],self.data[p+P_MAX_WIDTH]);}
+                    // scene: width/height do HTDL (padrão 300x150, como canvas), limitados pela largura disponível.
+                    if(kind==SCENE){
+                        if(self.data[p+23]==0){self.data[p+8]=clamp_size(minimum(self.data[p+8],maximum(1,pixels(self.decimal(tree,node,51,300*65536)))),self.data[p+P_MIN_WIDTH],self.data[p+P_MAX_WIDTH]);}
+                        self.data[p+37]=minimum(4096,maximum(1,pixels(self.decimal(tree,node,52,150*65536))));
+                    }
                     // Recuo à esquerda, como as margens padrão do HTML.
                     if(kind==QUOTE || kind==FIGURE){self.data[p+40]=minimum(24,self.data[p+8]/4);}
                     if(kind==DETAILS){self.data[p+40]=minimum(16,self.data[p+8]/4);}
@@ -915,7 +939,56 @@ public final class Frame{
             if(r.code==0){self.data[p+P_ROTATE]=r.value%(360*65536);}
             if(o.code==0){self.data[p+P_TARGET_OPACITY]=maximum(0,minimum(65536,o.value));}
         }
+        // SSC 0.4: molas dos canais 3D (6..14) substituem os destinos dos itens de cena.
+        for(let i:int=0;i<self.item_total;i++){val p:int=i*ITEM;
+            val node:doctree::NodeId=new doctree::NodeId(self.items[p+5],self.items[p+6],self.items[p+7]);
+            for(let axis:int=6;axis<=14;axis++){val v:fluxstyle::Number=motion.value(document,node,axis);
+                if(v.code==0){self.items[p+2+axis]=v.value;}}
+            val s:fluxstyle::Number=motion.value(document,node,3);if(s.code==0){self.items[p+17]=maximum(0,minimum(16*65536,s.value));}
+        }
         self.motion_revision=motion.candidate_version();self.composed=true;return 0;
+    }
+    /// HTDL 0.7 + FS 0.5: guarda um model, camera ou light da scene mais próxima (que precisa ter caixa).
+    private fn scene_item(borrow mut self,borrow page:flowpage::Page,borrow document:documents::Document,borrow tree:doctree::Tree,
+                          node:doctree::NodeId,element:int):bool{
+        let scene:doctree::NodeId=tree.parent(node);let parent:int= -1;
+        while(!doctree::absent(scene) && htdl::kind(tree,scene)!=SCENE){
+            if(parent<0 && htdl::kind(tree,scene)==71){
+                for(let j:int=self.item_total-1;j>=0;j--){val q:int=j*ITEM;
+                    if(self.items[q+5]==scene.instance && self.items[q+6]==scene.slot && self.items[q+7]==scene.generation){parent=j;break;}}}
+            scene=tree.parent(scene);}
+        if(doctree::absent(scene)){return true;}val box:int=self.find(scene);if(box<0){return true;}
+        if(self.item_total==SCENE_ITEMS){self.fail(401,node);return false;}
+        let shape:int=0;
+        if(element==71){
+            val form:doctree::NodeId=htdl::attribute(tree,node,58);
+            if(!doctree::absent(form)){
+                if(htdl::value_equals(tree,form,utf8("box"))){shape=1;}else if(htdl::value_equals(tree,form,utf8("sphere"))){shape=2;}
+                else if(htdl::value_equals(tree,form,utf8("plane"))){shape=3;}else if(htdl::value_equals(tree,form,utf8("cylinder"))){shape=4;}
+                else if(htdl::value_equals(tree,form,utf8("cone"))){shape=5;}}
+            else if(!doctree::absent(htdl::attribute(tree,node,13))){shape=6;}
+        }else{
+            val kind:doctree::NodeId=htdl::attribute(tree,node,18);
+            if(element==72){shape=1;if(htdl::value_equals(tree,kind,utf8("orthographic"))){shape=2;}}
+            else{shape=1;if(htdl::value_equals(tree,kind,utf8("directional"))){shape=2;}
+                else if(htdl::value_equals(tree,kind,utf8("point"))){shape=3;}else if(htdl::value_equals(tree,kind,utf8("spot"))){shape=4;}}
+        }
+        val p:int=self.item_total*ITEM;
+        self.items[p]=box;self.items[p+1]=parent;self.items[p+2]=element;self.items[p+3]=shape;
+        self.items[p+4]=self.property(page,document,node,7,MODEL_COLOR);
+        self.items[p+5]=node.instance;self.items[p+6]=node.slot;self.items[p+7]=node.generation;
+        for(let k:int=30;k<=38;k++){let fallback:int=0;if(k>=36){fallback=65536;}self.items[p+k-22]=self.property(page,document,node,k,fallback);}
+        self.items[p+17]=self.property(page,document,node,27,65536);
+        self.item_total++;return true;
+    }
+    fn scene_item_count(borrow self):int{if(!self.active){return 0;}return self.item_total;}
+    /// Item `index` com a escala geral (target.scale) já multiplicada nas três escalas.
+    fn scene_item_at(borrow self,index:int):SceneItem{
+        assert(self.active && index>=0 && index<self.item_total);val p:int=index*ITEM;val s:int=self.items[p+17];
+        return new SceneItem(self.items[p],self.items[p+1],self.items[p+2],self.items[p+3],self.items[p+4],
+            new doctree::NodeId(self.items[p+5],self.items[p+6],self.items[p+7]),
+            self.items[p+8],self.items[p+9],self.items[p+10],self.items[p+11],self.items[p+12],self.items[p+13],
+            (self.items[p+14]*s+32768)>>16,(self.items[p+15]*s+32768)>>16,(self.items[p+16]*s+32768)>>16);
     }
     fn seal(borrow mut self):void{self.sealed=true;}
     fn motion_version(borrow self):int{return self.motion_revision;}
@@ -1248,5 +1321,5 @@ public final class Frame{
         return minimum(self.max_scroll(),maximum(0,self.box(index).bounds.y+self.scroll));
     }
     fn close(borrow mut self):void{self.active=false;own data:*int=move(self.data);own content:*byte=move(self.content);own runs:*Run=move(self.runs);
-        own inlines:*TextSpan=move(self.inlines);own stops:*doctree::NodeId=move(self.stops);own pieces:*Piece=move(self.pieces);own first:*int=move(self.first_piece);}
+        own inlines:*TextSpan=move(self.inlines);own stops:*doctree::NodeId=move(self.stops);own pieces:*Piece=move(self.pieces);own first:*int=move(self.first_piece);own items:*int=move(self.items);}
 }
