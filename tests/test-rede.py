@@ -186,7 +186,7 @@ class Rede(unittest.TestCase):
         self.assertGreaterEqual(len(PEDIDOS), 4)
         for _, cab in PEDIDOS:
             nomes = {k.lower(): v for k, v in cab.items()}
-            self.assertEqual(nomes.get('user-agent'), 'AssisBrowser/0.8.0')
+            self.assertEqual(nomes.get('user-agent'), 'AssisBrowser/0.8.3')
             self.assertEqual(nomes.get('sec-gpc'), '1')
             self.assertTrue(nomes.get('accept', '').startswith('text/htdl'))
             for proibido in ('cookie', 'referer', 'accept-language', 'authorization', 'origin'):

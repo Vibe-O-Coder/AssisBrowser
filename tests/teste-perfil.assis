@@ -1,0 +1,121 @@
+// Testes dos perfis (decisões por site e armazenamento):
+//   ASSISBROWSER_PERFIS=<pasta temporária> assis test tests/teste-perfil.assis
+// tests/test-perfil.py roda este arquivo com uma pasta vazia.
+import "../motor/perfil.assis";
+
+safe fn origem_de(borrow entrada:slice<byte>,borrow esperado:slice<byte>):void{
+    own o:binary::Buffer=new binary::Buffer();
+    val ok:bool=politica::origem(entrada,o);
+    if(!ok || !str::equals(o.as_slice(),esperado)){print("origem:",entrada,o.as_slice());}
+    assert(ok);assert(str::equals(o.as_slice(),esperado));
+}
+
+safe fn test_nomes_de_perfil():void{
+    assert(perfil::nome_valido(utf8("padrao")));
+    assert(perfil::nome_valido(utf8("trabalho-2")));
+    assert(perfil::nome_valido(utf8("a_b")));
+    assert(!perfil::nome_valido(utf8("")));
+    assert(!perfil::nome_valido(utf8("-x")));
+    assert(!perfil::nome_valido(utf8("../x")));
+    assert(!perfil::nome_valido(utf8("Maiuscula")));
+    assert(!perfil::nome_valido(utf8("a/b")));
+    assert(!perfil::nome_valido(utf8("123456789012345678901234567890123")));
+}
+
+safe fn test_origens():void{
+    origem_de(utf8("https://Exemplo.ORG/a/b?c#d"),utf8("https://exemplo.org"));
+    origem_de(utf8("https://exemplo.org:443/"),utf8("https://exemplo.org"));
+    origem_de(utf8("https://exemplo.org:8443/x"),utf8("https://exemplo.org:8443"));
+    origem_de(utf8("http://exemplo.org/"),utf8("https://exemplo.org"));
+    origem_de(utf8("http://127.0.0.1:8000/a"),utf8("http://127.0.0.1:8000"));
+    origem_de(utf8("exemplo.org"),utf8("https://exemplo.org"));
+    own o:binary::Buffer=new binary::Buffer();
+    assert(!politica::origem(utf8("ftp://exemplo.org/"),o));
+    assert(!politica::origem(utf8(""),o));
+    assert(perfil::origem_canonica(utf8("https://exemplo.org")));
+    assert(!perfil::origem_canonica(utf8("https://exemplo.org/")));
+    assert(!perfil::origem_canonica(utf8("https://Exemplo.org")));
+}
+
+safe fn test_armazenamento_e_cota():void{
+    own a:perfil::Armazenamento=new perfil::Armazenamento();
+    assert(a.por(utf8("tema"),utf8("escuro"))==perfil::OK);
+    assert(a.por(utf8("vazio"),utf8(""))==perfil::OK);
+    assert(a.por(utf8("tema"),utf8("claro"))==perfil::OK);
+    assert(a.quantos()==2);
+    own v:binary::Buffer=new binary::Buffer();
+    assert(a.obter(utf8("tema"),v));assert(str::equals(v.as_slice(),utf8("claro")));
+    assert(a.usado()==4+5+5);
+    // Valores com quebra de linha e tab passam sem escape.
+    assert(a.por(utf8("linhas"),utf8("a\nb\tc"))==perfil::OK);
+    assert(a.obter(utf8("linhas"),v));assert(str::equals(v.as_slice(),utf8("a\nb\tc")));
+    assert(a.por(utf8(""),utf8("x"))==perfil::CHAVE);
+    assert(a.tirar(utf8("vazio")));assert(!a.tirar(utf8("vazio")));
+    // Cota de 5 MiB por site: o que não cabe não muda nada.
+    own grande:binary::Buffer=new binary::Buffer();
+    grande.fill(byte('x'),perfil::COTA_SITE);
+    assert(a.por(utf8("g"),grande.as_slice())==perfil::COTA);
+    assert(!a.tem(utf8("g")));
+    grande.truncate(perfil::COTA_SITE-a.usado()-1);
+    assert(a.por(utf8("g"),grande.as_slice())==perfil::OK);
+    assert(a.usado()==perfil::COTA_SITE);
+    assert(a.por(utf8("h"),utf8("1"))==perfil::COTA);
+    // Formato do arquivo vai e volta.
+    own b:perfil::Armazenamento=new perfil::Armazenamento();
+    assert(b.carregar(a.bruto()));assert(b.quantos()==a.quantos());assert(b.usado()==a.usado());
+    assert(!b.carregar(utf8("3 1\nab")));assert(b.quantos()==0);
+}
+
+safe fn test_perfil_privado_nao_toca_o_disco():void{
+    own p:perfil::Perfil=new perfil::Perfil();
+    assert(p.abrir(utf8("qualquer"),true)==perfil::OK);
+    assert(p.e_privado());assert(len(p.pasta())==0);
+    assert(p.decidir(utf8("https://exemplo.org"),utf8("net https://api.exemplo.org"),perfil::PERMITIR)==perfil::OK);
+    assert(p.decisao(utf8("https://exemplo.org"),utf8("net https://api.exemplo.org"))==perfil::PERMITIR);
+    own a:perfil::Armazenamento=new perfil::Armazenamento();
+    a.por(utf8("k"),utf8("v"));
+    assert(p.gravar_site(utf8("https://exemplo.org"),a)==perfil::OK);
+    own b:perfil::Armazenamento=new perfil::Armazenamento();
+    assert(p.ler_site(utf8("https://exemplo.org"),b)==perfil::OK);assert(b.quantos()==1);
+    assert(p.ler_site(utf8("https://outro.org"),b)==perfil::OK);assert(b.quantos()==0);
+    assert(p.limpar_site(utf8("https://exemplo.org"))==perfil::OK);
+    assert(p.decisao(utf8("https://exemplo.org"),utf8("net https://api.exemplo.org"))==perfil::PERGUNTAR);
+    assert(p.ler_site(utf8("https://exemplo.org"),b)==perfil::OK);assert(b.quantos()==0);
+}
+
+safe fn test_perfil_em_disco():void{
+    own p:perfil::Perfil=new perfil::Perfil();
+    assert(p.abrir(utf8("../fora"),false)==perfil::NOME);
+    assert(p.abrir(utf8("teste"),false)==perfil::OK);
+    // Abrir não cria nada.
+    assert(!fs::is_dir(p.pasta()));
+    assert(p.decidir(utf8("https://exemplo.org/"),utf8("net x"),perfil::PERMITIR)==perfil::ORIGEM);
+    assert(p.decidir(utf8("https://exemplo.org"),utf8("net\tx"),perfil::PERMITIR)==perfil::CHAVE);
+    assert(p.decidir(utf8("https://exemplo.org"),utf8("net https://api.exemplo.org"),perfil::PERMITIR)==perfil::OK);
+    assert(p.decidir(utf8("https://b.org"),utf8("net https://cdn.org"),perfil::NEGAR)==perfil::OK);
+    assert(fs::is_dir(p.pasta()));
+    own a:perfil::Armazenamento=new perfil::Armazenamento();
+    a.por(utf8("contador"),utf8("3"));
+    assert(p.gravar_site(utf8("https://exemplo.org"),a)==perfil::OK);
+    // Outro objeto lê o que ficou no disco.
+    own q:perfil::Perfil=new perfil::Perfil();
+    assert(q.abrir(utf8("teste"),false)==perfil::OK);
+    assert(q.estado_da_leitura()==perfil::OK);
+    assert(q.decisao(utf8("https://exemplo.org"),utf8("net https://api.exemplo.org"))==perfil::PERMITIR);
+    assert(q.decisao(utf8("https://b.org"),utf8("net https://cdn.org"))==perfil::NEGAR);
+    assert(q.decisao(utf8("https://b.org"),utf8("net outra"))==perfil::PERGUNTAR);
+    own b:perfil::Armazenamento=new perfil::Armazenamento();
+    assert(q.ler_site(utf8("https://exemplo.org"),b)==perfil::OK);
+    own v:binary::Buffer=new binary::Buffer();
+    assert(b.obter(utf8("contador"),v));assert(str::equals(v.as_slice(),utf8("3")));
+    // Trocar a decisão substitui a linha.
+    assert(q.decidir(utf8("https://b.org"),utf8("net https://cdn.org"),perfil::PERMITIR)==perfil::OK);
+    assert(q.decisao(utf8("https://b.org"),utf8("net https://cdn.org"))==perfil::PERMITIR);
+    // Limpar o site apaga decisões e armazenamento, e não toca os outros.
+    assert(q.limpar_site(utf8("https://exemplo.org"))==perfil::OK);
+    own r:perfil::Perfil=new perfil::Perfil();
+    assert(r.abrir(utf8("teste"),false)==perfil::OK);
+    assert(r.decisao(utf8("https://exemplo.org"),utf8("net https://api.exemplo.org"))==perfil::PERGUNTAR);
+    assert(r.decisao(utf8("https://b.org"),utf8("net https://cdn.org"))==perfil::PERMITIR);
+    assert(r.ler_site(utf8("https://exemplo.org"),b)==perfil::OK);assert(b.quantos()==0);
+}

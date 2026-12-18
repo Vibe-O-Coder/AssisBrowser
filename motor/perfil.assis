@@ -1,0 +1,442 @@
+namespace perfil;
+// Perfis do navegador: uma pasta por perfil, com as decisões de permissão
+// por site e o armazenamento (storage do AssisWeb) separado por origem.
+//
+//   <base>/<nome>/sites.tsv                  "assisbrowser-sites 1", depois
+//                                            origem TAB permissão TAB decisão
+//   <base>/<nome>/armazenamento/<id>.dat     "assisbrowser-armazenamento 1",
+//                                            origem, depois as entradas
+//
+// <id> = 32 hex do SHA-256 da origem (o nome do arquivo não diz o site; a
+// origem dentro do arquivo é conferida ao ler). Entrada = "<nc> <nv>\n" e os
+// bytes da chave e do valor, sem escape.
+//
+// Nada é criado no disco até a primeira gravação. O perfil privado nunca lê
+// nem grava o disco: tudo fica na memória e some quando o navegador fecha.
+// Cada gravação é atômica (temporário e troca) e só o dono lê (pastas::so_dono).
+import "std/binary.assis";
+import "std/fs.assis";
+import "std/hash.assis";
+import "std/str.assis";
+import "std/unicode.assis";
+import "motor/politica.assis";
+import "plataforma/pastas.assis";
+
+public const OK:int=0;
+public const NOME:int=1;        // nome de perfil inválido
+public const SEM_PASTA:int=2;   // não há onde guardar (sem HOME/APPDATA)
+public const DISCO:int=3;       // não conseguiu gravar
+public const COTA:int=4;        // passaria de 5 MiB no site
+public const ORIGEM:int=5;      // origem inválida
+public const CHAVE:int=6;       // chave vazia ou longa demais
+public const CORROMPIDO:int=7;  // arquivo do perfil ilegível (ignorado)
+
+/// Decisões guardadas.
+public const PERGUNTAR:int=0;
+public const PERMITIR:int=1;
+public const NEGAR:int=2;
+
+/// Cota do armazenamento por site (chaves + valores), igual à API web.
+public const COTA_SITE:int=5242880;
+public const LIMITE_CHAVE:int=1024;
+public const LIMITE_PERMISSAO:int=512;
+
+/// Nome de perfil: 1 a 32 de [a-z0-9_-], sem começar com "-".
+public safe fn nome_valido(borrow nome:slice<byte>):bool{
+    if(len(nome)<1 || len(nome)>32 || nome[0]==byte('-')){return false;}
+    for(let i:int=0;i<len(nome);i++){
+        val c:int=int(nome[i]);
+        if(!((c>=97 && c<=122) || (c>=48 && c<=57) || c==95 || c==45)){return false;}
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------- entradas
+
+value struct Entrada{let ok:bool;let chave:int;let nc:int;let valor:int;let nv:int;let fim:int;}
+
+safe fn entrada(borrow d:slice<byte>,pos:int):Entrada{
+    let i:int=pos;let nc:int=0;let nv:int=0;let dig:int=0;
+    while(i<len(d) && d[i]>=byte('0') && d[i]<=byte('9') && dig<9){nc=nc*10+int(d[i])-48;i++;dig++;}
+    if(dig==0 || i>=len(d) || d[i]!=byte(' ')){return new Entrada();}
+    i++;dig=0;
+    while(i<len(d) && d[i]>=byte('0') && d[i]<=byte('9') && dig<9){nv=nv*10+int(d[i])-48;i++;dig++;}
+    if(dig==0 || i>=len(d) || d[i]!=byte(10)){return new Entrada();}
+    i++;
+    if(nc>len(d)-i || nv>len(d)-i-nc){return new Entrada();}
+    return new Entrada(true,i,nc,i+nc,nv,i+nc+nv);
+}
+
+safe fn escrever_entrada(borrow mut b:binary::Buffer,borrow chave:slice<byte>,borrow valor:slice<byte>):void{
+    b.append_int(len(chave));b.push(byte(' '));b.append_int(len(valor));b.push(byte(10));
+    b.append(chave);b.append(valor);
+}
+
+safe fn iguais(borrow a:slice<byte>,borrow b:slice<byte>):bool{return str::equals(a,b);}
+
+/// Armazenamento chave-valor de um site, como a página vê (storage).
+public final class Armazenamento{
+    private own dados:binary::Buffer;
+    private let usados:int;
+    fn init(borrow mut self):void{self.dados=new binary::Buffer();}
+    /// Bytes de chaves e valores (o que conta na cota).
+    fn usado(borrow self):int{return self.usados;}
+    fn quantos(borrow self):int{
+        let n:int=0;let p:int=0;
+        while(p<self.dados.size()){val e:Entrada=entrada(self.dados.as_slice(),p);if(!e.ok){break;}n++;p=e.fim;}
+        return n;
+    }
+    private fn achar(borrow self,i:int):Entrada{
+        let n:int=0;let p:int=0;
+        while(p<self.dados.size()){
+            val e:Entrada=entrada(self.dados.as_slice(),p);
+            if(!e.ok){break;}
+            if(n==i){return e;}
+            n++;p=e.fim;
+        }
+        return new Entrada();
+    }
+    private fn posicao(borrow self,borrow chave:slice<byte>):int{
+        let n:int=0;let p:int=0;
+        while(p<self.dados.size()){
+            val e:Entrada=entrada(self.dados.as_slice(),p);
+            if(!e.ok){break;}
+            if(iguais(self.dados.range(e.chave,e.nc),chave)){return n;}
+            n++;p=e.fim;
+        }
+        return -1;
+    }
+    fn chave(borrow self,i:int):borrow(self) slice<byte>{val e:Entrada=self.achar(i);if(!e.ok){return self.dados.range(0,0);}return self.dados.range(e.chave,e.nc);}
+    fn valor(borrow self,i:int):borrow(self) slice<byte>{val e:Entrada=self.achar(i);if(!e.ok){return self.dados.range(0,0);}return self.dados.range(e.valor,e.nv);}
+    fn tem(borrow self,borrow chave:slice<byte>):bool{return self.posicao(chave)>=0;}
+    /// Valor da chave em saida. false se não existe.
+    fn obter(borrow self,borrow chave:slice<byte>,borrow mut saida:binary::Buffer):bool{
+        saida.clear();
+        val i:int=self.posicao(chave);
+        if(i<0){return false;}
+        saida.append(self.valor(i));return true;
+    }
+    /// Grava ou troca. OK, CHAVE ou COTA (nada muda se não couber).
+    fn por(borrow mut self,borrow chave:slice<byte>,borrow valor:slice<byte>):int{
+        if(len(chave)==0 || len(chave)>LIMITE_CHAVE){return CHAVE;}
+        let antes:int=0;
+        val i:int=self.posicao(chave);
+        if(i>=0){antes=len(chave)+len(self.valor(i));}
+        if(self.usados-antes+len(chave)+len(valor)>COTA_SITE){return COTA;}
+        if(i>=0){self.tirar(chave);}
+        escrever_entrada(self.dados,chave,valor);
+        self.usados+=len(chave)+len(valor);
+        return OK;
+    }
+    /// Tira a chave. false se não existia.
+    fn tirar(borrow mut self,borrow chave:slice<byte>):bool{
+        own novo:binary::Buffer=new binary::Buffer();
+        let achou:bool=false;let p:int=0;
+        while(p<self.dados.size()){
+            val e:Entrada=entrada(self.dados.as_slice(),p);
+            if(!e.ok){break;}
+            if(!achou && iguais(self.dados.range(e.chave,e.nc),chave)){achou=true;self.usados-=e.nc+e.nv;}
+            else{novo.append(self.dados.range(p,e.fim-p));}
+            p=e.fim;
+        }
+        if(achou){self.dados.clear();self.dados.append(novo.as_slice());}
+        return achou;
+    }
+    fn limpar(borrow mut self):void{self.dados.clear();self.usados=0;}
+    /// As entradas no formato do arquivo.
+    fn bruto(borrow self):borrow(self) slice<byte>{return self.dados.as_slice();}
+    /// Carrega entradas no formato do arquivo. false (e vazio) se malformadas
+    /// ou acima da cota.
+    fn carregar(borrow mut self,borrow d:slice<byte>):bool{
+        self.limpar();
+        let p:int=0;let total:int=0;
+        while(p<len(d)){
+            val e:Entrada=entrada(d,p);
+            if(!e.ok || e.nc==0 || e.nc>LIMITE_CHAVE){return false;}
+            total+=e.nc+e.nv;
+            if(total>COTA_SITE){return false;}
+            p=e.fim;
+        }
+        self.dados.append(d);self.usados=total;
+        return true;
+    }
+}
+
+// ---------------------------------------------------------------- perfil
+
+public final class Perfil{
+    private let privado:bool;
+    private let com_pasta:bool;
+    private own nome_:binary::Buffer;
+    private own pasta_:binary::Buffer;
+    /// Linhas "origem TAB permissão TAB decisão\n" (sem o cabeçalho).
+    private own sites:binary::Buffer;
+    /// Privado: armazenamento de cada origem, como entradas (chave=origem).
+    private own memoria:binary::Buffer;
+    private let leitura:int;
+    fn init(borrow mut self):void{
+        self.nome_=new binary::Buffer();self.pasta_=new binary::Buffer();
+        self.sites=new binary::Buffer();self.memoria=new binary::Buffer();
+    }
+
+    /// Abre o perfil (não cria nada no disco). privado ignora o nome e o disco.
+    fn abrir(borrow mut self,borrow nome:slice<byte>,privado:bool):int{
+        self.nome_.clear();self.pasta_.clear();self.sites.clear();self.memoria.clear();
+        self.privado=privado;self.com_pasta=false;self.leitura=OK;
+        if(privado){self.nome_.append(utf8("privado"));return OK;}
+        if(!nome_valido(nome)){return NOME;}
+        self.nome_.append(nome);
+        own base:unicode::String=new unicode::String();
+        if(!pastas::base(base)){return SEM_PASTA;}
+        self.pasta_.append(base.as_slice());self.pasta_.push(pastas::separador());self.pasta_.append(nome);
+        self.com_pasta=true;
+        own arquivo:binary::Buffer=new binary::Buffer();
+        self.caminho(utf8("sites.tsv"),arquivo);
+        own conteudo:binary::Buffer=new binary::Buffer();
+        if(fs::is_file(arquivo.as_slice()) && fs::read_binary(arquivo.as_slice(),conteudo)){
+            val cab:slice<byte>=utf8("assisbrowser-sites 1\n");
+            if(str::starts_with(conteudo.as_slice(),cab) && sites_validos(conteudo.range(len(cab),conteudo.size()-len(cab)))){
+                self.sites.append(conteudo.range(len(cab),conteudo.size()-len(cab)));
+            }else{self.leitura=CORROMPIDO;}
+        }
+        return OK;
+    }
+    fn nome(borrow self):borrow(self) slice<byte>{return self.nome_.as_slice();}
+    fn pasta(borrow self):borrow(self) slice<byte>{return self.pasta_.as_slice();}
+    fn e_privado(borrow self):bool{return self.privado;}
+    /// CORROMPIDO se o sites.tsv existia e foi ignorado ao abrir.
+    fn estado_da_leitura(borrow self):int{return self.leitura;}
+
+    private fn caminho(borrow self,borrow parte:slice<byte>,borrow mut saida:binary::Buffer):void{
+        saida.clear();saida.append(self.pasta_.as_slice());saida.push(pastas::separador());saida.append(parte);
+    }
+    private fn arquivo_do_site(borrow self,borrow origem:slice<byte>,borrow mut saida:binary::Buffer):void{
+        own h:binary::Buffer=hash::sha256(origem);
+        saida.clear();saida.append(self.pasta_.as_slice());saida.push(pastas::separador());
+        saida.append(utf8("armazenamento"));saida.push(pastas::separador());
+        for(let i:int=0;i<16;i++){saida.append_hex(u64(int(h.get(i))),2);}
+        saida.append(utf8(".dat"));
+    }
+
+    // ------------------------------------------------ decisões por site
+
+    /// O que foi decidido para a permissão neste site (PERGUNTAR se nada).
+    fn decisao(borrow self,borrow origem:slice<byte>,borrow permissao:slice<byte>):int{
+        val d:slice<byte>=self.sites.as_slice();
+        let p:int=0;
+        while(p<len(d)){
+            val l:Linha=linha(d,p);
+            if(iguais(slice_of(d,l.a,l.na),origem) && iguais(slice_of(d,l.b,l.nb),permissao)){
+                if(iguais(slice_of(d,l.c,l.nc),utf8("permitir"))){return PERMITIR;}
+                if(iguais(slice_of(d,l.c,l.nc),utf8("negar"))){return NEGAR;}
+                return PERGUNTAR;
+            }
+            p=l.fim;
+        }
+        return PERGUNTAR;
+    }
+    /// Guarda a decisão (PERGUNTAR apaga a linha). origem precisa ser uma
+    /// origem canônica (politica::origem).
+    fn decidir(borrow mut self,borrow origem:slice<byte>,borrow permissao:slice<byte>,decisao:int):int{
+        if(!origem_canonica(origem)){return ORIGEM;}
+        if(len(permissao)==0 || len(permissao)>LIMITE_PERMISSAO || !texto_de_campo(permissao)){return CHAVE;}
+        own novo:binary::Buffer=new binary::Buffer();
+        val d:slice<byte>=self.sites.as_slice();
+        let p:int=0;
+        while(p<len(d)){
+            val l:Linha=linha(d,p);
+            if(!(iguais(slice_of(d,l.a,l.na),origem) && iguais(slice_of(d,l.b,l.nb),permissao))){novo.append(slice_of(d,p,l.fim-p));}
+            p=l.fim;
+        }
+        if(decisao==PERMITIR || decisao==NEGAR){
+            novo.append(origem);novo.push(byte(9));novo.append(permissao);novo.push(byte(9));
+            if(decisao==PERMITIR){novo.append(utf8("permitir"));}else{novo.append(utf8("negar"));}
+            novo.push(byte(10));
+        }
+        return self.trocar_sites(novo.as_slice());
+    }
+    private fn trocar_sites(borrow mut self,borrow novo:slice<byte>):int{
+        if(!self.privado){
+            if(!self.com_pasta){return SEM_PASTA;}
+            if(!pastas::criar(self.pasta_.as_slice())){return DISCO;}
+            own conteudo:binary::Buffer=new binary::Buffer();
+            conteudo.append(utf8("assisbrowser-sites 1\n"));conteudo.append(novo);
+            own arquivo:binary::Buffer=new binary::Buffer();
+            self.caminho(utf8("sites.tsv"),arquivo);
+            if(!pastas::gravar(arquivo.as_slice(),conteudo.as_slice())){return DISCO;}
+        }
+        self.sites.clear();self.sites.append(novo);
+        return OK;
+    }
+    /// Decisões guardadas, uma por linha (origem TAB permissão TAB decisão).
+    fn decisoes(borrow self):borrow(self) slice<byte>{return self.sites.as_slice();}
+
+    // ------------------------------------------------ armazenamento
+
+    /// Lê o armazenamento da origem em a (vazio se não há nada).
+    fn ler_site(borrow self,borrow origem:slice<byte>,borrow mut a:Armazenamento):int{
+        a.limpar();
+        if(!origem_canonica(origem)){return ORIGEM;}
+        if(self.privado){
+            let p:int=0;
+            while(p<self.memoria.size()){
+                val e:Entrada=entrada(self.memoria.as_slice(),p);
+                if(!e.ok){break;}
+                if(iguais(self.memoria.range(e.chave,e.nc),origem)){a.carregar(self.memoria.range(e.valor,e.nv));return OK;}
+                p=e.fim;
+            }
+            return OK;
+        }
+        if(!self.com_pasta){return SEM_PASTA;}
+        own arquivo:binary::Buffer=new binary::Buffer();
+        self.arquivo_do_site(origem,arquivo);
+        if(!fs::is_file(arquivo.as_slice())){return OK;}
+        own conteudo:binary::Buffer=new binary::Buffer();
+        if(!fs::read_binary(arquivo.as_slice(),conteudo)){return CORROMPIDO;}
+        own cab:binary::Buffer=new binary::Buffer();
+        cab.append(utf8("assisbrowser-armazenamento 1\n"));cab.append(origem);cab.push(byte(10));
+        if(!str::starts_with(conteudo.as_slice(),cab.as_slice())){return CORROMPIDO;}
+        if(!a.carregar(conteudo.range(cab.size(),conteudo.size()-cab.size()))){return CORROMPIDO;}
+        return OK;
+    }
+    /// Grava o armazenamento da origem (vazio apaga o arquivo).
+    fn gravar_site(borrow mut self,borrow origem:slice<byte>,borrow a:Armazenamento):int{
+        if(!origem_canonica(origem)){return ORIGEM;}
+        if(a.usado()>COTA_SITE){return COTA;}
+        if(self.privado){
+            own novo:binary::Buffer=new binary::Buffer();
+            let p:int=0;
+            while(p<self.memoria.size()){
+                val e:Entrada=entrada(self.memoria.as_slice(),p);
+                if(!e.ok){break;}
+                if(!iguais(self.memoria.range(e.chave,e.nc),origem)){novo.append(self.memoria.range(p,e.fim-p));}
+                p=e.fim;
+            }
+            if(a.quantos()>0){escrever_entrada(novo,origem,a.bruto());}
+            self.memoria.clear();self.memoria.append(novo.as_slice());
+            return OK;
+        }
+        if(!self.com_pasta){return SEM_PASTA;}
+        own arquivo:binary::Buffer=new binary::Buffer();
+        self.arquivo_do_site(origem,arquivo);
+        if(a.quantos()==0){
+            if(fs::is_file(arquivo.as_slice()) && !fs::remove(arquivo.as_slice())){return DISCO;}
+            return OK;
+        }
+        own pasta:binary::Buffer=new binary::Buffer();
+        self.caminho(utf8("armazenamento"),pasta);
+        if(!pastas::criar(pasta.as_slice())){return DISCO;}
+        own conteudo:binary::Buffer=new binary::Buffer();
+        conteudo.append(utf8("assisbrowser-armazenamento 1\n"));conteudo.append(origem);conteudo.push(byte(10));
+        conteudo.append(a.bruto());
+        if(!pastas::gravar(arquivo.as_slice(),conteudo.as_slice())){return DISCO;}
+        return OK;
+    }
+
+    /// Resumo legível do perfil: decisões e sites com armazenamento.
+    fn listar(borrow self,borrow mut saida:binary::Buffer):void{
+        saida.clear();
+        saida.append(utf8("perfil: "));saida.append(self.nome_.as_slice());
+        if(self.privado){saida.append(utf8(" (só na memória)"));}else{saida.append(utf8(" ("));saida.append(self.pasta_.as_slice());saida.append(utf8(")"));}
+        saida.push(byte(10));
+        if(self.leitura==CORROMPIDO){saida.append(utf8("aviso: sites.tsv ilegível, ignorado\n"));}
+        if(self.sites.size()==0){saida.append(utf8("decisões: nenhuma\n"));}
+        else{
+            saida.append(utf8("decisões:\n"));
+            val d:slice<byte>=self.sites.as_slice();
+            let p:int=0;
+            while(p<len(d)){
+                val l:Linha=linha(d,p);
+                saida.append(utf8("  "));saida.append(slice_of(d,l.a,l.na));saida.append(utf8("  "));
+                saida.append(slice_of(d,l.b,l.nb));saida.append(utf8("  "));saida.append(slice_of(d,l.c,l.nc));saida.push(byte(10));
+                p=l.fim;
+            }
+        }
+        if(self.privado || !self.com_pasta){return;}
+        own pasta:binary::Buffer=new binary::Buffer();
+        self.caminho(utf8("armazenamento"),pasta);
+        if(!fs::is_dir(pasta.as_slice())){saida.append(utf8("armazenamento: nenhum\n"));return;}
+        own dir:fs::Dir=fs::open_dir(pasta.as_slice());
+        own nome:unicode::String=new unicode::String();
+        own arquivo:binary::Buffer=new binary::Buffer();
+        own conteudo:binary::Buffer=new binary::Buffer();
+        own a:Armazenamento=new Armazenamento();
+        let algum:bool=false;
+        if(dir!=null && dir.is_open()){
+            while(dir.next(nome)){
+                if(!str::ends_with(nome.as_slice(),utf8(".dat"))){continue;}
+                arquivo.clear();arquivo.append(pasta.as_slice());arquivo.push(pastas::separador());arquivo.append(nome.as_slice());
+                if(!fs::read_binary(arquivo.as_slice(),conteudo)){continue;}
+                val cab:slice<byte>=utf8("assisbrowser-armazenamento 1\n");
+                if(!str::starts_with(conteudo.as_slice(),cab)){continue;}
+                let fim:int=len(cab);
+                while(fim<conteudo.size() && conteudo.get(fim)!=byte(10)){fim++;}
+                if(fim>=conteudo.size()){continue;}
+                if(!a.carregar(conteudo.range(fim+1,conteudo.size()-fim-1))){continue;}
+                if(!algum){saida.append(utf8("armazenamento:\n"));algum=true;}
+                saida.append(utf8("  "));saida.append(conteudo.range(len(cab),fim-len(cab)));
+                saida.append(utf8("  "));saida.append_int(a.quantos());saida.append(utf8(" chaves, "));
+                saida.append_int(a.usado());saida.append(utf8(" bytes\n"));
+            }
+        }
+        if(!algum){saida.append(utf8("armazenamento: nenhum\n"));}
+    }
+
+    /// Apaga decisões e armazenamento do site. Devolve OK, ORIGEM ou DISCO.
+    fn limpar_site(borrow mut self,borrow origem:slice<byte>):int{
+        if(!origem_canonica(origem)){return ORIGEM;}
+        own novo:binary::Buffer=new binary::Buffer();
+        val d:slice<byte>=self.sites.as_slice();
+        let p:int=0;let mudou:bool=false;
+        while(p<len(d)){
+            val l:Linha=linha(d,p);
+            if(iguais(slice_of(d,l.a,l.na),origem)){mudou=true;}else{novo.append(slice_of(d,p,l.fim-p));}
+            p=l.fim;
+        }
+        if(mudou){val c:int=self.trocar_sites(novo.as_slice());if(c!=OK){return c;}}
+        own vazio:Armazenamento=new Armazenamento();
+        return self.gravar_site(origem,vazio);
+    }
+}
+
+// ---------------------------------------------------------------- sites.tsv
+
+value struct Linha{let a:int;let na:int;let b:int;let nb:int;let c:int;let nc:int;let fim:int;let ok:bool;}
+
+/// Linha "a TAB b TAB c\n" a partir de pos (ok=false se malformada).
+safe fn linha(borrow d:slice<byte>,pos:int):Linha{
+    let i:int=pos;
+    while(i<len(d) && d[i]!=byte(10)){i++;}
+    val fim:int=i;
+    let t1:int= -1;let t2:int= -1;let j:int=pos;
+    while(j<fim){if(d[j]==byte(9)){if(t1<0){t1=j;}else if(t2<0){t2=j;}else{t2= -2;}}j++;}
+    let proxima:int=fim;if(fim<len(d)){proxima=fim+1;}
+    if(t1<0 || t2<0){return new Linha(pos,0,pos,0,pos,0,proxima,false);}
+    return new Linha(pos,t1-pos,t1+1,t2-t1-1,t2+1,fim-t2-1,proxima,true);
+}
+
+safe fn sites_validos(borrow d:slice<byte>):bool{
+    let p:int=0;
+    while(p<len(d)){
+        val l:Linha=linha(d,p);
+        if(!l.ok || l.fim>len(d) || d[l.fim-1]!=byte(10)){return false;}
+        if(!origem_canonica(slice_of(d,l.a,l.na))){return false;}
+        val c:slice<byte>=slice_of(d,l.c,l.nc);
+        if(!iguais(c,utf8("permitir")) && !iguais(c,utf8("negar"))){return false;}
+        p=l.fim;
+    }
+    return true;
+}
+
+safe fn texto_de_campo(borrow t:slice<byte>):bool{
+    for(let i:int=0;i<len(t);i++){if(t[i]==byte(9) || t[i]==byte(10) || t[i]==byte(13) || t[i]==byte(0)){return false;}}
+    return true;
+}
+
+/// A origem já está na forma de politica::origem?
+public safe fn origem_canonica(borrow origem:slice<byte>):bool{
+    if(len(origem)==0 || len(origem)>politica::LIMITE_ENDERECO || !texto_de_campo(origem)){return false;}
+    own o:binary::Buffer=new binary::Buffer();
+    if(!politica::origem(origem,o)){return false;}
+    return iguais(o.as_slice(),origem);
+}

@@ -87,6 +87,36 @@ public safe fn sem_fragmento(borrow endereco:slice<byte>):borrow(endereco) slice
 /// Mesma origem (esquema, host sem caixa, porta efetiva)?
 public safe fn mesma_origem(borrow a:slice<byte>,borrow b:slice<byte>):bool{return httpurl::same_origin(a,b);}
 
+/// Origem do endereço ("https://host" ou "https://host:porta", host em
+/// minúsculas, porta padrão omitida). Aceita "exemplo.org" (vira https).
+/// false se o endereço não é buscável.
+public safe fn origem(borrow endereco:slice<byte>,borrow mut saida:binary::Buffer):bool{
+    saida.clear();
+    own n:binary::Buffer=new binary::Buffer();
+    let c:int=normalizar(endereco,n);
+    if(c==ESQUEMA && len(endereco)>0 && !contem(endereco,utf8(":"))){
+        own com:binary::Buffer=new binary::Buffer();
+        com.append(utf8("https://"));com.append(endereco);
+        c=normalizar(com.as_slice(),n);
+    }
+    if(c!=OK){return false;}
+    val p:httpurl::Parts=httpurl::parse(n.as_slice());
+    if(p.status!=0){return false;}
+    if(p.secure){saida.append(utf8("https://"));}else{saida.append(utf8("http://"));}
+    for(let i:int=p.host_start;i<p.host_end;i++){saida.push(byte(httpurl::lower(int(n.get(i)))));}
+    if((p.secure && p.port!=443) || (!p.secure && p.port!=80)){saida.push(byte(':'));saida.append_int(p.port);}
+    return true;
+}
+safe fn contem(borrow texto:slice<byte>,borrow parte:slice<byte>):bool{
+    if(len(parte)==0){return true;}
+    for(let i:int=0;i+len(parte)<=len(texto);i++){
+        let igual:bool=true;
+        for(let j:int=0;j<len(parte);j++){if(texto[i+j]!=parte[j]){igual=false;break;}}
+        if(igual){return true;}
+    }
+    return false;
+}
+
 /// Resolve `referencia` a partir de `base` (absoluta). false se recusada.
 public safe fn resolver(borrow base:slice<byte>,borrow referencia:slice<byte>,borrow mut saida:binary::Buffer):bool{
     saida.clear();

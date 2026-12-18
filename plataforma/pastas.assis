@@ -1,0 +1,123 @@
+namespace pastas;
+// Onde o navegador guarda os perfis e como protege o que grava.
+//
+// Linux:   $XDG_DATA_HOME/assisbrowser/perfis ou ~/.local/share/assisbrowser/perfis
+// Windows: %APPDATA%\AssisBrowser\perfis
+// macOS:   ~/Library/Application Support/AssisBrowser/perfis
+// ASSISBROWSER_PERFIS troca a pasta base (testes, instalação portátil).
+//
+// No Linux e no macOS as pastas ficam 0700 e os arquivos 0600: só o dono lê.
+// No Windows a pasta do usuário (APPDATA) já é só dele.
+import "std/io.assis";
+import "std/fs.assis";
+import "std/unicode.assis";
+
+/// Separador de caminho da plataforma.
+public safe fn separador():byte{
+    if(windows()){return byte('\\');}
+    return byte('/');
+}
+
+/// Pasta base dos perfis em saida. false se não há como saber (sem HOME).
+public safe fn base(borrow mut saida:unicode::String):bool{
+    saida.clear();
+    own v:unicode::String=new unicode::String();
+    if(io::env(utf8("ASSISBROWSER_PERFIS"),v) && v.size()>0){saida.append(v.as_slice());return true;}
+    if(windows()){
+        if(!io::env(utf8("APPDATA"),v) || v.size()==0){return false;}
+        saida.append(v.as_slice());saida.append(utf8("\\AssisBrowser\\perfis"));return true;
+    }
+    if(macos()){
+        if(!io::env(utf8("HOME"),v) || v.size()==0){return false;}
+        saida.append(v.as_slice());saida.append(utf8("/Library/Application Support/AssisBrowser/perfis"));return true;
+    }
+    if(io::env(utf8("XDG_DATA_HOME"),v) && v.size()>0 && v.as_slice()[0]==byte('/')){
+        saida.append(v.as_slice());saida.append(utf8("/assisbrowser/perfis"));return true;
+    }
+    if(!io::env(utf8("HOME"),v) || v.size()==0){return false;}
+    saida.append(v.as_slice());saida.append(utf8("/.local/share/assisbrowser/perfis"));return true;
+}
+
+/// Cria a pasta e as que faltam acima dela, todas só do dono.
+public safe fn criar(borrow caminho:slice<byte>):bool{
+    if(fs::is_dir(caminho)){return true;}
+    let i:int=1;
+    while(i<=len(caminho)){
+        if(i==len(caminho) || caminho[i]==byte('/') || caminho[i]==byte('\\')){
+            val parte:slice<byte>=slice_of(caminho,0,i);
+            if(!fs::is_dir(parte) && !(windows() && i==2 && caminho[1]==byte(':'))){
+                if(!fs::make_dir(parte)){return false;}
+                so_dono(parte,true);
+            }
+        }
+        i++;
+    }
+    return fs::is_dir(caminho);
+}
+
+/// Grava o arquivo inteiro de uma vez: temporário ao lado e troca atômica.
+public safe fn gravar(borrow caminho:slice<byte>,borrow dados:slice<byte>):bool{
+    own tmp:unicode::String=new unicode::String();
+    tmp.append(caminho);tmp.append(utf8(".novo"));
+    if(!fs::write_binary(tmp.as_slice(),dados)){fs::remove(tmp.as_slice());return false;}
+    so_dono(tmp.as_slice(),false);
+    if(!fs::rename(tmp.as_slice(),caminho)){fs::remove(tmp.as_slice());return false;}
+    return true;
+}
+
+/// Apaga a pasta e o que tem dentro (só arquivos e pastas comuns).
+public safe fn apagar_pasta(borrow caminho:slice<byte>):bool{
+    if(!fs::is_dir(caminho)){return !fs::exists(caminho);}
+    own d:fs::Dir=fs::open_dir(caminho);
+    own nome:unicode::String=new unicode::String();
+    own filho:unicode::String=new unicode::String();
+    let ok:bool=true;
+    if(d!=null && d.is_open()){
+        while(d.next(nome)){
+            if(str_igual(nome.as_slice(),utf8(".")) || str_igual(nome.as_slice(),utf8(".."))){continue;}
+            filho.clear();filho.append(caminho);
+            if(windows()){filho.append(utf8("\\"));}else{filho.append(utf8("/"));}
+            filho.append(nome.as_slice());
+            if(fs::is_dir(filho.as_slice())){ok=apagar_pasta(filho.as_slice()) && ok;}
+            else{ok=fs::remove(filho.as_slice()) && ok;}
+        }
+    }
+    return fs::remove_dir(caminho) && ok;
+}
+
+safe fn str_igual(borrow a:slice<byte>,borrow b:slice<byte>):bool{
+    if(len(a)!=len(b)){return false;}
+    for(let i:int=0;i<len(a);i++){if(a[i]!=b[i]){return false;}}
+    return true;
+}
+
+platform("linux"){
+extern("libc.so.6","unused.dll","chmod") fn l_chmod(borrow caminho:*byte,modo:u32):i32;
+safe fn windows():bool{return false;}
+safe fn macos():bool{return false;}
+/// Deixa o caminho só para o dono (0700 pasta, 0600 arquivo).
+public safe fn so_dono(borrow caminho:slice<byte>,pasta:bool):bool{
+    own p:*byte=alloc<byte>(len(caminho)+1);
+    for(let i:int=0;i<len(caminho);i++){if(caminho[i]==byte(0)){return false;}p[i]=caminho[i];}
+    p[len(caminho)]=byte(0);
+    let modo:u32=u32(384);if(pasta){modo=u32(448);}
+    unsafe{return l_chmod(p,modo)==i32(0);}
+}
+}
+platform("windows-x64"){
+safe fn windows():bool{return true;}
+safe fn macos():bool{return false;}
+public safe fn so_dono(borrow caminho:slice<byte>,pasta:bool):bool{return true;}
+}
+platform("macos"){
+extern("/usr/lib/libSystem.B.dylib","unused.dll","chmod") fn m_chmod(borrow caminho:*byte,modo:u16):i32;
+safe fn windows():bool{return false;}
+safe fn macos():bool{return true;}
+public safe fn so_dono(borrow caminho:slice<byte>,pasta:bool):bool{
+    own p:*byte=alloc<byte>(len(caminho)+1);
+    for(let i:int=0;i<len(caminho);i++){if(caminho[i]==byte(0)){return false;}p[i]=caminho[i];}
+    p[len(caminho)]=byte(0);
+    let modo:u16=u16(384);if(pasta){modo=u16(448);}
+    unsafe{return m_chmod(p,modo)==i32(0);}
+}
+}

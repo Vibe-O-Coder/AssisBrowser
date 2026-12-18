@@ -148,10 +148,12 @@ E. **Abas, histórico, favoritos e configurações.** Feito em 0.3.0: links entr
    o próprio motor carregado; trocar de aba não relê o arquivo. Falta:
    favoritos, configurações e personalização da moldura em FluxStyle, perfil
    local, limpeza de dados por site.
-F. **Rede com permissões** (entrega 1 feita em 0.8.0, veja "Rede" abaixo):
-   HTTP(S) do AssisScript (`std/http`) num processo à parte, por trás de uma
-   política por origem. Falta: perfis, armazenamento particionado e `net`/`storage`
-   do AssisWeb (entrega 2), HTML convertido (entrega 3).
+F. **Rede com permissões** (entrega 1 feita em 0.8.0, perfis em 0.8.3, veja
+   "Rede" abaixo): HTTP(S) do AssisScript (`std/http`) num processo à parte,
+   por trás de uma política por origem; perfis com decisões por site e
+   armazenamento particionado. Falta: ligar `net`/`storage` do AssisWeb na aba
+   com a barra de permissão (entrega 2, junto com os scripts na aba), HTML
+   convertido (entrega 3).
 G. **SansSCript na tela** (molas em 0.4.0, mundos físicos em 0.5.0): a página pode ter um
    `pagina.sscr` ao lado. O FluxStyle recebe do navegador `self.hovered`,
    `self.focused`, `self.pressed` e `env.reducedMotion` por nó
@@ -361,5 +363,15 @@ Proposta e decisões: [AssisBrowser: rede, permissões e perfis](https://claude.
   cabeçalhos; HTTPS confiável com uma autoridade de teste instalada no sistema
   pela CI; TLS não confiável recusado; link relativo na janela) e
   `tests/test-rede-windows.py` (CreateProcessW e WinHTTP).
-- **Falta**: macOS (processo e conexão local), perfis e `--privado`,
-  `net`/`storage` do AssisWeb com a barra de permissão, HTML convertido.
+- **Perfis** (`motor/perfil.assis`, `plataforma/pastas.assis`, 0.8.3): uma
+  pasta por perfil com `sites.tsv` (origem, permissão, `permitir`/`negar`) e
+  `armazenamento/<32 hex do SHA-256 da origem>.dat` (cabeçalho, origem, depois
+  entradas `"<nc> <nv>\n"` + bytes, sem escape). `perfil::Armazenamento` é o
+  `storage` de uma origem: `por` recusa o que passaria de 5 MiB sem mudar
+  nada. `Perfil.ler_site`/`gravar_site` são o que a aba chama antes do
+  `storage_put` e depois de `storage_clean`; `decisao`/`decidir` guardam a
+  resposta da barra de permissão. `--privado` guarda tudo na memória.
+  Testes: `tests/teste-perfil.assis`, `tests/test-perfil.py`,
+  `tests/test-perfil-windows.py`.
+- **Falta**: macOS (processo e conexão local), `net`/`storage` do AssisWeb
+  ligados na aba com a barra de permissão, HTML convertido.
