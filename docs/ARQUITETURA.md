@@ -23,7 +23,7 @@ motor visual só conhece HTDL.
         |
  motor/interface      moldura: abas, endereço, selo de privacidade, páginas de erro
  motor/aba            uma aba: endereço -> política -> documento -> estilo -> quadro
-        |                          (recusa rede; só arquivos locais nesta versão)
+        |                          (arquivo local, ou página da rede via motor/rede)
         |
  motor do AssisScript (std/):  documents + htdl  ->  flowpage (FluxStyle)
                                -> pageframe (layout, quebra de linha, foco, hit test)
@@ -148,8 +148,10 @@ E. **Abas, histórico, favoritos e configurações.** Feito em 0.3.0: links entr
    o próprio motor carregado; trocar de aba não relê o arquivo. Falta:
    favoritos, configurações e personalização da moldura em FluxStyle, perfil
    local, limpeza de dados por site.
-F. **Rede com permissões**: HTTP(S) do AssisScript (`std/http`) por trás de uma
-   política por origem, sem envio antecipado, armazenamento particionado.
+F. **Rede com permissões** (entrega 1 feita em 0.8.0, veja "Rede" abaixo):
+   HTTP(S) do AssisScript (`std/http`) num processo à parte, por trás de uma
+   política por origem. Falta: perfis, armazenamento particionado e `net`/`storage`
+   do AssisWeb (entrega 2), HTML convertido (entrega 3).
 G. **SansSCript na tela** (molas em 0.4.0, mundos físicos em 0.5.0): a página pode ter um
    `pagina.sscr` ao lado. O FluxStyle recebe do navegador `self.hovered`,
    `self.focused`, `self.pressed` e `env.reducedMotion` por nó
@@ -280,3 +282,38 @@ sempre para 127.0.0.1. Não usa o `std/http` (libcurl), que viraria dependência
 de inicialização no Linux e permitiria qualquer host. A camada de rede com
 permissões por origem continua sendo a etapa própria do roadmap; quando ela
 chegar, Google e DuckDuckGo passam por ela, nunca por aqui.
+
+## Rede (0.8.0)
+
+Proposta e decisões: [AssisBrowser: rede, permissões e perfis](https://claude.ai/artifact/456HyzaAirHBHzTjR6fGLw).
+
+```text
+ barra -> motor/politica (esquema, https, origem) -> motor/rede (saltos, folha vizinha)
+       -> plataforma/local (127.0.0.1 + chave) -> assisbrowser-rede (std/http: libcurl | WinHTTP)
+```
+
+- **Processo à parte.** `plataforma/processo.assis` abre `assisbrowser-rede`
+  (mesma pasta do navegador) na primeira página da rede, com dois canos: a
+  chave de 64 hex vai pela entrada dele, a porta volta pela saída. Nada na
+  linha de comando nem em arquivo. No Linux o ambiente vai vazio (sem
+  variáveis de proxy). O navegador segura a entrada aberta; quando ela fecha,
+  o processo de rede termina. A libcurl só é carregada nesse processo: sem
+  ela, o navegador abre e só a rede falha.
+- **Conversa** (`rede/protocolo.assis`): não é HTTP, para um pedido de página
+  web ou de outro programa morrer na primeira linha. O processo de rede
+  confere a chave sem sair cedo e aplica a política de novo.
+- **Política** (`motor/politica.assis`): só https; http só para localhost,
+  127.0.0.1 e [::1]; sem credenciais na URL; até 5 redirecionamentos,
+  cada um normalizado de novo. Tipo `text/htdl` (ou `.htdl` com tipo genérico);
+  HTML é recusado até o conversor chegar.
+- **Recursos**: a folha vizinha (`p.htdl` -> `p.fs`) é pedida só se continuar
+  na mesma origem depois dos saltos. O HTDL só aceita `src` relativo ou
+  `https://`; os de outra origem são contados e nunca pedidos.
+- **Pedido mínimo**: GET, User-Agent fixo, Accept, `Sec-GPC: 1`. A libcurl
+  não guarda cookies sem pedir; o WinHTTP é aberto sem proxy automático.
+- **Testes**: `tests/test-rede.py` (servidor em 127.0.0.1 que guarda os
+  cabeçalhos; HTTPS confiável com uma autoridade de teste instalada no sistema
+  pela CI; TLS não confiável recusado; link relativo na janela) e
+  `tests/test-rede-windows.py` (CreateProcessW e WinHTTP).
+- **Falta**: macOS (processo e conexão local), perfis e `--privado`,
+  `net`/`storage` do AssisWeb com a barra de permissão, HTML convertido.

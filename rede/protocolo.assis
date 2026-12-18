@@ -1,0 +1,100 @@
+namespace protocolo;
+// Conversa entre o navegador e o processo de rede (assisbrowser-rede), por
+// 127.0.0.1. Não é HTTP de propósito: um pedido vindo de uma página web (ou
+// de outro programa sem a chave) não passa da primeira linha.
+//
+//   pedido:   "assisbrowser-rede 1\n" chave(64 hex) "\n" endereço "\n"
+//   resposta: "assisbrowser-rede 1\n" erro "\n" status "\n" tipo "\n"
+//             location "\n" tamanho "\n" corpo
+import "std/binary.assis";
+import "std/str.assis";
+
+public const MAGICA:int=0;
+public const LIMITE_CORPO:int=16777216;
+public const LIMITE_PEDIDO:int=8400;
+
+// Erros do processo de rede (linha "erro").
+public const OK:int=0;
+public const RECUSADO:int=1;     // pedido inválido ou endereço fora da política
+public const CERTIFICADO:int=2;  // TLS: certificado ou nome não conferem
+public const PRAZO:int=3;
+public const GRANDE:int=4;       // corpo acima de 16 MiB
+public const CONEXAO:int=5;      // DNS, conexão recusada, rede fora
+public const MEMORIA:int=6;
+
+public safe fn cabecalho():borrow(static) slice<byte>{return utf8("assisbrowser-rede 1\n");}
+
+/// Só bytes visíveis de ASCII (o resto vira '?'), no máximo `limite`.
+public safe fn limpo(borrow valor:slice<byte>,limite:int,borrow mut saida:binary::Buffer):void{
+    for(let i:int=0;i<len(valor) && i<limite;i++){
+        val c:int=int(valor[i]);
+        if(c<32 || c>126){saida.push(byte('?'));}else{saida.push(valor[i]);}
+    }
+}
+
+public safe fn numero(borrow texto:slice<byte>):int{
+    if(len(texto)==0 || len(texto)>9){return -1;}
+    let n:int=0;
+    for(let i:int=0;i<len(texto);i++){val d:int=int(texto[i])-48;if(d<0 || d>9){return -1;}n=n*10+d;}
+    return n;
+}
+
+/// Compara sem sair cedo (o tempo não diz quantos bytes acertou).
+public safe fn mesma_chave(borrow a:slice<byte>,borrow b:slice<byte>):bool{
+    if(len(a)!=len(b) || len(b)==0){return false;}
+    let d:int=0;
+    for(let i:int=0;i<len(b);i++){d|=int(a[i])^int(b[i]);}
+    return d==0;
+}
+
+/// Linha `n` (0 = primeira) de `dados`, sem o \n. Devolve o início da
+/// próxima linha em `fim`, ou -1 se não há \n.
+public value struct Linha{let inicio:int;let tamanho:int;let proxima:int;}
+public safe fn linha(borrow dados:slice<byte>,de:int):Linha{
+    let i:int=de;while(i<len(dados) && dados[i]!=10){i++;}
+    if(i>=len(dados)){return new Linha(de,0,-1);}
+    return new Linha(de,i-de,i+1);
+}
+
+/// Resposta já lida do processo de rede.
+public final class Resposta{
+    private let e:int;private let s:int;
+    private own t:binary::Buffer;private own l:binary::Buffer;private own c:binary::Buffer;
+    fn init(borrow mut self):void{self.t=new binary::Buffer();self.l=new binary::Buffer();self.c=new binary::Buffer();self.e=RECUSADO;}
+    fn erro(borrow self):int{return self.e;}
+    fn status(borrow self):int{return self.s;}
+    fn tipo(borrow self):borrow(self) slice<byte>{return self.t.as_slice();}
+    fn local(borrow self):borrow(self) slice<byte>{return self.l.as_slice();}
+    fn corpo(borrow self):borrow(self) slice<byte>{return self.c.as_slice();}
+    /// Lê a resposta inteira. false se o formato não confere.
+    fn ler(borrow mut self,borrow dados:slice<byte>):bool{
+        self.t.clear();self.l.clear();self.c.clear();self.e=RECUSADO;self.s=0;
+        borrow h:slice<byte>=cabecalho();
+        if(!str::starts_with(dados,h)){return false;}
+        val a:Linha=linha(dados,len(h));if(a.proxima<0){return false;}
+        val b:Linha=linha(dados,a.proxima);if(b.proxima<0){return false;}
+        val c:Linha=linha(dados,b.proxima);if(c.proxima<0){return false;}
+        val d:Linha=linha(dados,c.proxima);if(d.proxima<0){return false;}
+        val f:Linha=linha(dados,d.proxima);if(f.proxima<0){return false;}
+        val erro:int=numero(slice_of(dados,a.inicio,a.tamanho));
+        val status:int=numero(slice_of(dados,b.inicio,b.tamanho));
+        val tamanho:int=numero(slice_of(dados,f.inicio,f.tamanho));
+        if(erro<0 || erro>MEMORIA || status<0 || status>999 || tamanho<0 || tamanho!=len(dados)-f.proxima){return false;}
+        self.e=erro;self.s=status;
+        self.t.append(slice_of(dados,c.inicio,c.tamanho));
+        self.l.append(slice_of(dados,d.inicio,d.tamanho));
+        self.c.append(slice_of(dados,f.proxima,tamanho));
+        return true;
+    }
+}
+
+/// Monta a resposta (lado do processo de rede).
+public safe fn responder(borrow mut saida:binary::Buffer,erro:int,status:int,borrow tipo:slice<byte>,borrow local:slice<byte>,borrow corpo:slice<byte>):void{
+    saida.clear();saida.append(cabecalho());
+    saida.append_int(erro);saida.push(byte(10));
+    saida.append_int(status);saida.push(byte(10));
+    limpo(tipo,200,saida);saida.push(byte(10));
+    limpo(local,4096,saida);saida.push(byte(10));
+    saida.append_int(len(corpo));saida.push(byte(10));
+    saida.append(corpo);
+}

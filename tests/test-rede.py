@@ -1,0 +1,361 @@
+"""Rede do AssisBrowser: política, processo de rede e páginas HTDL por HTTP(S).
+
+Um servidor de teste em 127.0.0.1 guarda os cabeçalhos de cada pedido. HTTP
+puro só vale para este computador, então os testes de política usam
+http://127.0.0.1. O teste de HTTPS com certificado confiável precisa de uma
+autoridade de teste instalada no sistema: defina ASSISBROWSER_TESTE_TLS com a
+pasta que tem servidor.pem e servidor.key (a CI gera e instala). Sem ela, só
+o HTTPS com certificado não confiável (que tem de ser recusado) roda.
+
+    python3 tests/test-rede.py
+"""
+import http.server
+import shutil
+import importlib.util
+import os
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+_spec = importlib.util.spec_from_file_location('assisbrowser_harness', Path(__file__).with_name('harness.py'))
+harness = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(harness)
+
+REPO = harness.REPO
+TMP = Path(tempfile.mkdtemp(prefix='assisbrowser-rede-'))
+EXE = '.exe' if sys.platform == 'win32' else ''
+BIN = TMP / ('assisbrowser' + EXE)
+REDE = TMP / ('assisbrowser-rede' + EXE)
+
+PAGINA = '''<div type="document" version="0.3" lang="pt-BR">
+  <div type="head"><div type="title">Página da rede</div></div>
+  <div type="body">
+    <div type="heading" level="1" class="titulo">Olá da rede</div>
+    <div type="paragraph">Texto servido por HTTP.</div>
+    <div type="audio" src="https://rastreador.example/pixel.ogg" a11y-label="rastreador"></div>
+    <div type="audio" src="https://cdn.example/x.ogg" a11y-label="cdn"></div>
+    <div type="audio" src="local.ogg" a11y-label="mesma origem"></div>
+    <div type="link" href="outra.htdl">Outra página</div>
+  </div>
+</div>
+'''
+OUTRA = '<div type="document" version="0.2"><div type="head"><div type="title">Outra</div></div><div type="body"><div type="paragraph">Chegou pelo link.</div></div></div>'
+FOLHA = 'flow Grande{40px -> text.size;}\nbind .titulo to Grande;\n'
+
+PEDIDOS = []
+
+
+class Servidor(http.server.BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def log_message(self, *a):
+        pass
+
+    def responder(self, status, tipo, corpo, extra=()):
+        dados = corpo.encode('utf-8')
+        self.send_response(status)
+        if tipo:
+            self.send_header('Content-Type', tipo)
+        for k, v in extra:
+            self.send_header(k, v)
+        self.send_header('Set-Cookie', 'rastreio=1; Path=/')
+        self.send_header('Content-Length', str(len(dados)))
+        self.end_headers()
+        self.wfile.write(dados)
+
+    def do_GET(self):
+        PEDIDOS.append((self.path, dict(self.headers.items())))
+        rotas = {
+            '/p.htdl': (200, 'text/htdl; charset=utf-8', PAGINA, ()),
+            '/p.fs': (200, 'text/fluxstyle', FOLHA, ()),
+            '/outra.htdl': (200, 'text/htdl', OUTRA, ()),
+            '/sem-tipo.htdl': (200, 'application/octet-stream', PAGINA, ()),
+            '/html': (200, 'text/html; charset=utf-8', '<html><body>oi</body></html>', ()),
+            '/binario': (200, 'application/octet-stream', 'xx', ()),
+            '/vai': (302, None, '', (('Location', '/d/../p.htdl'),)),
+            '/loop': (302, None, '', (('Location', '/loop'),)),
+            '/para-ftp': (302, None, '', (('Location', 'ftp://127.0.0.1/x'),)),
+        }
+        if self.path in rotas:
+            self.responder(*rotas[self.path])
+        else:
+            self.responder(404, 'text/plain', 'nada')
+
+
+def servir(contexto=None):
+    s = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Servidor)
+    if contexto is not None:
+        s.socket = contexto.wrap_socket(s.socket, server_side=True)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    return s
+
+
+def setUpModule():
+    harness.construir(BIN)
+    harness.construir_rede(REDE)
+
+
+def rodar(*argumentos):
+    return subprocess.run([str(BIN), *map(str, argumentos)], cwd=REPO, capture_output=True,
+                          text=True, encoding='utf-8', timeout=120)
+
+
+def processos_de_rede():
+    if not Path('/proc').is_dir():
+        return []
+    vivos = []
+    for p in Path('/proc').iterdir():
+        try:
+            if p.name.isdigit() and os.readlink(p / 'exe') == str(REDE):
+                vivos.append(p.name)
+        except OSError:
+            pass
+    return vivos
+
+
+class Rede(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.servidor = servir()
+        cls.base = 'http://127.0.0.1:%d' % cls.servidor.server_address[1]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.servidor.shutdown()
+
+    def setUp(self):
+        PEDIDOS.clear()
+
+    def test_pagina_htdl_com_folha_e_bloqueios(self):
+        r = rodar(self.base + '/p.htdl', '--texto')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('Olá da rede', r.stdout)
+        self.assertIn('HTTP local', r.stdout)
+        self.assertIn('recursos de outra origem bloqueados: 2', r.stdout)
+        caminhos = [c for c, _ in PEDIDOS]
+        self.assertEqual(caminhos, ['/p.htdl', '/p.fs'], 'só a página e a folha vizinha; nada de outra origem')
+
+    def test_pedido_sem_rastros(self):
+        rodar(self.base + '/p.htdl', '--texto')
+        rodar(self.base + '/p.htdl', '--texto')
+        self.assertGreaterEqual(len(PEDIDOS), 4)
+        for _, cab in PEDIDOS:
+            nomes = {k.lower(): v for k, v in cab.items()}
+            self.assertEqual(nomes.get('user-agent'), 'AssisBrowser/0.8.0')
+            self.assertEqual(nomes.get('sec-gpc'), '1')
+            self.assertTrue(nomes.get('accept', '').startswith('text/htdl'))
+            for proibido in ('cookie', 'referer', 'accept-language', 'authorization', 'origin'):
+                self.assertNotIn(proibido, nomes, 'o pedido não pode levar ' + proibido)
+
+    def test_folha_da_rede_e_aplicada(self):
+        png = TMP / 'p.png'
+        r = rodar(self.base + '/p.htdl', '--png', png)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(png.is_file())
+
+    def test_redirecionamento_seguido_e_endereco_final(self):
+        r = rodar(self.base + '/vai', '--texto')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('-- ' + self.base + '/p.htdl', r.stdout)
+        self.assertEqual([c for c, _ in PEDIDOS][:2], ['/vai', '/p.htdl'])
+
+    def test_redirecionamentos_demais(self):
+        r = rodar(self.base + '/loop', '--texto')
+        self.assertEqual(r.returncode, 3)
+        self.assertIn('redirecionamentos demais', r.stdout)
+        self.assertEqual(len(PEDIDOS), 6, 'o primeiro pedido e mais 5 saltos')
+
+    def test_redirecionamento_para_outro_esquema_recusado(self):
+        r = rodar(self.base + '/para-ftp', '--texto')
+        self.assertEqual(r.returncode, 3)
+        self.assertIn('política de rede', r.stdout)
+
+    def test_html_e_binario_recusados(self):
+        r = rodar(self.base + '/html', '--texto')
+        self.assertEqual(r.returncode, 3)
+        self.assertIn('é HTML', r.stdout)
+        r = rodar(self.base + '/binario', '--texto')
+        self.assertEqual(r.returncode, 3)
+        self.assertIn('não é página HTDL', r.stdout)
+
+    def test_tipo_generico_vale_para_caminho_htdl(self):
+        r = rodar(self.base + '/sem-tipo.htdl', '--texto')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('Olá da rede', r.stdout)
+
+    def test_status_de_erro(self):
+        r = rodar(self.base + '/nao-existe.htdl', '--texto')
+        self.assertEqual(r.returncode, 3)
+        self.assertIn('status HTTP 404', r.stdout)
+
+    def test_esquemas_recusados_sem_pedido(self):
+        for endereco in ('ftp://127.0.0.1/x', 'gopher://127.0.0.1/x', 'https://user:senha@127.0.0.1/x'):
+            r = rodar(endereco, '--texto')
+            self.assertEqual(r.returncode, 3, endereco)
+            self.assertIn('Nada foi enviado', r.stdout, endereco)
+        self.assertEqual(PEDIDOS, [])
+
+    def test_processo_de_rede_ausente(self):
+        r = rodar(self.base + '/p.htdl', '--texto', '--processo-rede', TMP / 'nao-existe')
+        self.assertEqual(r.returncode, 3)
+        self.assertIn('assisbrowser-rede', r.stdout)
+        self.assertEqual(PEDIDOS, [])
+
+    def test_pagina_local_nao_abre_processo_de_rede(self):
+        antes = set(processos_de_rede())
+        r = rodar(REPO / 'exemplos' / 'inicio.htdl', '--texto')
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(set(processos_de_rede()), antes)
+
+    def test_processo_de_rede_termina_com_o_navegador(self):
+        rodar(self.base + '/p.htdl', '--texto')
+        fim = time.time() + 3
+        while processos_de_rede() and time.time() < fim:
+            time.sleep(0.1)
+        self.assertEqual(processos_de_rede(), [])
+
+    def test_processo_de_rede_recusa_quem_nao_tem_a_chave(self):
+        import socket
+        p = subprocess.Popen([str(REDE)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            chave = 'a' * 64
+            p.stdin.write((chave + '\n').encode())
+            p.stdin.flush()
+            porta = int(p.stdout.readline())
+
+            def conversa(texto):
+                s = socket.create_connection(('127.0.0.1', porta), timeout=10)
+                s.sendall(texto.encode())
+                dados = b''
+                while True:
+                    c = s.recv(65536)
+                    if not c:
+                        break
+                    dados += c
+                return dados
+
+            alvo = self.base + '/p.htdl'
+            self.assertEqual(conversa('assisbrowser-rede 1\n' + 'b' * 64 + '\n' + alvo + '\n'), b'')
+            self.assertEqual(conversa('GET /p.htdl HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n'), b'')
+            self.assertEqual(PEDIDOS, [])
+            ok = conversa('assisbrowser-rede 1\n' + chave + '\n' + alvo + '\n')
+            self.assertTrue(ok.startswith(b'assisbrowser-rede 1\n0\n200\n'), ok[:80])
+            # Mesmo com a chave, http:// para fora deste computador é recusado.
+            fora = conversa('assisbrowser-rede 1\n' + chave + '\nhttp://exemplo.invalid/\n')
+            self.assertTrue(fora.startswith(b'assisbrowser-rede 1\n1\n'), fora[:80])
+        finally:
+            p.stdin.close()
+            self.assertEqual(p.wait(timeout=5), 0)
+
+
+class Politica(unittest.TestCase):
+    def test_unidade(self):
+        r = harness.assis('test', REPO / 'tests' / 'teste-politica.assis')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+class HTTPS(unittest.TestCase):
+    def test_certificado_nao_confiavel_recusado(self):
+        pasta = TMP / 'tls-falso'
+        pasta.mkdir(exist_ok=True)
+        subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+                        '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost',
+                        '-keyout', pasta / 'k.pem', '-out', pasta / 'c.pem'], check=True, capture_output=True)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(pasta / 'c.pem', pasta / 'k.pem')
+        s = servir(ctx)
+        try:
+            PEDIDOS.clear()
+            r = rodar('https://localhost:%d/p.htdl' % s.server_address[1], '--texto')
+            self.assertEqual(r.returncode, 3)
+            self.assertIn('certificado', r.stdout)
+            self.assertEqual(PEDIDOS, [], 'nenhum pedido HTTP passa de um TLS recusado')
+        finally:
+            s.shutdown()
+
+    @unittest.skipUnless(os.environ.get('ASSISBROWSER_TESTE_TLS'), 'sem autoridade de teste instalada')
+    def test_pagina_por_https(self):
+        pasta = Path(os.environ['ASSISBROWSER_TESTE_TLS'])
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(pasta / 'servidor.pem', pasta / 'servidor.key')
+        s = servir(ctx)
+        try:
+            PEDIDOS.clear()
+            base = 'https://localhost:%d' % s.server_address[1]
+            r = rodar(base + '/p.htdl', '--texto')
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn('Olá da rede', r.stdout)
+            self.assertIn(' · HTTPS · recursos de outra origem bloqueados: 2', r.stdout)
+            self.assertEqual([c for c, _ in PEDIDOS], ['/p.htdl', '/p.fs'])
+            # http:// para localhost continua HTTP; o servidor TLS não entende e o pedido falha.
+            png = TMP / 'https.png'
+            r = rodar(base + '/p.htdl', '--png', png)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        finally:
+            s.shutdown()
+
+
+def _xvfb():
+    if not sys.platform.startswith('linux') or not shutil.which('Xvfb'):
+        return None
+    for numero in range(170, 200):
+        if Path('/tmp/.X11-unix/X%d' % numero).exists():
+            continue
+        processo = subprocess.Popen(['Xvfb', ':%d' % numero, '-screen', '0', '1280x800x24', '-nolisten', 'tcp'],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(50):
+            if Path('/tmp/.X11-unix/X%d' % numero).exists():
+                return processo, ':%d' % numero
+            time.sleep(0.1)
+        processo.kill()
+    return None
+
+
+@unittest.skipUnless(sys.platform.startswith('linux') and shutil.which('Xvfb'), 'precisa de Xvfb')
+class Janela(unittest.TestCase):
+    """Na janela, um link relativo de uma página da rede resolve pela URL dela."""
+
+    @classmethod
+    def setUpClass(cls):
+        servidor = _xvfb()
+        if servidor is None:
+            raise unittest.SkipTest('Xvfb não subiu')
+        cls.xvfb, cls.display = servidor
+        cls.entrada = TMP / 'x11-entrada'
+        r = harness.assis('build', REPO / 'tests' / 'ferramentas' / 'x11-entrada.assis', '-o', cls.entrada)
+        assert r.returncode == 0, r.stdout + r.stderr
+        cls.servidor = servir()
+        cls.base = 'http://127.0.0.1:%d' % cls.servidor.server_address[1]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.servidor.shutdown()
+        cls.xvfb.kill()
+        cls.xvfb.wait()
+
+    def test_link_relativo_segue_na_rede(self):
+        PEDIDOS.clear()
+        saida = TMP / 'janela-rede.png'
+        ambiente = dict(os.environ, DISPLAY=self.display)
+        argumentos = [BIN, self.base + '/p.htdl', '--janela', '--fechar-apos', 4000, '--png', saida]
+        navegador = subprocess.Popen([str(a) for a in argumentos], cwd=REPO, env=ambiente,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        time.sleep(1.0)
+        cliques = []
+        for y in range(330, 360, 6):
+            cliques += ['clicar:40,%d' % y, 'esperar:200']
+        r = subprocess.run([str(self.entrada), *cliques], env=ambiente, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        texto, _ = navegador.communicate(timeout=60)
+        self.assertEqual(navegador.returncode, 0, texto)
+        self.assertIn('/outra.htdl', [c for c, _ in PEDIDOS])
+        self.assertTrue(saida.is_file())
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

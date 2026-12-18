@@ -1,0 +1,167 @@
+namespace rede;
+// Páginas da rede: política -> processo de rede -> aba.
+//
+// O processo de rede (assisbrowser-rede, ao lado do executável do navegador)
+// só é aberto na primeira página da rede. A conversa com ele usa a mesma
+// conexão local da busca (plataforma/local.assis), com uma chave nova a
+// cada abertura. Cada salto de redirecionamento passa de novo pela política.
+// A folha FluxStyle vizinha (p.htdl -> p.fs) é da mesma origem por
+// construção; recursos de outra origem nunca são pedidos e só são contados.
+import "motor/politica.assis";
+import "motor/aba.assis";
+import "rede/protocolo.assis";
+import "plataforma/local.assis";
+import "plataforma/processo.assis";
+import "std/binary.assis";
+import "std/random.assis";
+import "std/str.assis";
+
+// Erros da aba para páginas da rede (os da aba vão até 23, os da busca de 50 a 53).
+public const SEM_PROCESSO:int=60;     // o processo de rede não abriu (libcurl ausente?)
+public const CERTIFICADO:int=61;      // TLS recusado
+public const PRAZO:int=62;
+public const STATUS:int=63;           // o servidor respondeu com erro (detalhe = status)
+public const TIPO:int=64;             // não é HTDL
+public const HTML:int=65;             // HTML: chega com o conversor
+public const REDIRECIONAMENTOS:int=66;
+public const ENDERECO:int=67;         // esquema recusado ou endereço inválido
+public const CONEXAO:int=68;          // DNS, conexão recusada, sem internet
+public const GRANDE:int=69;
+
+const PRAZO_ABRIR_MS:int=5000;
+const PRAZO_PEDIDO_MS:int=25000;
+
+/// Chave nova de 64 dígitos hex, do gerador seguro do sistema.
+safe fn gerar_chave(borrow mut chave:binary::Buffer):bool{
+    own bruto:*byte=alloc<byte>(32);
+    if(!random::system_fill(bruto,32)){return false;}
+    chave.clear();
+    borrow digitos:slice<byte>=utf8("0123456789abcdef");
+    for(let i:int=0;i<32;i++){val v:int=int(bruto[i]);chave.push(digitos[v>>4]);chave.push(digitos[v&15]);}
+    return true;
+}
+
+public final class Rede{
+    private own auxiliar:processo::Auxiliar;
+    private own chave:binary::Buffer;
+    private own caminho:binary::Buffer;
+    private let porta:int;
+    private let status_http:int;
+    private let ultimos_bloqueados:int;
+    fn init(borrow mut self):void{
+        self.auxiliar=new processo::Auxiliar();self.chave=new binary::Buffer();self.caminho=new binary::Buffer();
+    }
+    /// Outro executável para o processo de rede (testes). Vazio = ao lado do navegador.
+    fn usar(borrow mut self,borrow caminho:slice<byte>):void{self.caminho.clear();self.caminho.append(caminho);}
+    /// Status HTTP do último erro STATUS.
+    fn status(borrow self):int{return self.status_http;}
+    fn bloqueados(borrow self):int{return self.ultimos_bloqueados;}
+    fn aberto(borrow self):bool{return self.porta>0 && self.auxiliar.vivo();}
+    fn fechar(borrow mut self):void{self.auxiliar.fechar();self.porta=0;}
+
+    private fn garantir(borrow mut self):int{
+        if(self.porta>0 && self.auxiliar.vivo()){return aba::OK;}
+        self.porta=0;
+        own executavel:binary::Buffer=new binary::Buffer();
+        if(self.caminho.size()>0){executavel.append(self.caminho.as_slice());}
+        else{
+            if(!processo::executavel(executavel)){return SEM_PROCESSO;}
+            // Mesma pasta do navegador.
+            let fim:int=executavel.size();
+            while(fim>0 && executavel.get(fim-1)!='/' && executavel.get(fim-1)!=92){fim--;}
+            executavel.truncate(fim);
+            executavel.append(utf8("assisbrowser-rede"));executavel.append(processo::extensao());
+        }
+        if(!gerar_chave(self.chave)){return SEM_PROCESSO;}
+        val p:int=self.auxiliar.abrir(executavel.as_slice(),self.chave.as_slice(),PRAZO_ABRIR_MS);
+        if(p<=0){return SEM_PROCESSO;}
+        self.porta=p;
+        return aba::OK;
+    }
+
+    /// Um GET pelo processo de rede, sem seguir redirecionamento.
+    fn pedir(borrow mut self,borrow endereco:slice<byte>,borrow mut resposta:protocolo::Resposta):int{
+        val g:int=self.garantir();
+        if(g!=aba::OK){return g;}
+        own pedido:binary::Buffer=new binary::Buffer();
+        pedido.append(protocolo::cabecalho());pedido.append(self.chave.as_slice());pedido.push(byte(10));
+        pedido.append(endereco);pedido.push(byte(10));
+        own bruto:binary::Buffer=new binary::Buffer();
+        let r:int=conexao::pedir(self.porta,pedido.as_slice(),bruto,protocolo::LIMITE_CORPO+8192,PRAZO_PEDIDO_MS);
+        if(r==conexao::RECUSADA){
+            // O processo caiu entre um pedido e outro: abre de novo, uma vez.
+            self.fechar();
+            val g2:int=self.garantir();
+            if(g2!=aba::OK){return g2;}
+            pedido.clear();
+            pedido.append(protocolo::cabecalho());pedido.append(self.chave.as_slice());pedido.push(byte(10));
+            pedido.append(endereco);pedido.push(byte(10));
+            r=conexao::pedir(self.porta,pedido.as_slice(),bruto,protocolo::LIMITE_CORPO+8192,PRAZO_PEDIDO_MS);
+        }
+        if(r==conexao::PRAZO){return PRAZO;}
+        if(r==conexao::GRANDE){return GRANDE;}
+        if(r!=conexao::OK || !resposta.ler(bruto.as_slice())){return SEM_PROCESSO;}
+        val e:int=resposta.erro();
+        if(e==protocolo::OK){return aba::OK;}
+        if(e==protocolo::CERTIFICADO){return CERTIFICADO;}
+        if(e==protocolo::PRAZO){return PRAZO;}
+        if(e==protocolo::GRANDE){return GRANDE;}
+        if(e==protocolo::RECUSADO){return ENDERECO;}
+        if(e==protocolo::MEMORIA){return aba::SEM_MEMORIA;}
+        return CONEXAO;
+    }
+
+    /// Busca `endereco` seguindo até 5 redirecionamentos, cada um pela
+    /// política. `final` recebe o endereço que respondeu 200.
+    fn buscar(borrow mut self,borrow endereco:slice<byte>,borrow mut final:binary::Buffer,borrow mut resposta:protocolo::Resposta):int{
+        self.status_http=0;
+        own atual:binary::Buffer=new binary::Buffer();
+        if(politica::normalizar(endereco,atual)!=politica::OK){return ENDERECO;}
+        for(let salto:int=0;salto<=politica::REDIRECIONAMENTOS;salto++){
+            final.clear();final.append(atual.as_slice());
+            val r:int=self.pedir(politica::sem_fragmento(atual.as_slice()),resposta);
+            if(r!=aba::OK){return r;}
+            val s:int=resposta.status();
+            if(s==301 || s==302 || s==303 || s==307 || s==308){
+                if(len(resposta.local())==0){self.status_http=s;return STATUS;}
+                own alvo:binary::Buffer=new binary::Buffer();
+                if(!politica::resolver(atual.as_slice(),resposta.local(),alvo)){return ENDERECO;}
+                if(politica::normalizar(alvo.as_slice(),atual)!=politica::OK){return ENDERECO;}
+                continue;
+            }
+            if(s!=200){self.status_http=s;return STATUS;}
+            return aba::OK;
+        }
+        return REDIRECIONAMENTOS;
+    }
+
+    /// Abre a página HTDL de `endereco` na aba.
+    fn abrir(borrow mut self,borrow mut guia:aba::Aba,borrow endereco:slice<byte>,largura:int,altura:int,rolagem:int,escala:int):int{
+        self.ultimos_bloqueados=0;
+        own final:binary::Buffer=new binary::Buffer();
+        own pagina:protocolo::Resposta=new protocolo::Resposta();
+        val r:int=self.buscar(endereco,final,pagina);
+        if(r!=aba::OK){
+            own mostrado:binary::Buffer=new binary::Buffer();
+            if(final.size()>0){mostrado.append(final.as_slice());}else{mostrado.append(endereco);}
+            return guia.falhar(mostrado.as_slice(),r,self.status_http);
+        }
+        if(!politica::tipo_htdl(pagina.tipo(),final.as_slice())){
+            if(politica::tipo_html(pagina.tipo())){return guia.falhar(final.as_slice(),HTML,0);}
+            return guia.falhar(final.as_slice(),TIPO,0);
+        }
+        // Folha vizinha da mesma origem; sem ela, só a folha padrão.
+        own regras:binary::Buffer=new binary::Buffer();
+        own vizinho:binary::Buffer=new binary::Buffer();
+        if(politica::vizinho(final.as_slice(),utf8(".fs"),vizinho)){
+            own folha:protocolo::Resposta=new protocolo::Resposta();own folha_final:binary::Buffer=new binary::Buffer();
+            if(self.buscar(vizinho.as_slice(),folha_final,folha)==aba::OK && politica::mesma_origem(folha_final.as_slice(),final.as_slice())){
+                regras.append(folha.corpo());
+            }
+        }
+        self.ultimos_bloqueados=politica::bloqueados(pagina.corpo(),final.as_slice());
+        val a:int=guia.abrir_fonte(final.as_slice(),pagina.corpo(),regras.as_slice(),largura,altura,rolagem,escala);
+        guia.marcar_bloqueados(self.ultimos_bloqueados);
+        return a;
+    }
+}

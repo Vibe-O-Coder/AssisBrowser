@@ -1,0 +1,65 @@
+// Testes da política de rede (sem rede): assis test tests/teste-politica.assis
+import "../motor/politica.assis";
+
+safe fn normaliza(borrow entrada:slice<byte>,borrow esperado:slice<byte>,codigo:int):void{
+    own saida:binary::Buffer=new binary::Buffer();
+    val c:int=politica::normalizar(entrada,saida);
+    if(c!=codigo || !str::equals(saida.as_slice(),esperado)){print("normalizar:",entrada,c,saida.as_slice());}
+    assert(c==codigo);assert(str::equals(saida.as_slice(),esperado));
+}
+
+safe fn test_https_fica():void{
+    normaliza(utf8("https://exemplo.org/a.htdl"),utf8("https://exemplo.org/a.htdl"),politica::OK);
+    normaliza(utf8("HTTPS://Exemplo.org/"),utf8("https://Exemplo.org/"),politica::OK);
+    normaliza(utf8("https://exemplo.org:8443/x?q=1#f"),utf8("https://exemplo.org:8443/x?q=1#f"),politica::OK);
+}
+safe fn test_http_vira_https_fora_do_computador():void{
+    normaliza(utf8("http://exemplo.org/a.htdl"),utf8("https://exemplo.org/a.htdl"),politica::OK);
+    normaliza(utf8("http://exemplo.org:80/a"),utf8("https://exemplo.org/a"),politica::OK);
+    normaliza(utf8("http://exemplo.org:8080/a"),utf8("https://exemplo.org:8080/a"),politica::OK);
+    normaliza(utf8("http://exemplo.org"),utf8("https://exemplo.org"),politica::OK);
+}
+safe fn test_http_local_fica():void{
+    normaliza(utf8("http://127.0.0.1:8000/a.htdl"),utf8("http://127.0.0.1:8000/a.htdl"),politica::OK);
+    normaliza(utf8("http://localhost:9/"),utf8("http://localhost:9/"),politica::OK);
+    normaliza(utf8("http://LocalHost/"),utf8("http://LocalHost/"),politica::OK);
+    normaliza(utf8("http://[::1]:5/"),utf8("http://[::1]:5/"),politica::OK);
+    // Parecido não é local.
+    normaliza(utf8("http://127.0.0.2/"),utf8("https://127.0.0.2/"),politica::OK);
+    normaliza(utf8("http://localhost.exemplo.org/"),utf8("https://localhost.exemplo.org/"),politica::OK);
+}
+safe fn test_recusas():void{
+    normaliza(utf8("ftp://exemplo.org/"),utf8(""),politica::ESQUEMA);
+    normaliza(utf8("javascript:alert(1)"),utf8(""),politica::ESQUEMA);
+    normaliza(utf8("data:text/htdl,x"),utf8(""),politica::ESQUEMA);
+    normaliza(utf8("https://user:senha@exemplo.org/"),utf8(""),politica::INVALIDO);
+    normaliza(utf8("https://exemplo.org/a b"),utf8(""),politica::INVALIDO);
+    normaliza(utf8("https:///sem-host"),utf8(""),politica::INVALIDO);
+    normaliza(utf8("https://exemplo.org:99999/"),utf8(""),politica::INVALIDO);
+    normaliza(utf8(""),utf8(""),politica::INVALIDO);
+}
+safe fn test_origem_e_resolver():void{
+    assert(politica::mesma_origem(utf8("https://a.org/x"),utf8("https://A.org:443/y")));
+    assert(!politica::mesma_origem(utf8("https://a.org/x"),utf8("http://a.org/x")));
+    assert(!politica::mesma_origem(utf8("https://a.org/x"),utf8("https://b.a.org/x")));
+    own s:binary::Buffer=new binary::Buffer();
+    assert(politica::resolver(utf8("https://a.org/d/p.htdl"),utf8("../q.htdl"),s) && str::equals(s.as_slice(),utf8("https://a.org/q.htdl")));
+    assert(politica::resolver(utf8("https://a.org/d/p.htdl"),utf8("//b.org/z"),s) && str::equals(s.as_slice(),utf8("https://b.org/z")));
+    assert(str::equals(politica::sem_fragmento(utf8("https://a.org/p#x")),utf8("https://a.org/p")));
+    assert(politica::vizinho(utf8("https://a.org/d/p.htdl?v=1"),utf8(".fs"),s) && str::equals(s.as_slice(),utf8("https://a.org/d/p.fs")));
+    assert(!politica::vizinho(utf8("https://a.org/d/"),utf8(".fs"),s));
+}
+safe fn test_tipos():void{
+    assert(politica::tipo_htdl(utf8("text/htdl; charset=utf-8"),utf8("https://a.org/")));
+    assert(politica::tipo_htdl(utf8("text/plain"),utf8("https://a.org/p.htdl")));
+    assert(!politica::tipo_htdl(utf8("text/plain"),utf8("https://a.org/p.txt")));
+    assert(!politica::tipo_htdl(utf8("text/html"),utf8("https://a.org/p.htdl")));
+    assert(politica::tipo_html(utf8("text/html; charset=utf-8")));
+}
+safe fn test_bloqueados():void{
+    borrow pagina:slice<byte>=utf8("https://a.org/d/p.htdl");
+    assert(politica::bloqueados(utf8("<div type=\"image\" src=\"img.png\"></div>"),pagina)==0);
+    assert(politica::bloqueados(utf8("<div type=\"image\" src=\"https://cdn.b.org/x.png\"></div>"),pagina)==1);
+    assert(politica::bloqueados(utf8("<div src=\"//cdn.b.org/x\"></div> <div src='data:x'></div> <div src=\"/ok.png\"></div>"),pagina)==2);
+    assert(politica::bloqueados(utf8("<div type=\"link\" href=\"https://b.org/\">x</div>"),pagina)==0);
+}
