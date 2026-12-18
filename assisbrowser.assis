@@ -44,7 +44,7 @@ value struct Opcoes{
 }
 
 safe fn ajuda():void{
-    print("AssisBrowser 0.8.3");
+    print("AssisBrowser 0.8.4");
     print("");
     print("Uso: assisbrowser <arquivo.htdl | https://... | busca> [opções]");
     print("");
@@ -455,7 +455,7 @@ const VAZIA:int= -1;
 /// Modo interativo: abre a janela, desenha e reage a teclado, mouse e roda.
 /// Links para outras páginas locais abrem na mesma aba e entram no histórico;
 /// o botão do meio abre o link numa aba nova, em segundo plano.
-safe fn navegar(o:Opcoes,borrow mut b:busca::Busca,borrow url:slice<byte>,borrow estilo:slice<byte>):int{
+safe fn navegar(o:Opcoes,borrow mut b:busca::Busca,borrow mut conta:perfil::Perfil,borrow url:slice<byte>,borrow estilo:slice<byte>):int{
     if(!janela::disponivel()){print("assisbrowser: janela nativa ainda não existe neste sistema; use --png ou --texto");return 4;}
     own j:janela::Janela=new janela::Janela(o.largura,o.altura,utf8("AssisBrowser"));
     if(!j.is_open()){print("assisbrowser: não consegui abrir a janela, código",j.erro());return 4;}
@@ -517,7 +517,7 @@ safe fn navegar(o:Opcoes,borrow mut b:busca::Busca,borrow url:slice<byte>,borrow
         if(e.recarregar && codigo!=VAZIA){
             area=interface::conteudo(e.largura,e.altura);
             codigo=carregar(b,guias.get_mut(atual),historicos.get(atual).endereco(),estilo_atual.as_slice(),e);
-            if(codigo==aba::OK){avisar_script(guias.get(atual));}
+            if(codigo==aba::OK){guias.get_mut(atual).iniciar_script(conta);avisar_script(guias.get(atual));}
             if(codigo==aba::OK && fragmento.size()>0){
                 val alvo:int=guias.get(atual).rolagem_do_id(fragmento.as_slice());
                 if(alvo>0){e=rolar_para(e,alvo);codigo=rediagramar(guias.get_mut(atual),e);}
@@ -575,6 +575,7 @@ safe fn navegar(o:Opcoes,borrow mut b:busca::Busca,borrow url:slice<byte>,borrow
         val animando:bool=codigo==aba::OK && j.visivel() && guias.get(atual).movendo();
         let espera:int=50;if(animando){espera=16;}
         mostrar_console(guias.get_mut(atual));
+        guias.get_mut(atual).guardar_storage(conta);
         if(codigo==aba::OK && atender_pedidos(b,guias.get_mut(atual))){e=so_redesenhar(e);continue;}
         ponte.atender();
         val ev:janela::Evento=j.esperar(espera);
@@ -746,7 +747,7 @@ safe fn main():int{
     own alvo:binary::Buffer=new binary::Buffer();
     busca::destino(slice_of(endereco.data,0,endereco.size),b.mecanismo(),alvo);
     borrow url:slice<byte>=alvo.as_slice();
-    if(o.janela){return navegar(o,b,url,slice_of(estilo.data,0,estilo_bytes));}
+    if(o.janela){return navegar(o,b,conta,url,slice_of(estilo.data,0,estilo_bytes));}
     val area:raster::Area=interface::conteudo(o.largura,o.altura);
     val m:int=interface::MARGEM;
     own guia:aba::Aba=new aba::Aba();
@@ -755,8 +756,11 @@ safe fn main():int{
     // --avancar: o mesmo relógio da janela, em passos de 16 ms, sem esperar de verdade.
     let falta:int=o.avancar;
     while(codigo==aba::OK && falta>0){val passo:int=raster::menor(16,falta);codigo=guia.animar(passo);falta-=passo;}
-    // Script da página: atende a rede antes de desenhar (uma resposta pode pedir outra).
+    // Script da página: começa com o storage do site e atende a rede antes de
+    // desenhar (uma resposta pode pedir outra).
+    if(codigo==aba::OK){guia.iniciar_script(conta);}
     for(let rodada:int=0;rodada<8 && codigo==aba::OK;rodada++){if(!atender_pedidos(b,guia)){break;}}
+    if(codigo==aba::OK){guia.guardar_storage(conta);}
     own tela:raster::Tela=try_new raster::Tela(o.largura,o.altura);
     val com_tela:bool=o.saida!=0 && tela!=null && tela.is_open();
     if(o.saida!=0 && !com_tela){print("assisbrowser: memória insuficiente para a janela");return 4;}

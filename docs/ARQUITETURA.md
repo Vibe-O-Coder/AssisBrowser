@@ -249,7 +249,15 @@ desenvolvimento, `--script-compilado <arquivo.asv3>` roda um bytecode pronto
 página da rede para a **mesma origem** sai, pelo mesmo processo de rede das
 páginas (sem seguir redirecionamento; o status volta para o script). Outra
 origem, POST ou página local recebem -1 sem nada sair da máquina; falha de
-rede vira -2. Falta o `storage` (no perfil).
+rede vira -2.
+
+`storage` (0.8.4): o script de uma página da rede começa com o storage da
+origem guardado no perfil (`Perfil.ler_site`), e o que ele grava ou tira vai
+para o perfil depois de cada evento (`Perfil.gravar_site`, cota de 5 MiB por
+site; um valor que estoura fica de fora). Por isso o script só começa depois
+que a página abre (`Aba.iniciar_script`), quando o endereço final é
+conhecido. `--privado` começa vazio e não grava nada; páginas locais não têm
+origem e não gravam.
 
 ## Cenas 3D da HTDL 0.7 (0.8.1)
 
