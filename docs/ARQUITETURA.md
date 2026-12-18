@@ -151,9 +151,8 @@ E. **Abas, histórico, favoritos e configurações.** Feito em 0.3.0: links entr
 F. **Rede com permissões** (entrega 1 feita em 0.8.0, perfis em 0.8.3, veja
    "Rede" abaixo): HTTP(S) do AssisScript (`std/http`) num processo à parte,
    por trás de uma política por origem; perfis com decisões por site e
-   armazenamento particionado. Falta: ligar `net`/`storage` do AssisWeb na aba
-   com a barra de permissão (entrega 2, junto com os scripts na aba), HTML
-   convertido (entrega 3).
+   armazenamento particionado; páginas HTML convertidas em 0.8.6. Falta: a
+   barra de permissão e a auditoria (entrega 4).
 G. **SansSCript na tela** (molas em 0.4.0, mundos físicos em 0.5.0): a página pode ter um
    `pagina.sscr` ao lado. O FluxStyle recebe do navegador `self.hovered`,
    `self.focused`, `self.pressed` e `env.reducedMotion` por nó
@@ -382,8 +381,8 @@ Proposta e decisões: [AssisBrowser: rede, permissões e perfis](https://claude.
   confere a chave sem sair cedo e aplica a política de novo.
 - **Política** (`motor/politica.assis`): só https; http só para localhost,
   127.0.0.1 e [::1]; sem credenciais na URL; até 5 redirecionamentos,
-  cada um normalizado de novo. Tipo `text/htdl` (ou `.htdl` com tipo genérico);
-  HTML é recusado até o conversor chegar.
+  cada um normalizado de novo. Tipo `text/htdl` (ou `.htdl` com tipo genérico)
+  ou `text/html` (convertida, veja abaixo).
 - **Recursos**: a folha vizinha (`p.htdl` -> `p.fs`) é pedida só se continuar
   na mesma origem depois dos saltos. O HTDL só aceita `src` relativo ou
   `https://`; os de outra origem são contados e nunca pedidos.
@@ -403,5 +402,15 @@ Proposta e decisões: [AssisBrowser: rede, permissões e perfis](https://claude.
   resposta da barra de permissão. `--privado` guarda tudo na memória.
   Testes: `tests/teste-perfil.assis`, `tests/test-perfil.py`,
   `tests/test-perfil-windows.py`.
-- **Falta**: macOS (processo e conexão local), `net`/`storage` do AssisWeb
-  ligados na aba com a barra de permissão, HTML convertido.
+- **HTML pela rede** (`motor/conversao.assis`, 0.8.6): `politica::folhas_html`
+  acha os `<link rel=stylesheet>`; até 4 da mesma origem são buscados pela
+  mesma rede (1 MB no total). `htmlstatic::Page` converte (links com `/`
+  ficam absolutos na origem https). `conversao::Pagina.ajustar` lê a forma
+  que o htmlstatic escreve e adapta ao perfil do motor: `image` vira
+  parágrafo "Imagem: alt" (ou some), e depois de 240 elementos no corpo o
+  resto é cortado com um aviso (o motor e o FluxStyle diagramam até 256
+  caixas). O AssisWeb que o conversor gera do JavaScript é ignorado. A aba
+  guarda `convertida` (selo `html`, linha do `--texto`). Proposta:
+  https://claude.ai/artifact/YNmrGejBQLAJPCdjJnCPDy.
+- **Falta**: macOS (processo e conexão local), a barra de permissão, imagens,
+  subir o limite de 256 caixas, rodar o JavaScript convertido.

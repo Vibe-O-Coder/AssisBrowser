@@ -1,0 +1,147 @@
+namespace conversao;
+// Páginas HTML que chegam pela rede: o conversor do AssisScript
+// (htmlstatic::Page: HTML -> HTDL 0.3, CSS -> FluxStyle 0.3) e um ajuste do
+// resultado ao que o motor desta versão mostra.
+//
+// - Imagens: o motor ainda não desenha imagens (e imagens remotas estão fora
+//   da fase de rede). Cada imagem vira um parágrafo "Imagem: <alt>"; sem alt,
+//   some.
+// - Tamanho: o motor e o FluxStyle diagramam até 256 caixas. Depois de
+//   LIMITE_BLOCOS elementos no corpo, o resto é cortado e o fim do corpo diz
+//   quantos ficaram de fora.
+// - JavaScript: o conversor gera AssisWeb, mas esta versão não roda script de
+//   página convertida (veja docs/ARQUITETURA.md, "HTML pela rede").
+//
+// O ajuste lê só a forma que o htmlstatic escreve: <div ...>, </div> e texto,
+// com valores de atributo entre aspas ou sem espaço.
+import "std/binary.assis";
+import "std/str.assis";
+import "std/htmlstatic.assis";
+
+public const OK:int=0;
+public const FALHOU:int=1;      // o conversor recusou (grande demais, sem memória)
+
+/// Elementos do corpo mantidos antes de cortar (margem para as caixas que o
+/// motor cria sozinho: documento, corpo e o aviso).
+public const LIMITE_BLOCOS:int=240;
+/// Saída máxima do conversor (HTDL).
+public const LIMITE_HTDL:int=4194304;
+
+/// Resultado de uma conversão.
+public final class Pagina{
+    private own htdl_:binary::Buffer;
+    private own fs_:binary::Buffer;
+    private let cortados_:int;
+    private let imagens_:int;
+    fn init(borrow mut self):void{self.htdl_=new binary::Buffer();self.fs_=new binary::Buffer();}
+    fn htdl(borrow self):borrow(self) slice<byte>{return self.htdl_.as_slice();}
+    fn folha(borrow self):borrow(self) slice<byte>{return self.fs_.as_slice();}
+    /// Elementos do corpo que não couberam no motor.
+    fn cortados(borrow self):int{return self.cortados_;}
+    /// Imagens trocadas pelo texto alternativo (ou tiradas).
+    fn imagens(borrow self):int{return self.imagens_;}
+
+    /// Converte `html` (com as folhas `css` já buscadas). `origem` é a origem
+    /// https da página (links que começam com "/"), ou vazia.
+    fn converter(borrow mut self,borrow html:slice<byte>,borrow css:slice<byte>,borrow origem:slice<byte>):int{
+        self.htdl_.clear();self.fs_.clear();self.cortados_=0;self.imagens_=0;
+        own p:htmlstatic::Page=try_new htmlstatic::Page(html,css,origem,utf8(""),LIMITE_HTDL);
+        if(p==null || p.status()!=0){return FALHOU;}
+        self.ajustar(p.content());
+        self.fs_.append(p.style());
+        return OK;
+    }
+
+    /// Ajusta um HTDL escrito pelo htmlstatic ao motor (imagens e tamanho).
+    fn ajustar(borrow mut self,borrow fonte:slice<byte>):void{
+        self.htdl_.clear();self.cortados_=0;self.imagens_=0;
+        // Pilha de tipos abertos: 0 comum, 1 corpo, 2 pulado.
+        own pilha:binary::Buffer=new binary::Buffer();
+        let no_corpo:int=0;let blocos:int=0;let pulando:int=0;
+        let i:int=0;
+        while(i<len(fonte)){
+            if(fonte[i]==byte('<') && i+1<len(fonte) && fonte[i+1]==byte('/')){
+                // </div>
+                let fim:int=i;while(fim<len(fonte) && fonte[fim]!=byte('>')){fim++;}
+                if(fim<len(fonte)){fim++;}
+                let tipo:byte=byte(0);
+                if(pilha.size()>0){tipo=pilha.pop();}
+                if(tipo==byte(2)){pulando--;}
+                else{
+                    if(tipo==byte(1)){
+                        no_corpo=0;
+                        if(self.cortados_>0){
+                            self.htdl_.append(utf8("<div type=paragraph>Página cortada: "));
+                            self.htdl_.append_int(self.cortados_);
+                            self.htdl_.append(utf8(" partes não cabem nesta versão do navegador.</div>"));
+                        }
+                    }
+                    self.htdl_.append(slice_of(fonte,i,fim-i));
+                }
+                i=fim;continue;
+            }
+            if(fonte[i]==byte('<')){
+                val fim:int=fim_da_tag(fonte,i);
+                val tag:slice<byte>=slice_of(fonte,i,fim-i);
+                if(pulando>0){pilha.push(byte(2));pulando++;i=fim;continue;}
+                val tipo:slice<byte>=valor(tag,utf8("type"));
+                if(no_corpo>0){
+                    if(blocos>=LIMITE_BLOCOS){self.cortados_++;pilha.push(byte(2));pulando++;i=fim;continue;}
+                    blocos++;
+                }
+                if(str::equals(tipo,utf8("image"))){
+                    self.imagens_++;
+                    val alt:slice<byte>=valor(tag,utf8("alt"));
+                    if(len(alt)==0){pilha.push(byte(2));pulando++;i=fim;continue;}
+                    self.htdl_.append(utf8("<div type=paragraph>Imagem: "));self.htdl_.append(alt);
+                    // O </div> da imagem fecha o parágrafo.
+                    pilha.push(byte(0));
+                    // A imagem do htmlstatic não tem filhos: o conteúdo até o
+                    // fechamento é vazio.
+                    i=fim;continue;
+                }
+                if(str::equals(tipo,utf8("body"))){pilha.push(byte(1));no_corpo=1;}else{pilha.push(byte(0));}
+                self.htdl_.append(tag);
+                i=fim;continue;
+            }
+            // Texto até o próximo '<'.
+            let fim:int=i;while(fim<len(fonte) && fonte[fim]!=byte('<')){fim++;}
+            if(pulando==0){self.htdl_.append(slice_of(fonte,i,fim-i));}
+            i=fim;
+        }
+    }
+}
+
+/// Fim (exclusivo) da tag que começa em `i`, respeitando aspas.
+safe fn fim_da_tag(borrow t:slice<byte>,i:int):int{
+    let j:int=i+1;let aspas:bool=false;
+    while(j<len(t)){
+        if(t[j]==byte('"')){aspas=!aspas;}
+        else if(t[j]==byte('>') && !aspas){return j+1;}
+        j++;
+    }
+    return len(t);
+}
+
+/// Valor do atributo `nome` numa tag (sem aspas), ou vazio.
+safe fn valor(borrow tag:slice<byte>,borrow nome:slice<byte>):borrow(tag) slice<byte>{
+    let j:int=0;let aspas:bool=false;
+    while(j<len(tag)){
+        if(tag[j]==byte('"')){aspas=!aspas;j++;continue;}
+        if(!aspas && (tag[j]==byte(' ') || tag[j]==byte('\t') || tag[j]==byte(10)) && j+1+len(nome)<len(tag)){
+            let igual:bool=true;
+            for(let k:int=0;k<len(nome);k++){if(tag[j+1+k]!=nome[k]){igual=false;break;}}
+            if(igual && tag[j+1+len(nome)]==byte('=')){
+                let a:int=j+2+len(nome);
+                if(a<len(tag) && tag[a]==byte('"')){
+                    let b:int=a+1;while(b<len(tag) && tag[b]!=byte('"')){b++;}
+                    return slice_of(tag,a+1,b-a-1);
+                }
+                let b:int=a;while(b<len(tag) && tag[b]!=byte(' ') && tag[b]!=byte('>')){b++;}
+                return slice_of(tag,a,b-a);
+            }
+        }
+        j++;
+    }
+    return slice_of(tag,0,0);
+}

@@ -28,6 +28,8 @@ class Servidor(http.server.BaseHTTPRequestHandler):
         PEDIDOS.append((self.path, {k.lower(): v for k, v in self.headers.items()}))
         if self.path == '/p.htdl':
             dados, status, tipo = PAGINA.encode('utf-8'), 200, 'text/htdl'
+        elif self.path == '/h.html':
+            dados, status, tipo = '<html><head><title>H</title></head><body><h1>Convertida no Windows</h1><img src="x.png" alt="foto"></body></html>'.encode('utf-8'), 200, 'text/html'
         elif self.path == '/vai':
             dados, status, tipo = b'', 302, None
         else:
@@ -60,10 +62,14 @@ def main():
     assert 'HTTP local · recursos de outra origem bloqueados: 1' in r.stdout
     assert [c for c, _ in PEDIDOS] == ['/vai', '/p.htdl', '/p.fs'], PEDIDOS
     for _, cab in PEDIDOS:
-        assert cab.get('user-agent') == 'AssisBrowser/0.8.3', cab
+        assert cab.get('user-agent') == 'AssisBrowser/0.8.6', cab
         assert cab.get('sec-gpc') == '1', cab
         for proibido in ('cookie', 'referer', 'accept-language'):
             assert proibido not in cab, (proibido, cab)
+    r = rodar(exe, base + '/h.html', '--texto')
+    assert r.returncode == 0, r.returncode
+    assert 'Convertida no Windows' in r.stdout and 'Imagem: foto' in r.stdout, r.stdout
+    assert 'convertida de HTML' in r.stdout, r.stdout
     r = rodar(exe, base + '/nada.htdl', '--texto')
     assert r.returncode == 3 and 'status HTTP 404' in r.stdout, r.stdout
     # O processo de rede termina quando o navegador fecha (fim do cano).

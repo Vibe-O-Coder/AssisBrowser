@@ -7,8 +7,12 @@ namespace rede;
 // cada abertura. Cada salto de redirecionamento passa de novo pela política.
 // A folha FluxStyle vizinha (p.htdl -> p.fs) é da mesma origem por
 // construção; recursos de outra origem nunca são pedidos e só são contados.
+// Páginas HTML passam pelo conversor (motor/conversao.assis) com até 4 folhas
+// CSS da mesma origem; o JavaScript delas não roda.
 import "motor/politica.assis";
 import "motor/aba.assis";
+import "motor/conversao.assis";
+import "std/htmlstatic.assis";
 import "rede/protocolo.assis";
 import "plataforma/local.assis";
 import "plataforma/processo.assis";
@@ -22,13 +26,15 @@ public const CERTIFICADO:int=61;      // TLS recusado
 public const PRAZO:int=62;
 public const STATUS:int=63;           // o servidor respondeu com erro (detalhe = status)
 public const TIPO:int=64;             // não é HTDL
-public const HTML:int=65;             // HTML: chega com o conversor
+public const HTML:int=65;             // HTML que o conversor não conseguiu converter
 public const REDIRECIONAMENTOS:int=66;
 public const ENDERECO:int=67;         // esquema recusado ou endereço inválido
 public const CONEXAO:int=68;          // DNS, conexão recusada, sem internet
 public const GRANDE:int=69;
 
 const PRAZO_ABRIR_MS:int=5000;
+/// Folhas CSS de uma página HTML, somadas (o limite do conversor é 1 MiB).
+const LIMITE_CSS:int=1000000;
 const PRAZO_PEDIDO_MS:int=25000;
 
 /// Chave nova de 64 dígitos hex, do gerador seguro do sistema.
@@ -147,7 +153,7 @@ public final class Rede{
             return guia.falhar(mostrado.as_slice(),r,self.status_http);
         }
         if(!politica::tipo_htdl(pagina.tipo(),final.as_slice())){
-            if(politica::tipo_html(pagina.tipo())){return guia.falhar(final.as_slice(),HTML,0);}
+            if(politica::tipo_html(pagina.tipo())){return self.abrir_html(guia,final.as_slice(),pagina.corpo(),largura,altura,rolagem,escala);}
             return guia.falhar(final.as_slice(),TIPO,0);
         }
         // Folha vizinha da mesma origem; sem ela, só a folha padrão.
@@ -162,6 +168,34 @@ public final class Rede{
         self.ultimos_bloqueados=politica::bloqueados(pagina.corpo(),final.as_slice());
         val a:int=guia.abrir_fonte(final.as_slice(),pagina.corpo(),regras.as_slice(),largura,altura,rolagem,escala);
         guia.marcar_bloqueados(self.ultimos_bloqueados);
+        return a;
+    }
+
+    /// Página HTML: folhas CSS da mesma origem, conversão para HTDL e
+    /// FluxStyle (motor/conversao.assis) e o selo "convertida".
+    private fn abrir_html(borrow mut self,borrow mut guia:aba::Aba,borrow final:slice<byte>,borrow html:slice<byte>,largura:int,altura:int,rolagem:int,escala:int):int{
+        if(len(html)>htmlstatic::page_input_limit()){return guia.falhar(final,GRANDE,0);}
+        own lista:binary::Buffer=new binary::Buffer();
+        let fora:int=politica::folhas_html(html,final,lista);
+        own css:binary::Buffer=new binary::Buffer();
+        let inicio:int=0;
+        while(inicio<lista.size()){
+            let fim:int=inicio;while(fim<lista.size() && lista.get(fim)!=byte(10)){fim++;}
+            own folha:protocolo::Resposta=new protocolo::Resposta();own folha_final:binary::Buffer=new binary::Buffer();
+            if(self.buscar(lista.range(inicio,fim-inicio),folha_final,folha)==aba::OK && politica::mesma_origem(folha_final.as_slice(),final) &&
+               css.size()+len(folha.corpo())+1<=LIMITE_CSS){
+                css.append(folha.corpo());css.push(byte(10));
+            }
+            inicio=fim+1;
+        }
+        own origem:binary::Buffer=new binary::Buffer();
+        if(str::starts_with(final,utf8("https://"))){politica::origem(final,origem);}
+        own convertida:conversao::Pagina=new conversao::Pagina();
+        if(convertida.converter(html,css.as_slice(),origem.as_slice())!=conversao::OK){return guia.falhar(final,HTML,0);}
+        self.ultimos_bloqueados=politica::bloqueados(html,final)+fora;
+        val a:int=guia.abrir_fonte(final,convertida.htdl(),convertida.folha(),largura,altura,rolagem,escala);
+        guia.marcar_bloqueados(self.ultimos_bloqueados);
+        guia.marcar_convertida(convertida.cortados());
         return a;
     }
 }

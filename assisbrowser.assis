@@ -46,7 +46,7 @@ value struct Opcoes{
 }
 
 safe fn ajuda():void{
-    print("AssisBrowser 0.8.5");
+    print("AssisBrowser 0.8.6");
     print("");
     print("Uso: assisbrowser <arquivo.htdl | https://... | busca> [opções]");
     print("");
@@ -89,6 +89,7 @@ safe fn ajuda():void{
     print("Rede: páginas HTDL por HTTPS (http:// vira https://; HTTP puro só para este computador).");
     print("Cada pedido leva só GET, User-Agent fixo, Accept e Sec-GPC: 1; nada de cookie, Referer ou idioma.");
     print("Recursos de outra origem não são buscados; o selo mostra quantos foram bloqueados.");
+    print("Páginas HTML são convertidas para HTDL e FluxStyle (selo \"html\"); o JavaScript delas não roda.");
     print("A rede roda no processo assisbrowser-rede, ao lado do navegador (Linux: precisa da libcurl).");
     print("Perfis: ~/.local/share/assisbrowser/perfis/<nome> (Windows: %APPDATA%\\AssisBrowser\\perfis),");
     print("só o dono lê; nada é criado até o navegador ter o que guardar. ASSISBROWSER_PERFIS troca a pasta.");
@@ -261,12 +262,12 @@ safe fn explicar(borrow guia:aba::Aba,borrow mut tela:raster::Tela,p:tema::Palet
     val c:int=guia.erro();
     val mecanismo:int=busca::de_rede(guia.endereco());
     if(c==aba::REDE_DESLIGADA && mecanismo!=0){
-        if(mecanismo==busca::GOOGLE){print("assisbrowser: o Google responde HTML, que esta versão ainda não converte. Nada foi enviado.");}
-        else{print("assisbrowser: o DuckDuckGo responde HTML, que esta versão ainda não converte. Nada foi enviado.");}
+        if(mecanismo==busca::GOOGLE){print("assisbrowser: a busca no Google ainda não está ligada à rede do navegador. Nada foi enviado.");}
+        else{print("assisbrowser: a busca no DuckDuckGo ainda não está ligada à rede do navegador. Nada foi enviado.");}
         print("Para buscar neste computador: --busca webassis --webassis <pasta>.");
         if(com_tela){
-            if(mecanismo==busca::GOOGLE){interface::erro(tela,p,utf8("Google ainda não abre"),utf8("Ele responde HTML, que esta versão ainda não converte. Nada foi enviado. Use --busca webassis."));}
-            else{interface::erro(tela,p,utf8("DuckDuckGo ainda não abre"),utf8("Ele responde HTML, que esta versão ainda não converte. Nada foi enviado. Use --busca webassis."));}
+            if(mecanismo==busca::GOOGLE){interface::erro(tela,p,utf8("Google ainda não abre"),utf8("A busca nele ainda não está ligada à rede do navegador. Nada foi enviado. Use --busca webassis."));}
+            else{interface::erro(tela,p,utf8("DuckDuckGo ainda não abre"),utf8("A busca nele ainda não está ligada à rede do navegador. Nada foi enviado. Use --busca webassis."));}
         }
     }else if(c==busca::SEM_PASTA){
         print("assisbrowser: para buscar na WebAssis, abra com --webassis <pasta> (a pasta indexada).");
@@ -299,8 +300,8 @@ safe fn explicar(borrow guia:aba::Aba,borrow mut tela:raster::Tela,p:tema::Palet
         print("assisbrowser: o site respondeu com erro, status HTTP",guia.erro_detalhe());
         if(com_tela){interface::erro(tela,p,utf8("O site respondeu com erro"),utf8("A página não existe ou o servidor recusou o pedido. Veja o status no terminal."));}
     }else if(c==rede::HTML){
-        print("assisbrowser: a página é HTML. Esta versão abre só HTDL pela rede; o conversor de HTML chega na próxima entrega.");
-        if(com_tela){interface::erro(tela,p,utf8("Página HTML"),utf8("Esta versão abre só páginas HTDL pela rede. O conversor de HTML vem a seguir."));}
+        print("assisbrowser: a página é HTML e o conversor não conseguiu convertê-la (grande ou complexa demais).");
+        if(com_tela){interface::erro(tela,p,utf8("Página HTML não convertida"),utf8("O conversor de HTML não deu conta desta página. Nada foi gravado no disco."));}
     }else if(c==rede::TIPO){
         print("assisbrowser: o site respondeu algo que não é página HTDL (nada foi baixado para o disco).");
         if(com_tela){interface::erro(tela,p,utf8("Não é uma página"),utf8("O endereço não é um documento HTDL. Downloads ainda não existem."));}
@@ -444,7 +445,7 @@ safe fn desenhar(borrow guia:aba::Aba,borrow mut tela:raster::Tela,t:int,borrow 
     if(codigo==aba::OK){
         tela.limpar(tema::paleta(pintor::tema_da_pagina(guia.quadro(),t)).pagina);
         interface::desenhar_barra(tela,p,guia.titulo(),barra,aba::local(url),false,editando,voltar,avancar);
-        if(politica::remoto(guia.endereco())){interface::selo_rede(tela,p,!str::starts_with(guia.endereco(),utf8("http:")),guia.recursos_bloqueados());}
+        if(politica::remoto(guia.endereco())){interface::selo_rede(tela,p,!str::starts_with(guia.endereco(),utf8("http:")),guia.recursos_bloqueados(),guia.convertida_de_html());}
         tela.usar_vetorial(guia.vetorial_ligado());
         pintor::pintar(guia.quadro(),guia.valores(),guia.em_foco(),t,tela,area.x+m,area.y+m,area);
         selecao::pintar(guia.quadro(),guia.selecao_de(),guia.selecao_ate(),t,tela,area.x+m,area.y+m,area,guia.metrica());
@@ -808,6 +809,10 @@ safe fn main():int{
                 sobre.append(utf8("-- "));sobre.append(guia.endereco());
                 if(str::starts_with(guia.endereco(),utf8("https:"))){sobre.append(utf8(" · HTTPS"));}else{sobre.append(utf8(" · HTTP local"));}
                 sobre.append(utf8(" · recursos de outra origem bloqueados: "));sobre.append_int(guia.recursos_bloqueados());
+                if(guia.convertida_de_html()){
+                    sobre.append(utf8(" · convertida de HTML (scripts não rodam)"));
+                    if(guia.partes_cortadas()>0){sobre.append(utf8(" · partes cortadas: "));sobre.append_int(guia.partes_cortadas());}
+                }
                 print(sobre.as_slice());
             }
         }
@@ -816,7 +821,7 @@ safe fn main():int{
         if(com_tela){
             tela.limpar(tema::paleta(pintor::tema_da_pagina(guia.quadro(),o.tema)).pagina);
             interface::desenhar(tela,p,guia.titulo(),url,aba::local(url),false);
-            if(politica::remoto(guia.endereco())){interface::selo_rede(tela,p,!str::starts_with(guia.endereco(),utf8("http:")),guia.recursos_bloqueados());}
+            if(politica::remoto(guia.endereco())){interface::selo_rede(tela,p,!str::starts_with(guia.endereco(),utf8("http:")),guia.recursos_bloqueados(),guia.convertida_de_html());}
             tela.usar_vetorial(guia.vetorial_ligado());
             pintor::pintar(guia.quadro(),guia.valores(),guia.em_foco(),o.tema,tela,area.x+m,area.y+m,area);
             tela.usar_vetorial(false);
