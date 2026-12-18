@@ -4,6 +4,7 @@ import "std/pageedit.assis";
 import "raster.assis";
 import "tema.assis";
 import "vetorial.assis";
+import "cena3d.assis";
 import "std/math.assis";
 
 // Pinta o quadro (pageframe::Frame) já diagramado numa raster::Tela.
@@ -130,6 +131,8 @@ safe fn caixa(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:
         if(b.kind==pageframe::GROUP){tela.contorno(caixa,recorte,tema::padrao(t,tema::BORDA),1);comandos++;}
         if(b.kind==pageframe::DIALOG){tela.contorno(caixa,recorte,tema::padrao(t,tema::BORDA_FORTE),2);comandos++;}
         if(b.kind==pageframe::VIDEO || b.kind==pageframe::AUDIO){comandos+=midia(frame,i,b,tela,caixa,recorte,tinta);}
+        // HTDL 0.7: a scene é desenhada pelo compositor 3D, sobre o fundo da caixa.
+        if(b.kind==pageframe::SCENE){val r:cena3d::Resultado=cena3d::desenhar(frame,i,tela,caixa,recorte,0);comandos+=r.triangulos;}
         if(b.kind==pageframe::PROGRESS || b.kind==pageframe::METER){comandos+=medidor(frame,i,b,t,tela,dx,dy,recorte);}
         if(b.kind==21){comandos+=controle(frame,i,b,t,tela,dx,dy,recorte);}
         if(pageframe::editable(b.kind)){comandos+=campo(frame,campos,foco,t,i,b,tela,dx,dy,recorte,tinta);}

@@ -9,7 +9,7 @@ muita personalização e segurança.
 > **Estado: 0.2.0.** Abre um documento HTDL local, aplica a folha FluxStyle e
 > desenha a página dentro da moldura do navegador, numa janela nativa (Linux
 > X11 e Windows, escritas em AssisScript puro sobre a ABI C do sistema) ou em
-> PNG, PPM e texto. Scripts de página em AssisWeb desde a 0.8.5.
+> PNG, PPM e texto. Scripts de página em AssisWeb desde a 0.8.5 e cenas 3D desde a 0.9.0.
 > O plano está em [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
 
 ![Página inicial no AssisBrowser](docs/imagens/inicio.png)
@@ -94,14 +94,14 @@ libcurl no Linux, o WinHTTP no Windows. Sem ele, só a rede falha.
 - Só HTTPS, com os certificados do sistema. `http://` vira `https://`; HTTP
   puro só para este computador (`localhost`, `127.0.0.1`, `[::1]`). Outros
   esquemas são recusados sem conexão.
-- Cada pedido leva GET, `User-Agent: AssisBrowser/0.8.6` (igual para todos),
+- Cada pedido leva GET, `User-Agent: AssisBrowser/0.9.1` (igual para todos),
   `Accept` de HTDL e `Sec-GPC: 1`. Nada de cookie, `Referer`, idioma, cache ou
   proxy implícito.
 - Até 5 redirecionamentos, cada um conferido de novo; a barra mostra o
   endereço final.
 - A folha `.fs` vizinha vem da mesma origem. Recursos de outra origem nunca
   são pedidos; o selo da barra mostra `https` e quantos foram bloqueados.
-- Páginas HTML são convertidas para HTDL e FluxStyle (0.8.6, veja abaixo).
+- Páginas HTML são convertidas para HTDL e FluxStyle (0.9.1, veja abaixo).
   Não há downloads.
 
 ### Perfis (0.8.3)
@@ -121,7 +121,15 @@ assisbrowser --limpar-site exemplo.org       # apaga decisões e dados do site
 
 `ASSISBROWSER_PERFIS` troca a pasta base (testes, instalação portátil).
 
-### Páginas HTML (0.8.6)
+### Cenas 3D (0.9.0)
+
+A `scene` da HTDL 0.7 aparece em 3D: formas prontas (`model shape="box"`,
+`sphere`, `plane`, `cylinder`, `cone`), posicionadas, giradas e escaladas pelo
+FluxStyle 0.5 e animadas por molas do SansSCript 0.4, num compositor por
+software próprio. Veja `exemplos/cena-3d.htdl` e a seção "Cenas 3D" de
+[docs/ARQUITETURA.md](docs/ARQUITETURA.md).
+
+### Páginas HTML (0.9.1)
 
 Uma resposta `text/html` passa pelo conversor do AssisScript
 (`htmlstatic::Page`): HTML vira HTDL 0.3 e CSS vira FluxStyle 0.3. Entram o

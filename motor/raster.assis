@@ -89,6 +89,10 @@ public final class Tela{
     }
     /// Mistura `cor` no pixel com cobertura extra `cobertura` (0..255).
     private fn misturar(borrow mut self,x:int,y:int,cor:int,cobertura:int):void{misturar_em(self.pixels,self.largura_px,x,y,cor,cobertura);}
+    /// Mistura `cor` (com o alfa dela) num pixel; fora da tela não faz nada. Usado pelo compositor 3D.
+    fn ponto(borrow mut self,x:int,y:int,cor:int):void{
+        if(x<0 || y<0 || x>=self.largura_px || y>=self.altura_px){return;}self.misturar(x,y,cor,255);
+    }
     /// Pinta um retângulo, limitado a `recorte` e à tela.
     fn retangulo(borrow mut self,area:Area,recorte:Area,cor:int):void{
         val r:Area=cortar(cortar(area,recorte),self.inteira());

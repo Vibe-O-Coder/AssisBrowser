@@ -8,11 +8,13 @@
       <div type="scene" a11y-label="Vitrine 3D do tênis" width="800" height="450" controls="true">
         <div type="camera" kind="perspective" id="frente"></div>
         <div type="light" kind="ambient"></div>
-        <div type="model" shape="cylinder" alt="Pedestal branco">
-          <div type="model" shape="box" alt="Caixa" ></div>
+        <div type="light" kind="directional" id="sol"></div>
+        <div type="model" shape="plane" id="chao" alt=""></div>
+        <div type="model" shape="cylinder" id="pedestal" alt="Pedestal branco">
+          <div type="model" shape="box" id="caixa" alt="Caixa"></div>
         </div>
         <div type="model">
-          <div type="model" shape="sphere" alt=""></div>
+          <div type="model" shape="sphere" id="bola" alt=""></div>
         </div>
         <div type="paragraph">Seu navegador não mostra 3D: veja a foto do tênis abaixo.</div>
       </div>

@@ -152,7 +152,7 @@ F. **Rede com permissões** (entrega 1 feita em 0.8.0, perfis em 0.8.3, veja
    "Rede" abaixo): HTTP(S) do AssisScript (`std/http`) num processo à parte,
    por trás de uma política por origem; perfis com decisões por site e
    armazenamento particionado; páginas HTML convertidas e auditoria
-   (`docs/AMEACAS-REDE.md`) em 0.8.6. Falta: a barra de permissão.
+   (`docs/AMEACAS-REDE.md`) em 0.9.1. Falta: a barra de permissão.
 G. **SansSCript na tela** (molas em 0.4.0, mundos físicos em 0.5.0): a página pode ter um
    `pagina.sscr` ao lado. O FluxStyle recebe do navegador `self.hovered`,
    `self.focused`, `self.pressed` e `env.reducedMotion` por nó
@@ -280,15 +280,38 @@ que a página abre (`Aba.iniciar_script`), quando o endereço final é
 conhecido. `--privado` começa vazio e não grava nada; páginas locais não têm
 origem e não gravam.
 
-## Cenas 3D da HTDL 0.7 (0.8.1)
+## Cenas 3D (0.9.0)
 
-`scene` (tipo 70) já é aceita, mas o compositor 3D ainda não existe (é da
-frente "Levar FluxStyle e SansSCript ao 3D em tempo real"). Até lá o
-`pageframe` trata a `scene` como um bloco comum e esconde `model`, `camera` e
-`light` (71..73) com toda a subárvore, inclusive componentes com base
-`model`. O que sobra é o conteúdo alternativo, como a spec pede quando o
-aparelho não desenha 3D. Na árvore acessível a cena é um grupo com o nome do
-`a11y-label`. Exemplo em `exemplos/cena-3d.htdl`.
+A `scene` da HTDL 0.7 é desenhada por um compositor 3D próprio, por software,
+em `motor/cena3d.assis` (etapa 2 do plano "FluxStyle e SansSCript 1.0: 3D em
+tempo real"). Tudo é inteiro e igual em toda máquina, então a CI confere pixels.
+
+- **Layout:** a `scene` vira uma caixa de `width` x `height` (padrão 300x150,
+  limitada à largura disponível; `layout.width`/`height` do FS mandam). Fundo
+  padrão `#e9eef2`, ou o `paint.background` da folha. Os filhos dela não viram
+  caixa: `model`, `camera` e `light` vão para a lista de itens de cena do
+  `pageframe` (`scene_item_count`, `scene_item_at`), e o conteúdo alternativo
+  some enquanto a cena é desenhada.
+- **Itens:** cada um guarda pai, papel, forma, cor (`paint.background`, padrão
+  `#7c9cbf`) e as nove propriedades do FS 0.5 (`target.x/y/z`,
+  `rotateX/Y/Z`, `scaleX/Y/Z`; `target.scale` multiplica as três). No
+  `compose`, as molas do SSC 0.4 (canais 6..14) substituem os destinos, como no 2D.
+- **Desenho:** matrizes do `fluxspace` (FS 0.5), compostas de pai para filho.
+  Formas prontas de tamanho 1 (`box`, `sphere`, `plane`, `cylinder`, `cone`).
+  Sombreamento por face com luz ambiente, direcional (o eixo +z da luz aponta
+  para ela) e pontual/spot (pela posição); sem `light`, ambiente 0.35 e uma
+  direcional de cima, da esquerda e da frente. A primeira `camera` é a ativa
+  (posição e giro dela; sem escala); sem câmera, fica em z = 4 olhando para −z,
+  campo de visão de 50 graus. Z-buffer por pixel, cobertura com subpixel de 1/16.
+- **Limites:** 256 itens por página, 65536 triângulos por cena, 2048x2048 px por cena.
+  Triângulos que passam atrás da câmera ou muito para fora da tela ainda são
+  descartados inteiros (recorte pelo plano perto fica para depois).
+- **Falta:** `.glb` (etapa 3, com material, cor e campo de visão pelo FS 0.6),
+  `controls` (girar a câmera com mouse e teclado), clique e hover em `model`,
+  mundos 3D do SSC 0.5, os `model` na árvore acessível e voltar ao conteúdo
+  alternativo quando o 3D estiver desligado.
+
+Exemplo em `exemplos/cena-3d.htdl` (com `cena-3d.fs`).
 
 ## AT-SPI no Linux (0.7.5)
 
@@ -402,7 +425,7 @@ Proposta e decisões: [AssisBrowser: rede, permissões e perfis](https://claude.
   resposta da barra de permissão. `--privado` guarda tudo na memória.
   Testes: `tests/teste-perfil.assis`, `tests/test-perfil.py`,
   `tests/test-perfil-windows.py`.
-- **HTML pela rede** (`motor/conversao.assis`, 0.8.6): `politica::folhas_html`
+- **HTML pela rede** (`motor/conversao.assis`, 0.9.1): `politica::folhas_html`
   acha os `<link rel=stylesheet>`; até 4 da mesma origem são buscados pela
   mesma rede (1 MB no total). `htmlstatic::Page` converte (links com `/`
   ficam absolutos na origem https). `conversao::Pagina.ajustar` lê a forma
