@@ -58,7 +58,7 @@ public pure fn papel(kind:int,controle:int):int{
     if(kind==pageframe::TEXTAREA){return AREA_TEXTO;}if(kind==pageframe::VIDEO){return VIDEO;}
     if(kind==pageframe::AUDIO){return AUDIO;}if(kind==pageframe::DEFINITIONS){return DEFINICOES;}
     if(kind==pageframe::TERM){return TERMO;}if(kind==pageframe::DEFINITION){return DEFINICAO;}
-    if(kind==pageframe::DIALOG){return DIALOGO;}if(kind==pageframe::GROUP){return GRUPO;}
+    if(kind==pageframe::DIALOG){return DIALOGO;}if(kind==pageframe::GROUP || kind==pageframe::SCENE){return GRUPO;}
     if(kind==pageframe::LEGEND){return LEGENDA_GRUPO;}if(kind==pageframe::PROGRESS){return PROGRESSO;}
     if(kind==pageframe::METER){return MEDIDOR;}
     return NENHUM;

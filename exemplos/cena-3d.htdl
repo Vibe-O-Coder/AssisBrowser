@@ -1,0 +1,22 @@
+<div type="document" version="0.7" lang="pt-BR">
+  <div type="head">
+    <div type="title">Vitrine 3D</div>
+  </div>
+  <div type="body">
+    <div type="main">
+      <div type="heading" level="1">Tênis de corrida</div>
+      <div type="scene" a11y-label="Vitrine 3D do tênis" width="800" height="450" controls="true">
+        <div type="camera" kind="perspective" id="frente"></div>
+        <div type="light" kind="ambient"></div>
+        <div type="model" shape="cylinder" alt="Pedestal branco">
+          <div type="model" shape="box" alt="Caixa" ></div>
+        </div>
+        <div type="model">
+          <div type="model" shape="sphere" alt=""></div>
+        </div>
+        <div type="paragraph">Seu navegador não mostra 3D: veja a foto do tênis abaixo.</div>
+      </div>
+      <div type="paragraph">Depois da cena.</div>
+    </div>
+  </div>
+</div>
