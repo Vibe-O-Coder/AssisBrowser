@@ -151,8 +151,8 @@ E. **Abas, histórico, favoritos e configurações.** Feito em 0.3.0: links entr
 F. **Rede com permissões** (entrega 1 feita em 0.8.0, perfis em 0.8.3, veja
    "Rede" abaixo): HTTP(S) do AssisScript (`std/http`) num processo à parte,
    por trás de uma política por origem; perfis com decisões por site e
-   armazenamento particionado; páginas HTML convertidas em 0.8.6. Falta: a
-   barra de permissão e a auditoria (entrega 4).
+   armazenamento particionado; páginas HTML convertidas e auditoria
+   (`docs/AMEACAS-REDE.md`) em 0.8.6. Falta: a barra de permissão.
 G. **SansSCript na tela** (molas em 0.4.0, mundos físicos em 0.5.0): a página pode ter um
    `pagina.sscr` ao lado. O FluxStyle recebe do navegador `self.hovered`,
    `self.focused`, `self.pressed` e `env.reducedMotion` por nó

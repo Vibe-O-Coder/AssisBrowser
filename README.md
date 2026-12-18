@@ -131,6 +131,7 @@ as de outra origem contam como bloqueadas. Imagens viram o texto alternativo
 motor (cerca de 240 blocos) mostra o começo e avisa quantas partes ficaram de
 fora. O selo da barra mostra `html`, e `--texto` diz "convertida de HTML".
 Proposta: [páginas HTML pela rede](https://claude.ai/artifact/YNmrGejBQLAJPCdjJnCPDy).
+Ameaças, controles e riscos abertos da rede: [docs/AMEACAS-REDE.md](docs/AMEACAS-REDE.md).
 
 ### Scripts de página (0.8.5)
 

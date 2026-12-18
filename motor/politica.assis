@@ -48,6 +48,13 @@ public safe fn host(borrow endereco:slice<byte>):borrow(endereco) slice<byte>{
     return slice_of(endereco,p.host_start,p.host_end-p.host_start);
 }
 
+/// Um redirecionamento que começou em `inicio` pode ir para `destino`?
+/// Site de fora não leva a este computador: serviços em localhost não
+/// esperam pedidos vindos de páginas da internet.
+public safe fn salto_permitido(borrow inicio:slice<byte>,borrow destino:slice<byte>):bool{
+    return local_host(host(inicio)) || !local_host(host(destino));
+}
+
 /// Normaliza o endereço que vai ser buscado: esquema em minúsculas, http
 /// promovido a https fora do próprio computador. Devolve OK, ESQUEMA ou INVALIDO.
 public safe fn normalizar(borrow entrada:slice<byte>,borrow mut saida:binary::Buffer):int{

@@ -123,6 +123,7 @@ public final class Rede{
         self.status_http=0;
         own atual:binary::Buffer=new binary::Buffer();
         if(politica::normalizar(endereco,atual)!=politica::OK){return ENDERECO;}
+        own inicio:binary::Buffer=new binary::Buffer();inicio.append(atual.as_slice());
         for(let salto:int=0;salto<=politica::REDIRECIONAMENTOS;salto++){
             final.clear();final.append(atual.as_slice());
             val r:int=self.pedir(politica::sem_fragmento(atual.as_slice()),resposta);
@@ -133,6 +134,7 @@ public final class Rede{
                 own alvo:binary::Buffer=new binary::Buffer();
                 if(!politica::resolver(atual.as_slice(),resposta.local(),alvo)){return ENDERECO;}
                 if(politica::normalizar(alvo.as_slice(),atual)!=politica::OK){return ENDERECO;}
+                if(!politica::salto_permitido(inicio.as_slice(),atual.as_slice())){return ENDERECO;}
                 continue;
             }
             if(s!=200){self.status_http=s;return STATUS;}

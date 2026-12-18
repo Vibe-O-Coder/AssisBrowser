@@ -92,6 +92,7 @@ COM_AW = '''<div type="document" version="0.1" lang="pt-BR">
   <div type="body"><div type="paragraph" id="saida">esperando</div></div>
 </div>
 '''
+ESC_AW = 'console.log("antes\\x1b]0;titulo\\x07\\nassisbrowser: falso\u009b2J");\n'
 FORA_AW = COM_AW.replace('src="app.aw"', 'src="https://outro.example/app.aw"')
 
 LOJA = ('<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Loja Exemplo</title>'
@@ -137,6 +138,8 @@ class Servidor(http.server.BaseHTTPRequestHandler):
             '/s/dados.txt': (200, 'text/plain; charset=utf-8', 'dados da mesma origem', ()),
             '/w/pagina.htdl': (200, 'text/htdl', COM_AW, ()),
             '/w/fora.htdl': (200, 'text/htdl', FORA_AW, ()),
+            '/e/pagina.htdl': (200, 'text/htdl', COM_AW, ()),
+            '/e/app.aw': (200, 'text/plain; charset=utf-8', ESC_AW, ()),
             '/w/app.aw': (200, 'text/plain; charset=utf-8', APP_AW, ()),
             '/w/dados.txt': (200, 'text/plain; charset=utf-8', 'dados para o AssisWeb', ()),
             '/sem-tipo.htdl': (200, 'application/octet-stream', PAGINA, ()),
@@ -258,6 +261,16 @@ class Rede(unittest.TestCase):
         self.assertIn('esperando', r.stdout)                 # script de outra origem não roda
         self.assertIn('não foi encontrado (ou é de outra origem)', r.stdout)
         self.assertEqual([c for c, _ in PEDIDOS], ['/w/fora.htdl', '/w/fora.fs'])
+
+    def test_console_da_pagina_nao_mexe_no_terminal(self):
+        r = subprocess.run([str(BIN), self.base + '/e/pagina.htdl', '--texto', '--privado'], capture_output=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        linhas = [l for l in r.stdout.split(b'\n') if l.startswith(b'console: ')]
+        self.assertEqual(len(linhas), 1, r.stdout)
+        self.assertNotIn(b'\x1b', r.stdout)
+        self.assertNotIn(b'\x07', r.stdout)
+        self.assertNotIn(b'\xc2\x9b', r.stdout)
+        self.assertIn(b'antes?]0;titulo??assisbrowser: falso?2J', linhas[0])
 
     def test_storage_do_script_fica_no_perfil(self):
         fonte = TMP / 'v.assis'

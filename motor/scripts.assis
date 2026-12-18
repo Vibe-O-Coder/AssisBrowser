@@ -141,7 +141,16 @@ public final class Script{
             val e:int=self.lidos;
             val nivel:int=self.pagina.console_level(e);
             if(nivel==0){saida.append("log: ");}else if(nivel==1){saida.append("aviso: ");}else{saida.append("erro: ");}
-            for(let b:int=0;b<self.pagina.console_size(e);b++){saida.push(self.pagina.console_byte(e,b));}
+            // O texto vem da página: nada de controle chega ao terminal (ESC, BEL,
+            // quebra de linha, C1 como U+009B), para a página não mexer no
+            // terminal nem forjar linhas do navegador.
+            val n:int=self.pagina.console_size(e);
+            for(let b:int=0;b<n;b++){
+                val c:byte=self.pagina.console_byte(e,b);
+                if(c<byte(32) || c==byte(127)){saida.push(byte('?'));}
+                else if(c==byte(194) && b+1<n && self.pagina.console_byte(e,b+1)>=byte(128) && self.pagina.console_byte(e,b+1)<=byte(159)){saida.push(byte('?'));b++;}
+                else{saida.push(c);}
+            }
             saida.push(byte(10));self.lidos++;novas++;
         }
         return novas;

@@ -63,3 +63,12 @@ safe fn test_bloqueados():void{
     assert(politica::bloqueados(utf8("<div src=\"//cdn.b.org/x\"></div> <div src='data:x'></div> <div src=\"/ok.png\"></div>"),pagina)==2);
     assert(politica::bloqueados(utf8("<div type=\"link\" href=\"https://b.org/\">x</div>"),pagina)==0);
 }
+
+safe fn test_site_de_fora_nao_redireciona_para_este_computador():void{
+    assert(politica::salto_permitido(utf8("https://exemplo.org/a"),utf8("https://outro.org/b")));
+    assert(politica::salto_permitido(utf8("http://127.0.0.1:8000/a"),utf8("http://localhost:9/b")));
+    assert(politica::salto_permitido(utf8("http://localhost/a"),utf8("https://exemplo.org/")));
+    assert(!politica::salto_permitido(utf8("https://exemplo.org/a"),utf8("http://127.0.0.1:8000/admin")));
+    assert(!politica::salto_permitido(utf8("https://exemplo.org/a"),utf8("https://localhost/")));
+    assert(!politica::salto_permitido(utf8("https://exemplo.org/a"),utf8("http://[::1]:631/")));
+}
