@@ -4,6 +4,8 @@ import "std/str.assis";
 import "std/fs.assis";
 import "motor/aba.assis";
 import "plataforma/local.assis";
+import "motor/rede.assis";
+import "motor/politica.assis";
 
 // Busca pela barra de endereço. Texto que não parece endereço vira busca no
 // mecanismo escolhido:
@@ -11,8 +13,9 @@ import "plataforma/local.assis";
 //    (`webassis servir <pasta>`), sem nenhuma conexão para fora. O endereço
 //    da aba fica "webassis:<consulta>" e só existe na memória (histórico).
 //  - Google e DuckDuckGo: só quando escolhidos (--busca). Viram o endereço
-//    https de busca deles, que esta versão recusa sem enviar nada porque a
-//    rede está desligada. Não há troca silenciosa de mecanismo.
+//    https de busca deles. Eles respondem HTML, que só abre com o conversor
+//    (próxima entrega da rede), então esta versão ainda recusa sem enviar
+//    nada. Não há troca silenciosa de mecanismo.
 
 public const WEBASSIS:int=1;
 public const GOOGLE:int=2;
@@ -105,12 +108,21 @@ public final class Busca{
     private own pasta:binary::Buffer;
     private let qual:int;
     private let status_http:int;
+    // Páginas da rede (https): política + processo de rede.
+    private own paginas:rede::Rede;
     fn init(borrow mut self,borrow pasta:slice<byte>,mecanismo:int):void{
+        self.paginas=new rede::Rede();
         self.pasta=new binary::Buffer();self.pasta.append(pasta);
         while(self.pasta.size()>1 && (self.pasta.get(self.pasta.size()-1)=='/' || self.pasta.get(self.pasta.size()-1)==92)){self.pasta.truncate(self.pasta.size()-1);}
         self.qual=mecanismo;if(self.qual==0){self.qual=WEBASSIS;}
     }
     fn mecanismo(borrow self):int{return self.qual;}
+    /// Executável do processo de rede (testes); vazio = ao lado do navegador.
+    fn usar_processo_de_rede(borrow mut self,borrow caminho:slice<byte>):void{self.paginas.usar(caminho);}
+    fn abrir_da_rede(borrow mut self,borrow mut guia:aba::Aba,borrow endereco:slice<byte>,largura:int,altura:int,rolagem:int,escala:int):int{
+        return self.paginas.abrir(guia,endereco,largura,altura,rolagem,escala);
+    }
+    fn status_da_rede(borrow self):int{return self.paginas.status();}
     /// Status HTTP do último erro RECUSOU.
     fn status(borrow self):int{return self.status_http;}
 
@@ -186,8 +198,11 @@ public final class Busca{
     }
 }
 
-/// Abre `endereco` na aba: busca da WebAssis pelo serviço local, o resto como arquivo.
+/// Abre `endereco` na aba: busca da WebAssis pelo serviço local, https pela
+/// camada de rede, o resto como arquivo.
 public safe fn abrir(borrow mut b:Busca,borrow mut guia:aba::Aba,borrow endereco:slice<byte>,borrow estilo:slice<byte>,largura:int,altura:int,rolagem:int,escala:int):int{
     if(da_webassis(endereco)){return b.abrir(guia,endereco,largura,altura,rolagem,escala);}
+    // Busca no Google/DuckDuckGo responde HTML: recusada sem enviar (aba::REDE_DESLIGADA).
+    if(politica::remoto(endereco) && de_rede(endereco)==0){return b.abrir_da_rede(guia,endereco,largura,altura,rolagem,escala);}
     return guia.abrir(endereco,estilo,largura,altura,rolagem,escala);
 }

@@ -25,6 +25,8 @@ import "motor/acessibilidade.assis";
 import "motor/controle.assis";
 import "motor/navegacao.assis";
 import "motor/busca.assis";
+import "motor/rede.assis";
+import "motor/politica.assis";
 import "plataforma/janela.assis";
 import "plataforma/atspi.assis";
 import "std/time.assis";
@@ -34,13 +36,13 @@ value struct Opcoes{
     let valido:bool;let endereco:int;let estilo:int;let saida:int;let formato:int;
     let largura:int;let altura:int;let rolagem:int;let zoom:int;let texto:bool;let ajuda:bool;
     let janela:bool;let fechar_apos:int;let reduzir:bool;let avancar:int;let tema:int;
-    let busca:int;let webassis:int;let vetorial:bool;let arvore:bool;
+    let busca:int;let webassis:int;let processo_rede:int;let vetorial:bool;let arvore:bool;
 }
 
 safe fn ajuda():void{
-    print("AssisBrowser 0.7.5");
+    print("AssisBrowser 0.8.0");
     print("");
-    print("Uso: assisbrowser <arquivo.htdl | busca> [opções]");
+    print("Uso: assisbrowser <arquivo.htdl | https://... | busca> [opções]");
     print("");
     print("  --estilo <arquivo.fs>   folha FluxStyle (padrão: <arquivo>.fs ao lado, se existir)");
     print("  --png <saida.png>       desenha a janela do navegador num PNG");
@@ -72,7 +74,10 @@ safe fn ajuda():void{
     print("");
     print("Texto na barra (ou no lugar do arquivo) que não parece endereço vira busca; \"?\" no começo força busca.");
     print("");
-    print("Nesta versão só arquivos locais e a WebAssis local abrem; endereços de rede são recusados.");
+    print("Rede: páginas HTDL por HTTPS (http:// vira https://; HTTP puro só para este computador).");
+    print("Cada pedido leva só GET, User-Agent fixo, Accept e Sec-GPC: 1; nada de cookie, Referer ou idioma.");
+    print("Recursos de outra origem não são buscados; o selo mostra quantos foram bloqueados.");
+    print("A rede roda no processo assisbrowser-rede, ao lado do navegador (Linux: precisa da libcurl).");
 }
 
 safe fn igual(borrow a:cli::Argument,borrow b:slice<byte>):bool{return a.ok && str::equals(slice_of(a.data,0,a.size),b);}
@@ -87,11 +92,11 @@ safe fn ler_opcoes():Opcoes{
     let endereco:int=0;let estilo:int=0;let saida:int=0;let formato:int=0;
     let largura:int=1024;let altura:int=768;let rolagem:int=0;let zoom:int=100;let texto:bool=false;
     let em_janela:bool=false;let fechar_apos:int=0;let reduzir:bool=false;let com_movimento:bool=false;let avancar:int=0;let t:int=tema::CLARO;
-    let mecanismo:int=busca::WEBASSIS;let webassis:int=0;let vetorial:bool=true;let arvore:bool=false;
+    let mecanismo:int=busca::WEBASSIS;let webassis:int=0;let processo_rede:int=0;let vetorial:bool=true;let arvore:bool=false;
     let i:int=1;
     while(i<arg_count()){
         own a:cli::Argument=cli::argument(i);
-        if(igual(a,utf8("--ajuda")) || igual(a,utf8("--help")) || igual(a,utf8("-h"))){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0,false,false);}
+        if(igual(a,utf8("--ajuda")) || igual(a,utf8("--help")) || igual(a,utf8("-h"))){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0,0,false,false);}
         if(igual(a,utf8("--texto"))){texto=true;i++;continue;}
         if(igual(a,utf8("--arvore"))){arvore=true;i++;continue;}
         if(igual(a,utf8("--janela"))){em_janela=true;i++;continue;}
@@ -124,6 +129,7 @@ safe fn ler_opcoes():Opcoes{
             continue;
         }
         if(igual(a,utf8("--webassis"))){webassis=i+1;i+=2;continue;}
+        if(igual(a,utf8("--processo-rede"))){processo_rede=i+1;i+=2;continue;}
         if(igual(a,utf8("--fonte"))){
             own nome:cli::Argument=cli::argument(i+1);i+=2;
             if(igual(nome,utf8("vetorial"))){vetorial=true;}
@@ -135,11 +141,11 @@ safe fn ler_opcoes():Opcoes{
         if(a.ok && a.size>0 && a.data[0]!='-' && endereco==0){endereco=i;i++;continue;}
         print("assisbrowser: opção desconhecida (use --ajuda)");return new Opcoes();
     }
-    if(endereco==0){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0,false,false);}
+    if(endereco==0){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0,0,false,false);}
     if(saida==0 && !em_janela && !arvore){texto=true;}
     // Preferência do sistema (GTK/KDE no Linux, "Mostrar animações" no Windows).
     if(!reduzir && !com_movimento){reduzir=preferencias::movimento_reduzido();}
-    return new Opcoes(true,endereco,estilo,saida,formato,largura,altura,rolagem,zoom,texto,false,em_janela,fechar_apos,reduzir,avancar,t,mecanismo,webassis,vetorial,arvore);
+    return new Opcoes(true,endereco,estilo,saida,formato,largura,altura,rolagem,zoom,texto,false,em_janela,fechar_apos,reduzir,avancar,t,mecanismo,webassis,processo_rede,vetorial,arvore);
 }
 
 /// Explica o erro da aba no terminal e, se houver tela, numa página de erro.
@@ -147,12 +153,12 @@ safe fn explicar(borrow guia:aba::Aba,borrow mut tela:raster::Tela,p:tema::Palet
     val c:int=guia.erro();
     val mecanismo:int=busca::de_rede(guia.endereco());
     if(c==aba::REDE_DESLIGADA && mecanismo!=0){
-        if(mecanismo==busca::GOOGLE){print("assisbrowser: a busca no Google precisa de rede, que está desligada nesta versão. Nada foi enviado.");}
-        else{print("assisbrowser: a busca no DuckDuckGo precisa de rede, que está desligada nesta versão. Nada foi enviado.");}
+        if(mecanismo==busca::GOOGLE){print("assisbrowser: o Google responde HTML, que esta versão ainda não converte. Nada foi enviado.");}
+        else{print("assisbrowser: o DuckDuckGo responde HTML, que esta versão ainda não converte. Nada foi enviado.");}
         print("Para buscar neste computador: --busca webassis --webassis <pasta>.");
         if(com_tela){
-            if(mecanismo==busca::GOOGLE){interface::erro(tela,p,utf8("Google precisa de rede"),utf8("A rede está desligada nesta versão e nada foi enviado. Use --busca webassis para buscar neste computador."));}
-            else{interface::erro(tela,p,utf8("DuckDuckGo precisa de rede"),utf8("A rede está desligada nesta versão e nada foi enviado. Use --busca webassis para buscar neste computador."));}
+            if(mecanismo==busca::GOOGLE){interface::erro(tela,p,utf8("Google ainda não abre"),utf8("Ele responde HTML, que esta versão ainda não converte. Nada foi enviado. Use --busca webassis."));}
+            else{interface::erro(tela,p,utf8("DuckDuckGo ainda não abre"),utf8("Ele responde HTML, que esta versão ainda não converte. Nada foi enviado. Use --busca webassis."));}
         }
     }else if(c==busca::SEM_PASTA){
         print("assisbrowser: para buscar na WebAssis, abra com --webassis <pasta> (a pasta indexada).");
@@ -167,8 +173,38 @@ safe fn explicar(borrow guia:aba::Aba,borrow mut tela:raster::Tela,p:tema::Palet
         print("assisbrowser: resposta inesperada do serviço da WebAssis.");
         if(com_tela){interface::erro(tela,p,utf8("Resposta inesperada"),utf8("O serviço local não respondeu como a WebAssis. Reinicie webassis servir."));}
     }else if(c==aba::REDE_DESLIGADA){
-        print("assisbrowser: endereço de rede recusado. Esta versão só abre arquivos locais; nada foi enviado.");
-        if(com_tela){interface::erro(tela,p,utf8("Rede desligada"),utf8("Esta versão só abre arquivos locais. Nenhuma conexão foi feita."));}
+        print("assisbrowser: endereço recusado: esquema que o navegador não busca. Nada foi enviado.");
+        if(com_tela){interface::erro(tela,p,utf8("Endereço recusado"),utf8("Só https:// (e http:// para este computador) é buscado. Nenhuma conexão foi feita."));}
+    }else if(c==rede::SEM_PROCESSO){
+        print("assisbrowser: o processo de rede (assisbrowser-rede) não abriu. Ele fica ao lado do navegador; no Linux precisa da libcurl (libcurl4).");
+        if(com_tela){interface::erro(tela,p,utf8("Rede indisponível"),utf8("O processo assisbrowser-rede não abriu. No Linux, instale a libcurl (libcurl4). Páginas locais continuam abrindo."));}
+    }else if(c==rede::CERTIFICADO){
+        print("assisbrowser: conexão segura recusada: o certificado do site não confere (TLS). Nada da página foi usado.");
+        if(com_tela){interface::erro(tela,p,utf8("Conexão não é segura"),utf8("O certificado do site não confere com o endereço ou não é de uma autoridade confiável."));}
+    }else if(c==rede::PRAZO){
+        print("assisbrowser: o site não respondeu a tempo.");
+        if(com_tela){interface::erro(tela,p,utf8("Sem resposta"),utf8("O site demorou demais para responder. Tente de novo com F5."));}
+    }else if(c==rede::CONEXAO){
+        print("assisbrowser: não consegui conectar ao site (nome não encontrado, conexão recusada ou sem internet).");
+        if(com_tela){interface::erro(tela,p,utf8("Não consegui conectar"),utf8("Confira o endereço e a conexão com a internet."));}
+    }else if(c==rede::STATUS){
+        print("assisbrowser: o site respondeu com erro, status HTTP",guia.erro_detalhe());
+        if(com_tela){interface::erro(tela,p,utf8("O site respondeu com erro"),utf8("A página não existe ou o servidor recusou o pedido. Veja o status no terminal."));}
+    }else if(c==rede::HTML){
+        print("assisbrowser: a página é HTML. Esta versão abre só HTDL pela rede; o conversor de HTML chega na próxima entrega.");
+        if(com_tela){interface::erro(tela,p,utf8("Página HTML"),utf8("Esta versão abre só páginas HTDL pela rede. O conversor de HTML vem a seguir."));}
+    }else if(c==rede::TIPO){
+        print("assisbrowser: o site respondeu algo que não é página HTDL (nada foi baixado para o disco).");
+        if(com_tela){interface::erro(tela,p,utf8("Não é uma página"),utf8("O endereço não é um documento HTDL. Downloads ainda não existem."));}
+    }else if(c==rede::REDIRECIONAMENTOS){
+        print("assisbrowser: redirecionamentos demais (mais de 5).");
+        if(com_tela){interface::erro(tela,p,utf8("Redirecionamentos demais"),utf8("O site mandou para outro endereço mais de 5 vezes."));}
+    }else if(c==rede::ENDERECO){
+        print("assisbrowser: endereço recusado pela política de rede (só https; http só para este computador). Nada foi enviado.");
+        if(com_tela){interface::erro(tela,p,utf8("Endereço recusado"),utf8("Só https:// é buscado (http:// só para este computador). Nenhuma conexão foi feita."));}
+    }else if(c==rede::GRANDE){
+        print("assisbrowser: a página passa de 16 MiB.");
+        if(com_tela){interface::erro(tela,p,utf8("Página grande demais"),utf8("O limite por página é 16 MiB."));}
     }else if(c==aba::ARQUIVO_AUSENTE){
         print("assisbrowser: não consegui ler o arquivo.");
         if(com_tela){interface::erro(tela,p,utf8("Arquivo não encontrado"),utf8("Confira o caminho do documento HTDL."));}
@@ -300,6 +336,7 @@ safe fn desenhar(borrow guia:aba::Aba,borrow mut tela:raster::Tela,t:int,borrow 
     if(codigo==aba::OK){
         tela.limpar(tema::paleta(pintor::tema_da_pagina(guia.quadro(),t)).pagina);
         interface::desenhar_barra(tela,p,guia.titulo(),barra,aba::local(url),false,editando,voltar,avancar);
+        if(politica::remoto(guia.endereco())){interface::selo_rede(tela,p,!str::starts_with(guia.endereco(),utf8("http:")),guia.recursos_bloqueados());}
         tela.usar_vetorial(guia.vetorial_ligado());
         pintor::pintar(guia.quadro(),guia.valores(),guia.em_foco(),t,tela,area.x+m,area.y+m,area);
         selecao::pintar(guia.quadro(),guia.selecao_de(),guia.selecao_ate(),t,tela,area.x+m,area.y+m,area,guia.metrica());
@@ -564,6 +601,8 @@ safe fn navegar(o:Opcoes,borrow mut b:busca::Busca,borrow url:slice<byte>,borrow
         if(seguir){
             // Na busca da WebAssis, os links são relativos à pasta .webassis do corpus.
             b.base(historicos.get(atual).endereco(),base);
+            // Página da rede que veio por redirecionamento: a base é o endereço final.
+            if(politica::remoto(guias.get(atual).endereco())){base.clear();base.append(guias.get(atual).endereco());}
             val tipo:int=navegacao::resolver(base.as_slice(),href.as_slice(),destino,fragmento);
             if(botao_link==2){
                 // Botão do meio: aba nova em segundo plano (o #fragmento fica para quando abrir).
@@ -600,6 +639,7 @@ safe fn main():int{
     own pasta:cli::Argument=cli::argument(o.webassis);
     let pasta_bytes:int=pasta.size;if(o.webassis==0 || !pasta.ok){pasta_bytes=0;}
     own b:busca::Busca=new busca::Busca(slice_of(pasta.data,0,pasta_bytes),o.busca);
+    if(o.processo_rede!=0){own exe:cli::Argument=cli::argument(o.processo_rede);if(exe.ok){b.usar_processo_de_rede(slice_of(exe.data,0,exe.size));}}
     // Texto que não parece endereço vira busca, como na barra.
     own alvo:binary::Buffer=new binary::Buffer();
     busca::destino(slice_of(endereco.data,0,endereco.size),b.mecanismo(),alvo);
@@ -619,11 +659,21 @@ safe fn main():int{
     val p:tema::Paleta=tema::paleta(o.tema);
     if(com_tela){tela.limpar(p.pagina);}
     if(codigo==aba::OK){
-        if(o.texto){mostrar_texto(guia);}
+        if(o.texto){
+            mostrar_texto(guia);
+            if(politica::remoto(guia.endereco())){
+                own sobre:binary::Buffer=new binary::Buffer();
+                sobre.append(utf8("-- "));sobre.append(guia.endereco());
+                if(str::starts_with(guia.endereco(),utf8("https:"))){sobre.append(utf8(" · HTTPS"));}else{sobre.append(utf8(" · HTTP local"));}
+                sobre.append(utf8(" · recursos de outra origem bloqueados: "));sobre.append_int(guia.recursos_bloqueados());
+                print(sobre.as_slice());
+            }
+        }
         if(o.arvore){mostrar_arvore(guia,url,o.largura,o.altura);}
         if(com_tela){
             tela.limpar(tema::paleta(pintor::tema_da_pagina(guia.quadro(),o.tema)).pagina);
             interface::desenhar(tela,p,guia.titulo(),url,aba::local(url),false);
+            if(politica::remoto(guia.endereco())){interface::selo_rede(tela,p,!str::starts_with(guia.endereco(),utf8("http:")),guia.recursos_bloqueados());}
             tela.usar_vetorial(guia.vetorial_ligado());
             pintor::pintar(guia.quadro(),guia.valores(),guia.em_foco(),o.tema,tela,area.x+m,area.y+m,area);
             tela.usar_vetorial(false);

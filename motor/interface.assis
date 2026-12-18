@@ -1,6 +1,7 @@
 namespace interface;
 import "raster.assis";
 import "tema.assis";
+import "std/binary.assis";
 
 // A moldura do navegador (abas, barra de endereço, selo de privacidade),
 // desenhada com o mesmo rasterizador da página. Nada aqui vem da página:
@@ -92,6 +93,23 @@ public safe fn desenhar_barra(borrow mut tela:raster::Tela,p:tema::Paleta,borrow
     tela.retangulo(new raster::Area(px,y+9,90,ALTURA_BARRA-18),tudo,p.selo);
     tela.texto(utf8("privado"),px+17,y+15,14,p.destaque,tudo,true);
     tela.retangulo(new raster::Area(0,ALTURA-1,w,1),tudo,p.borda);
+}
+
+/// Selo de privacidade de uma página da rede, por cima do "privado":
+/// "https" (ou "http" para este computador) e quantos recursos de outra
+/// origem a página pediu e o navegador não buscou.
+public safe fn selo_rede(borrow mut tela:raster::Tela,p:tema::Paleta,seguro:bool,bloqueados:int):void{
+    val w:int=tela.largura();val tudo:raster::Area=tela.inteira();val y:int=ALTURA_ABAS;
+    val campo_l:int=raster::maior(40,w-90-110);
+    val px:int=90+campo_l+12;
+    tela.retangulo(new raster::Area(px,y+9,90,ALTURA_BARRA-18),tudo,p.selo);
+    let rotulo:int=0;
+    if(seguro){rotulo=tela.texto(utf8("https"),px+10,y+15,14,p.destaque,tudo,true);}
+    else{rotulo=tela.texto(utf8("http"),px+10,y+15,14,p.alerta,tudo,true);}
+    if(bloqueados>0){
+        own n:binary::Buffer=new binary::Buffer();n.append(utf8("✕"));n.append_int(raster::menor(bloqueados,999));
+        tela.texto(n.as_slice(),px+16+rotulo,y+15,14,p.alerta,tudo,true);
+    }
 }
 
 /// Página de erro desenhada pelo próprio navegador.

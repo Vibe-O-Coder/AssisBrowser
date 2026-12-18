@@ -149,11 +149,11 @@ class SemServico(unittest.TestCase):
     def test_google_e_duckduckgo_nao_enviam_nada(self):
         r = rodar('pão de queijo', '--busca', 'google', '--texto')
         self.assertEqual(r.returncode, 3)
-        self.assertIn('Google precisa de rede', r.stdout)
+        self.assertIn('Google responde HTML', r.stdout)
         self.assertIn('Nada foi enviado', r.stdout)
         r = rodar('pão de queijo', '--busca', 'duckduckgo', '--texto')
         self.assertEqual(r.returncode, 3)
-        self.assertIn('DuckDuckGo precisa de rede', r.stdout)
+        self.assertIn('DuckDuckGo responde HTML', r.stdout)
 
     def test_mecanismo_desconhecido(self):
         r = rodar('pão', '--busca', 'bing')

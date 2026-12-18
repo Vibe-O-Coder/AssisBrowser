@@ -4,8 +4,10 @@ O ASSIS_PATH põe este repositório na frente (std/ daqui é o motor oficial) e,
 se houver checkouts irmãos, HTDL, FluxStyle e SansSCript mais novos que as
 cópias do compilador.
 
-    python3 tools/construir.py                       # ./assisbrowser
-    python3 tools/construir.py --windows             # assisbrowser.exe
+    python3 tools/construir.py                       # ./assisbrowser e ./assisbrowser-rede
+    python3 tools/construir.py --windows             # assisbrowser.exe e assisbrowser-rede.exe
+
+O processo de rede (assisbrowser-rede) fica sempre na mesma pasta do navegador.
     python3 tools/construir.py --assis caminho/assis --saida bin/assisbrowser
 """
 import argparse
@@ -33,10 +35,16 @@ def main():
             caminhos.append(raiz)
     ambiente = dict(os.environ, ASSIS_PATH=os.pathsep.join(caminhos + [os.environ.get('ASSIS_PATH', '')]).rstrip(os.pathsep))
     saida = a.saida or ('assisbrowser.exe' if a.windows or os.name == 'nt' else 'assisbrowser')
-    comando = [assis, 'build', str(RAIZ / 'assisbrowser.assis'), '-o', saida]
-    if a.windows:
-        comando[2:2] = ['--target', 'windows-x64']
-    return subprocess.run(comando, env=ambiente).returncode
+    pasta = Path(saida).parent
+    rede = str(pasta / ('assisbrowser-rede.exe' if saida.endswith('.exe') else 'assisbrowser-rede'))
+    for fonte, destino in [('assisbrowser.assis', saida), ('assisbrowser-rede.assis', rede)]:
+        comando = [assis, 'build', str(RAIZ / fonte), '-o', destino]
+        if a.windows:
+            comando[2:2] = ['--target', 'windows-x64']
+        r = subprocess.run(comando, env=ambiente).returncode
+        if r != 0:
+            return r
+    return 0
 
 
 if __name__ == '__main__':
