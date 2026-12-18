@@ -46,7 +46,7 @@ value struct Opcoes{
 }
 
 safe fn ajuda():void{
-    print("AssisBrowser 0.9.1");
+    print("AssisBrowser 0.9.2");
     print("");
     print("Uso: assisbrowser <arquivo.htdl | https://... | busca> [opções]");
     print("");
@@ -508,7 +508,7 @@ safe fn navegar(o:Opcoes,borrow mut b:busca::Busca,borrow mut conta:perfil::Perf
     let area:raster::Area=interface::conteudo(e.largura,e.altura);
     let codigo:int=aba::OK;
     own tela:raster::Tela=new raster::Tela(e.largura,e.altura);
-    val prazo:time::Deadline=time::after(o.fechar_apos);let marco:int=monotonic_ms();
+    val prazo:time::Deadline=time::after(o.fechar_apos);let marco:int=monotonic_ms();let marco_script:int=marco;
     let feito:bool=false;let titulo_posto:bool=false;
     // Tema da sessão: começa no de --tema e F7 troca.
     let t:int=o.tema;
@@ -607,7 +607,9 @@ safe fn navegar(o:Opcoes,borrow mut b:busca::Busca,borrow mut conta:perfil::Perf
         // SansSCript: enquanto houver mola em movimento, um quadro a cada ~16 ms. Só a aba
         // da frente anima; as de fundo e a janela minimizada ficam paradas (o tempo não conta).
         val animando:bool=codigo==aba::OK && j.visivel() && guias.get(atual).movendo();
-        let espera:int=50;if(animando){espera=16;}
+        // Temporizadores do script: só a aba da frente corre (as de fundo ficam paradas).
+        val cronometrando:bool=codigo==aba::OK && guias.get(atual).script_temporizadores()>0;
+        let espera:int=50;if(animando || cronometrando){espera=16;}
         mostrar_console(guias.get_mut(atual));
         guias.get_mut(atual).guardar_storage(conta);
         if(codigo==aba::OK && atender_pedidos(b,guias.get_mut(atual))){e=so_redesenhar(e);continue;}
@@ -617,6 +619,10 @@ safe fn navegar(o:Opcoes,borrow mut b:busca::Busca,borrow mut conta:perfil::Perf
             val agora:int=monotonic_ms();val passou:int=agora-marco;
             if(passou>=12){marco=agora;codigo=guias.get_mut(atual).animar(passou);e=so_redesenhar(e);if(ev.tipo==janela::NADA){continue;}}
         }else{marco=monotonic_ms();}
+        if(cronometrando){
+            val agora:int=monotonic_ms();val passou:int=agora-marco_script;marco_script=agora;
+            if(guias.get_mut(atual).avancar_script(passou)){e=so_redesenhar(e);if(ev.tipo==janela::NADA){continue;}}
+        }else{marco_script=monotonic_ms();}
         if(ev.tipo==janela::NADA){e=new controle::Estado(e.rolagem,e.zoom,e.largura,e.altura,false,false,false,false);continue;}
         // Ponteiro sobre a página: self.hovered e self.pressed do FluxStyle.
         if(codigo==aba::OK && (ev.tipo==janela::MOVER || ev.tipo==janela::CLIQUE || ev.tipo==janela::SOLTAR)){
@@ -788,12 +794,16 @@ safe fn main():int{
     own guia:aba::Aba=new aba::Aba();
     preparar_aba(guia,o);
     let codigo:int=busca::abrir(b,guia,url,slice_of(estilo.data,0,estilo_bytes),area.largura-2*m,area.altura-2*m,o.rolagem,o.zoom*65536/100);
-    // --avancar: o mesmo relógio da janela, em passos de 16 ms, sem esperar de verdade.
-    let falta:int=o.avancar;
-    while(codigo==aba::OK && falta>0){val passo:int=raster::menor(16,falta);codigo=guia.animar(passo);falta-=passo;}
     // Script da página: começa com o storage do site e atende a rede antes de
     // desenhar (uma resposta pode pedir outra).
-    if(codigo==aba::OK){comecar_script(b,guia,conta);avisar_script(guia);}
+    if(codigo==aba::OK){comecar_script(b,guia,conta);}
+    // --avancar: o mesmo relógio da janela, em passos de 16 ms, sem esperar de
+    // verdade (molas e temporizadores do script).
+    let falta:int=o.avancar;
+    while(codigo==aba::OK && falta>0){
+        val passo:int=raster::menor(16,falta);guia.avancar_script(passo);
+        codigo=guia.animar(passo);falta-=passo;
+    }
     for(let rodada:int=0;rodada<8 && codigo==aba::OK;rodada++){if(!atender_pedidos(b,guia)){break;}}
     if(codigo==aba::OK){guia.guardar_storage(conta);}
     own tela:raster::Tela=try_new raster::Tela(o.largura,o.altura);

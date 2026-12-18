@@ -202,6 +202,10 @@ class Navegador(unittest.TestCase):
         finally:
             quebrado.unlink()
             (pasta / 'teste-script.htdl').unlink(missing_ok=True)
+        # Temporizador: timers.every(100) roda no relógio do --avancar.
+        r = rodar('exemplos/assisweb/lampadas.htdl', '--texto', '--privado', '--avancar', 350, '--auxiliar-scripts', auxiliar)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('Ticks: 3', r.stdout.splitlines())
         r = rodar('exemplos/assisweb/contador.htdl', '--texto', '--auxiliar-scripts', TMP / 'nao-existe')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn('não está instalado', r.stdout)
@@ -1005,6 +1009,26 @@ class JanelaX11(unittest.TestCase):
         linhas = [l for l in texto.splitlines() if l.startswith('console: ')]
         self.assertEqual(linhas, ['console: log: contador pronto', 'console: log: 1', 'console: log: 2',
                                   'console: log: 3', 'console: log: zerado'], texto)
+
+    def test_script_troca_classes_e_estado_do_fluxstyle(self):
+        # exemplos/assisweb/lampadas: a classe "acesa" (toggleClass) e o state
+        # "forno.quente" (scope: node) mudam as cores pela folha lampadas.fs.
+        pagina = 'exemplos/assisweb/lampadas.htdl'
+        _, _, antes = ler_png(self.png_sem_janela(pagina))
+        cores_antes = {antes(x, y) for x in range(0, 700, 3) for y in range(0, 400, 3)}
+        self.assertIn(0x303030, cores_antes)
+        self.assertIn(0x2040a0, cores_antes)
+        codigo, _, final, texto = self.janela(pagina, [
+            'esperar:300', 'tecla:ff09', 'esperar:100', 'tecla:ff0d', 'esperar:200',
+            'tecla:ff09', 'esperar:100', 'tecla:ff0d', 'esperar:400'],
+            '--auxiliar-scripts', auxiliar_de_scripts(), '--privado', fechar=2500)
+        self.assertEqual(codigo, 0, texto)
+        self.assertIn('console: log: sala acesa', texto.splitlines(), texto)
+        _, _, pixel = ler_png(final)
+        cores = {pixel(x, y) for x in range(0, 700, 3) for y in range(0, 400, 3)}
+        self.assertIn(0xffd400, cores)                  # .acesa
+        self.assertIn(0xd02000, cores)                  # state("forno.quente") = 1
+        self.assertNotIn(0x2040a0, cores)
 
     def test_arrastar_seleciona_e_ctrl_c_copia(self):
         comandos = ['esperar:150', 'segurar:42,188', 'mover:100,188', 'mover:156,188', 'esperar:100', 'soltar',

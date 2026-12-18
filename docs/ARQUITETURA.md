@@ -280,6 +280,31 @@ que a página abre (`Aba.iniciar_script`), quando o endereço final é
 conhecido. `--privado` começa vazio e não grava nada; páginas locais não têm
 origem e não gravam.
 
+### Classes, estado por nó e temporizadores (0.9.2)
+
+A fase 6a da API web (`toggleClass`/`addClass`, `node.setState`,
+`timers.after`/`every`) chega ao estilo:
+
+- Depois de cada evento, `Script.aplicar` lê `classes_changed`/`class_*` e
+  `node_state_changed`/`node_state` do `webpage::Page` e chama
+  `clean_changes()`. Um nó que o script já mexeu fica marcado até a página
+  sair.
+- As classes vão para `flowpage.script_classes`, que usa
+  `Program.override_classes` (FluxStyle): os seletores `.classe` da folha do
+  autor e da padrão veem a lista do script no lugar do atributo `class`.
+- O estado vai para `flowpage.script_state`. Em `refresh_host`, cada entrada
+  `state("chave", padrão, scope: node)` recebe o valor do nó (bool, ou número
+  inteiro). `state` de página ainda usa o padrão.
+- Depois disso a aba reavalia o FluxStyle e refaz o layout. Se a folha não
+  fecha com as mudanças (por exemplo 302, duas regras no mesmo nó), o script
+  para e a página volta ao estilo sem elas.
+- Temporizadores: o relógio do script começa em 0 quando ele carrega. Só a
+  aba da frente avança (`Aba.avancar_script`): a janela acorda a cada ~16 ms
+  enquanto há temporizador, e as abas de fundo ficam paradas. Sem janela,
+  `--avancar <ms>` passa o mesmo relógio.
+
+Exemplo em `exemplos/assisweb/lampadas.{htdl,aw,fs}`.
+
 ## Cenas 3D (0.9.0)
 
 A `scene` da HTDL 0.7 é desenhada por um compositor 3D próprio, por software,
