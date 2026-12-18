@@ -38,6 +38,11 @@ const NENHUM:int=0;const LINK:int=1;const BOTAO:int=2;const MARCAR:int=3;const F
 public const LIMITE_BYTES:int=16000000;
 public const LIMITE_NOS:int=20000;
 
+// De onde vem a fonte do script a compilar (script_a_compilar).
+public const FONTE_NENHUMA:int=0;
+public const FONTE_LOCAL:int=1;
+public const FONTE_REDE:int=2;
+
 /// Tira o prefixo file:// de um endereço local. Outros esquemas são de rede.
 public safe fn local(borrow endereco:slice<byte>):bool{
     if(str::starts_with(endereco,utf8("file://"))){return true;}
@@ -90,11 +95,13 @@ public final class Aba{
     private own script:scripts::Script;private own compilado:binary::Buffer;
     // O script começa depois que a página abre (iniciar_script), com o storage do site.
     private let script_pendente:bool;private own dados:perfil::Armazenamento;private own origem_dados:binary::Buffer;
+    // Fonte do script a compilar: caminho local ou endereço da mesma origem.
+    private own fonte_script:binary::Buffer;private let fonte_tipo:int;
 
     fn init(borrow mut self):void{
         self.url=new binary::Buffer();self.estilo_usado=new binary::Buffer();self.ancora= -1;self.ponta= -1;
         self.script=new scripts::Script();self.compilado=new binary::Buffer();
-        self.dados=new perfil::Armazenamento();self.origem_dados=new binary::Buffer();
+        self.dados=new perfil::Armazenamento();self.origem_dados=new binary::Buffer();self.fonte_script=new binary::Buffer();
     }
     /// Usa o bytecode ASV3 do arquivo `caminho` no lugar de compilar o script
     /// da página (desenvolvimento, até o navegador compilar sozinho).
@@ -196,22 +203,58 @@ public final class Aba{
     /// do script não impede a página de abrir.
     private fn ligar_script(borrow mut self):void{
         self.pagina.script_clear();self.script_pendente=false;self.dados.limpar();self.origem_dados.clear();
-        if(doctree::absent(scripts::no_do_script(self.loja.active_document()))){self.script.parar();return;}
-        if(self.compilado.size()==0){self.script.sem_execucao(scripts::SEM_COMPILADOR,0);return;}
-        self.script.parar();self.script_pendente=true;
+        self.fonte_script.clear();self.fonte_tipo=FONTE_NENHUMA;
+        val no:doctree::NodeId=scripts::no_do_script(self.loja.active_document());
+        if(doctree::absent(no)){self.script.parar();return;}
+        self.script.parar();
+        if(self.compilado.size()>0){self.script_pendente=true;return;}
+        // format="source": a fonte vem do src, da mesma origem da página.
+        borrow arvore:doctree::Tree=self.loja.active_document().nodes();
+        val formato:doctree::NodeId=htdl::attribute(arvore,no,14);
+        val src:doctree::NodeId=htdl::attribute(arvore,no,13);
+        if(doctree::absent(formato) || htdl::value_size(arvore,formato)!=6 || htdl::value_byte(arvore,formato,0)!='s'){
+            self.script.sem_execucao(scripts::SEM_COMPILADOR,0);return;   // wasm: ainda não
+        }
+        val n:int=htdl::value_size(arvore,src);
+        if(doctree::absent(src) || n<=0 || n>navegacao::LIMITE_ENDERECO){self.script.sem_execucao(scripts::SEM_FONTE,0);return;}
+        own href:binary::Buffer=new binary::Buffer();for(let i:int=0;i<n;i++){href.push(htdl::value_byte(arvore,src,i));}
+        own alvo:binary::Buffer=new binary::Buffer();own fragmento:binary::Buffer=new binary::Buffer();
+        val r:int=navegacao::resolver(self.url.as_slice(),href.as_slice(),alvo,fragmento);
+        if(r==navegacao::PAGINA && !politica::remoto(self.url.as_slice())){
+            self.fonte_script.append(alvo.as_slice());self.fonte_tipo=FONTE_LOCAL;
+        }else if(r==navegacao::REDE && politica::remoto(self.url.as_slice()) && politica::mesma_origem(self.url.as_slice(),alvo.as_slice())){
+            self.fonte_script.append(alvo.as_slice());self.fonte_tipo=FONTE_REDE;
+        }else{self.script.sem_execucao(scripts::SEM_FONTE,0);return;}
+        self.script_pendente=true;
+    }
+    /// O script pendente precisa de compilação? FONTE_LOCAL (caminho) ou
+    /// FONTE_REDE (endereço da mesma origem) em `endereco`; senão FONTE_NENHUMA.
+    fn script_a_compilar(borrow self,borrow mut endereco:binary::Buffer):int{
+        endereco.clear();
+        if(!self.script_pendente || !self.aberta || self.compilado.size()>0){return FONTE_NENHUMA;}
+        endereco.append(self.fonte_script.as_slice());return self.fonte_tipo;
+    }
+    /// A fonte não chegou ou não compilou: a página segue sem script.
+    fn script_nao_roda(borrow mut self,estado:int,detalhe:int):void{
+        self.script_pendente=false;self.script.sem_execucao(estado,detalhe);
     }
     /// Roda o script da página que acabou de abrir, com o storage do site
     /// guardado no perfil (só páginas da rede têm origem; as locais começam
     /// vazias e não gravam nada).
     fn iniciar_script(borrow mut self,borrow conta:perfil::Perfil):void{
+        if(!self.script_pendente || !self.aberta || self.compilado.size()==0){return;}
+        own codigo:binary::Buffer=new binary::Buffer();
+        if(!fs::read_binary(self.compilado.as_slice(),codigo)){self.script_nao_roda(scripts::INVALIDO,-1);return;}
+        self.iniciar_script_com(conta,codigo.as_slice());
+    }
+    /// Como iniciar_script, com o bytecode ASV3 já compilado.
+    fn iniciar_script_com(borrow mut self,borrow conta:perfil::Perfil,borrow codigo:slice<byte>):void{
         if(!self.script_pendente || !self.aberta){return;}
         self.script_pendente=false;
         if(politica::remoto(self.url.as_slice()) && politica::origem(self.url.as_slice(),self.origem_dados)){
             if(conta.ler_site(self.origem_dados.as_slice(),self.dados)!=perfil::OK){self.dados.limpar();}
         }else{self.origem_dados.clear();}
-        own codigo:binary::Buffer=new binary::Buffer();
-        if(!fs::read_binary(self.compilado.as_slice(),codigo)){self.script.sem_execucao(scripts::INVALIDO,-1);return;}
-        self.script.carregar(self.loja.active_document(),codigo.as_slice(),1,self.dados);
+        self.script.carregar(self.loja.active_document(),codigo,1,self.dados);
         if(!self.script.aplicar(self.pagina)){self.script.sem_execucao(scripts::PARADO,-4);self.pagina.script_clear();}
         self.refazer(new doctree::NodeId(),new doctree::NodeId(),0);
     }

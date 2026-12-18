@@ -238,12 +238,34 @@ AssisWeb deixa (texto, oculto, desabilitado, marcado, estado, console).
   entrada. Script recusado ou parado não impede a página de abrir; o
   terminal diz o código.
 
-Compilar a fonte depende da decisão em
-https://claude.ai/artifact/Bq6iVztcEuH5TFqroAxfB3 (processo auxiliar,
-recomendado). Até lá a página abre sem o script e o terminal avisa; para
-desenvolvimento, `--script-compilado <arquivo.asv3>` roda um bytecode pronto
-(`assis build pagina.assis --target page-asv2 -o pagina.asv3`). Exemplo em
-`exemplos/assisweb/contador.htdl`.
+### Compilar os scripts (0.8.5)
+
+O navegador compila o script da página sozinho, num processo auxiliar
+(opção E da proposta https://claude.ai/artifact/Bq6iVztcEuH5TFqroAxfB3):
+
+- `assisbrowser-scripts` fica ao lado do navegador, com o compilador `assis`
+  e a biblioteca do sandbox (`libassis_worker_v1.so` /
+  `assis_worker_v1.dll`). Só ele importa `std/pagecompiler`, então o
+  navegador continua abrindo sem esses arquivos: falta qualquer um e a
+  página abre sem o script, com o aviso no terminal.
+- Abre na primeira página com script, como o processo de rede
+  (`plataforma/processo.assis`, chave nova na entrada, porta na saída,
+  conversa por 127.0.0.1 com `compilacao/protocolo.assis`). No Linux o
+  ambiente do auxiliar tem só `LD_LIBRARY_PATH=<pasta dele>`, para achar a
+  biblioteca; no Windows a DLL ao lado do .exe já é achada.
+- A compilação roda no sandbox do `pagecompiler` (128 MiB, 3 s de CPU, 10 s
+  de prazo, sem rede). O ASV3 volta e o `webpage::Page` confere de novo no
+  `load`.
+- A fonte é o `src` do `script` (`format="source"`): `.aw` é AssisWeb, o
+  resto AssisScript de página. Página local: arquivo relativo a ela, até
+  64 KiB. Página da rede: só da **mesma origem**, pelo processo de rede, sem
+  redirecionamento. `src` de outra origem nem é pedido. `format="wasm"`
+  ainda não roda.
+
+`--auxiliar-scripts <executável>` troca o auxiliar (testes) e
+`--script-compilado <arquivo.asv3>` ainda roda um bytecode pronto. Exemplos
+em `exemplos/assisweb/` (`contador.htdl`, AssisScript; `visitas.htdl`,
+AssisWeb `.aw` com storage).
 
 `net`: a cada volta do laço a aba entrega os pedidos do script. Só GET de uma
 página da rede para a **mesma origem** sai, pelo mesmo processo de rede das

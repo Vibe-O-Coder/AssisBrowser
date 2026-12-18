@@ -60,3 +60,26 @@ def construir_rede(destino, alvo=None):
     if r.returncode != 0:
         raise AssertionError('falha ao compilar o processo de rede:\n' + r.stdout + r.stderr)
     return Path(destino)
+
+
+def construir_scripts(pasta, alvo=None):
+    """Monta em `pasta` o auxiliar de scripts como o navegador o espera:
+    assisbrowser-scripts, a biblioteca do sandbox do compilador e o próprio
+    compilador `assis`, lado a lado. Devolve o caminho do auxiliar."""
+    import shutil
+    import sys
+    pasta = Path(pasta)
+    pasta.mkdir(parents=True, exist_ok=True)
+    exe = '.exe' if (alvo or '').startswith('windows') or (alvo is None and os.name == 'nt') else ''
+    extra = ['--target', alvo] if alvo else []
+    destino = pasta / ('assisbrowser-scripts' + exe)
+    r = assis('build', *extra, REPO / 'assisbrowser-scripts.assis', '-o', destino)
+    if r.returncode != 0:
+        raise AssertionError('falha ao compilar o auxiliar de scripts:\n' + r.stdout + r.stderr)
+    if alvo is None:
+        r = subprocess.run([sys.executable, str(ASSISSCRIPT / 'tools' / 'build-page-worker.py'), '--output', str(pasta),
+                            '--compiler', str(ASSIS)], cwd=ASSISSCRIPT, capture_output=True, text=True, timeout=300)
+        if r.returncode != 0:
+            raise AssertionError('falha ao compilar a biblioteca do sandbox:\n' + r.stdout + r.stderr)
+        shutil.copy2(ASSIS, pasta / ASSIS.name)
+    return destino

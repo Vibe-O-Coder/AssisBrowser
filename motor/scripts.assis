@@ -12,9 +12,11 @@ import "motor/perfil.assis";
 // Estado do script da aba.
 public const SEM_SCRIPT:int=0;      // a página não tem script
 public const RODANDO:int=1;
-public const SEM_COMPILADOR:int=2;  // a página tem script, mas este navegador não compila (ainda)
+public const SEM_COMPILADOR:int=2;  // a página tem script, mas o auxiliar de scripts não está instalado (ou format="wasm")
 public const INVALIDO:int=3;        // bytecode recusado ou on:click sem função
 public const PARADO:int=4;          // o script falhou e parou; a página continua
+public const SEM_FONTE:int=5;       // src ausente, de outra origem ou não encontrado
+public const RECUSADO:int=6;        // o compilador recusou a fonte (detalhe = código do pagecompiler)
 
 // Trabalho por evento: o script nunca segura a janela.
 const PASSOS:int=64;const TRABALHO:int=4000;

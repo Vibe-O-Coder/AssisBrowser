@@ -68,6 +68,7 @@ jobs:
           ./assisbrowser exemplos/html-parecido.htdl --png html-parecido.png --altura 1100
           .assisscript/bin/assis build --target windows-x64 assisbrowser.assis -o assisbrowser.exe
           .assisscript/bin/assis build --target windows-x64 assisbrowser-rede.assis -o assisbrowser-rede.exe
+          .assisscript/bin/assis build --target windows-x64 assisbrowser-scripts.assis -o assisbrowser-scripts.exe
       - uses: actions/upload-artifact@v4
         with:
           name: inicio-png
@@ -80,6 +81,7 @@ jobs:
           path: |
             assisbrowser.exe
             assisbrowser-rede.exe
+            assisbrowser-scripts.exe
   windows:
     needs: linux
     runs-on: windows-latest

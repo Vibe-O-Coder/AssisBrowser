@@ -7,6 +7,7 @@ import "plataforma/local.assis";
 import "motor/rede.assis";
 import "motor/politica.assis";
 import "rede/protocolo.assis";
+import "motor/compilador.assis";
 
 // Busca pela barra de endereço. Texto que não parece endereço vira busca no
 // mecanismo escolhido:
@@ -111,8 +112,10 @@ public final class Busca{
     private let status_http:int;
     // Páginas da rede (https): política + processo de rede.
     private own paginas:rede::Rede;
+    // Scripts das páginas: auxiliar que compila (aberto na primeira página com script).
+    private own compilador_scripts:compilador::Compilador;
     fn init(borrow mut self,borrow pasta:slice<byte>,mecanismo:int):void{
-        self.paginas=new rede::Rede();
+        self.paginas=new rede::Rede();self.compilador_scripts=new compilador::Compilador();
         self.pasta=new binary::Buffer();self.pasta.append(pasta);
         while(self.pasta.size()>1 && (self.pasta.get(self.pasta.size()-1)=='/' || self.pasta.get(self.pasta.size()-1)==92)){self.pasta.truncate(self.pasta.size()-1);}
         self.qual=mecanismo;if(self.qual==0){self.qual=WEBASSIS;}
@@ -126,6 +129,11 @@ public final class Busca{
     fn status_da_rede(borrow self):int{return self.paginas.status();}
     /// Um GET do script da página pelo processo de rede (a política já foi conferida).
     fn pedir_pela_rede(borrow mut self,borrow endereco:slice<byte>,borrow mut resposta:protocolo::Resposta):int{return self.paginas.pedir(endereco,resposta);}
+    /// Executável do auxiliar de scripts (testes); vazio = ao lado do navegador.
+    fn usar_auxiliar_de_scripts(borrow mut self,borrow caminho:slice<byte>):void{self.compilador_scripts.usar(caminho);}
+    /// Compila a fonte do script da página (compilador::OK e o ASV3 em `codigo`).
+    fn compilar_script(borrow mut self,tipo:int,borrow fonte:slice<byte>,borrow mut codigo:binary::Buffer):int{return self.compilador_scripts.compilar(tipo,fonte,codigo);}
+    fn detalhe_da_compilacao(borrow self):int{return self.compilador_scripts.detalhe();}
     /// Status HTTP do último erro RECUSOU.
     fn status(borrow self):int{return self.status_http;}
 

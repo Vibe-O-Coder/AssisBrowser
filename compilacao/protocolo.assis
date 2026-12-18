@@ -1,0 +1,94 @@
+namespace compilacao;
+// Conversa entre o navegador e o auxiliar de scripts (assisbrowser-scripts),
+// por 127.0.0.1, no mesmo molde do processo de rede: a chave vem primeiro e
+// nada passa sem ela.
+//
+//   pedido:   "assisbrowser-scripts 1\n" chave(64 hex) "\n" tipo "\n" tamanho "\n" fonte
+//   resposta: "assisbrowser-scripts 1\n" erro "\n" detalhe "\n" tamanho "\n" bytecode ASV3
+//
+// tipo: 0 = AssisScript de página (.assis), 1 = AssisWeb (.aw).
+import "std/binary.assis";
+import "std/str.assis";
+import "rede/protocolo.assis";
+
+public const ASSIS:int=0;
+public const ASSISWEB:int=1;
+public const LIMITE_FONTE:int=65536;      // o mesmo do pagecompiler
+public const LIMITE_CODIGO:int=131072;
+
+// Erros do auxiliar (linha "erro").
+public const OK:int=0;
+public const RECUSADO:int=1;        // pedido inválido
+public const SEM_COMPILADOR:int=2;  // o compilador (assis) ou a biblioteca do sandbox não abriram
+public const FALHOU:int=3;          // o compilador recusou a fonte (detalhe = código do pagecompiler)
+public const FORMATO:int=4;         // compilou, mas não é ASV3
+public const MEMORIA:int=5;
+
+public safe fn cabecalho():borrow(static) slice<byte>{return utf8("assisbrowser-scripts 1\n");}
+
+/// Tipo pela extensão da fonte: ".aw" é AssisWeb, o resto AssisScript de página.
+public safe fn tipo_de(borrow endereco:slice<byte>):int{
+    if(str::ends_with(endereco,utf8(".aw"))){return ASSISWEB;}
+    return ASSIS;
+}
+
+/// Monta o pedido (lado do navegador).
+public safe fn pedido(borrow mut saida:binary::Buffer,borrow chave:slice<byte>,tipo:int,borrow fonte:slice<byte>):void{
+    saida.clear();saida.append(cabecalho());saida.append(chave);saida.push(byte(10));
+    saida.append_int(tipo);saida.push(byte(10));
+    saida.append_int(len(fonte));saida.push(byte(10));saida.append(fonte);
+}
+
+/// Pedido já lido (lado do auxiliar). `completo` diz se já chegaram todos os bytes.
+public value struct Pedido{let valido:bool;let completo:bool;let tipo:int;let inicio:int;let tamanho:int;}
+public safe fn ler_pedido(borrow dados:slice<byte>,borrow chave:slice<byte>):Pedido{
+    val nada:Pedido=new Pedido(false,false,0,0,0);
+    borrow h:slice<byte>=cabecalho();
+    if(len(dados)<len(h)){if(!str::starts_with(h,dados)){return nada;}return new Pedido(true,false,0,0,0);}
+    if(!str::starts_with(dados,h)){return nada;}
+    val a:protocolo::Linha=protocolo::linha(dados,len(h));if(a.proxima<0){return new Pedido(a.tamanho<=128,false,0,0,0);}
+    if(!protocolo::mesma_chave(slice_of(dados,a.inicio,a.tamanho),chave)){return nada;}
+    val b:protocolo::Linha=protocolo::linha(dados,a.proxima);if(b.proxima<0){return new Pedido(true,false,0,0,0);}
+    val c:protocolo::Linha=protocolo::linha(dados,b.proxima);if(c.proxima<0){return new Pedido(true,false,0,0,0);}
+    val tipo:int=protocolo::numero(slice_of(dados,b.inicio,b.tamanho));
+    val tamanho:int=protocolo::numero(slice_of(dados,c.inicio,c.tamanho));
+    if((tipo!=ASSIS && tipo!=ASSISWEB) || tamanho<1 || tamanho>LIMITE_FONTE){return nada;}
+    val chegou:int=len(dados)-c.proxima;
+    if(chegou>tamanho){return nada;}
+    return new Pedido(true,chegou==tamanho,tipo,c.proxima,tamanho);
+}
+
+/// Monta a resposta (lado do auxiliar).
+public safe fn responder(borrow mut saida:binary::Buffer,erro:int,detalhe:int,borrow codigo:slice<byte>):void{
+    saida.clear();saida.append(cabecalho());
+    saida.append_int(erro);saida.push(byte(10));
+    // O detalhe é um código do pagecompiler (negativo): vai sem sinal.
+    let d:int=detalhe;if(d<0){d= -d;}if(d>999999){d=999999;}
+    saida.append_int(d);saida.push(byte(10));
+    saida.append_int(len(codigo));saida.push(byte(10));saida.append(codigo);
+}
+
+/// Resposta já lida do auxiliar.
+public final class Resposta{
+    private let e:int;private let d:int;private own c:binary::Buffer;
+    fn init(borrow mut self):void{self.c=new binary::Buffer();self.e=RECUSADO;}
+    fn erro(borrow self):int{return self.e;}
+    /// Código do pagecompiler quando FALHOU (negativo, como ele devolve).
+    fn detalhe(borrow self):int{return -self.d;}
+    fn codigo(borrow self):borrow(self) slice<byte>{return self.c.as_slice();}
+    fn ler(borrow mut self,borrow dados:slice<byte>):bool{
+        self.c.clear();self.e=RECUSADO;self.d=0;
+        borrow h:slice<byte>=cabecalho();
+        if(!str::starts_with(dados,h)){return false;}
+        val a:protocolo::Linha=protocolo::linha(dados,len(h));if(a.proxima<0){return false;}
+        val b:protocolo::Linha=protocolo::linha(dados,a.proxima);if(b.proxima<0){return false;}
+        val f:protocolo::Linha=protocolo::linha(dados,b.proxima);if(f.proxima<0){return false;}
+        val erro:int=protocolo::numero(slice_of(dados,a.inicio,a.tamanho));
+        val detalhe:int=protocolo::numero(slice_of(dados,b.inicio,b.tamanho));
+        val tamanho:int=protocolo::numero(slice_of(dados,f.inicio,f.tamanho));
+        if(erro<0 || erro>MEMORIA || detalhe<0 || tamanho<0 || tamanho>LIMITE_CODIGO || tamanho!=len(dados)-f.proxima){return false;}
+        if(erro==OK && tamanho==0){return false;}
+        self.e=erro;self.d=detalhe;self.c.append(slice_of(dados,f.proxima,tamanho));
+        return true;
+    }
+}
