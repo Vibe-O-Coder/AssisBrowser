@@ -12,6 +12,8 @@ import "padrao.assis";
 import "navegacao.assis";
 import "bibliotecas.assis";
 import "scripts.assis";
+import "motor/perfil.assis";
+import "motor/politica.assis";
 
 // Uma aba: documento HTDL, folha FluxStyle e o quadro diagramado.
 // Abre arquivos locais; páginas da rede chegam prontas por motor/rede
@@ -86,10 +88,13 @@ public final class Aba{
     private let vetorial:bool;
     // Script da página (AssisWeb) e, para desenvolvimento, um bytecode ASV3 pronto.
     private own script:scripts::Script;private own compilado:binary::Buffer;
+    // O script começa depois que a página abre (iniciar_script), com o storage do site.
+    private let script_pendente:bool;private own dados:perfil::Armazenamento;private own origem_dados:binary::Buffer;
 
     fn init(borrow mut self):void{
         self.url=new binary::Buffer();self.estilo_usado=new binary::Buffer();self.ancora= -1;self.ponta= -1;
         self.script=new scripts::Script();self.compilado=new binary::Buffer();
+        self.dados=new perfil::Armazenamento();self.origem_dados=new binary::Buffer();
     }
     /// Usa o bytecode ASV3 do arquivo `caminho` no lugar de compilar o script
     /// da página (desenvolvimento, até o navegador compilar sozinho).
@@ -190,13 +195,30 @@ public final class Aba{
     /// Script da página: roda o main e põe as mudanças no flowpage. Uma falha
     /// do script não impede a página de abrir.
     private fn ligar_script(borrow mut self):void{
-        self.pagina.script_clear();
+        self.pagina.script_clear();self.script_pendente=false;self.dados.limpar();self.origem_dados.clear();
         if(doctree::absent(scripts::no_do_script(self.loja.active_document()))){self.script.parar();return;}
         if(self.compilado.size()==0){self.script.sem_execucao(scripts::SEM_COMPILADOR,0);return;}
+        self.script.parar();self.script_pendente=true;
+    }
+    /// Roda o script da página que acabou de abrir, com o storage do site
+    /// guardado no perfil (só páginas da rede têm origem; as locais começam
+    /// vazias e não gravam nada).
+    fn iniciar_script(borrow mut self,borrow conta:perfil::Perfil):void{
+        if(!self.script_pendente || !self.aberta){return;}
+        self.script_pendente=false;
+        if(politica::remoto(self.url.as_slice()) && politica::origem(self.url.as_slice(),self.origem_dados)){
+            if(conta.ler_site(self.origem_dados.as_slice(),self.dados)!=perfil::OK){self.dados.limpar();}
+        }else{self.origem_dados.clear();}
         own codigo:binary::Buffer=new binary::Buffer();
         if(!fs::read_binary(self.compilado.as_slice(),codigo)){self.script.sem_execucao(scripts::INVALIDO,-1);return;}
-        self.script.carregar(self.loja.active_document(),codigo.as_slice(),1);
+        self.script.carregar(self.loja.active_document(),codigo.as_slice(),1,self.dados);
         if(!self.script.aplicar(self.pagina)){self.script.sem_execucao(scripts::PARADO,-4);self.pagina.script_clear();}
+        self.refazer(new doctree::NodeId(),new doctree::NodeId(),0);
+    }
+    /// Grava no perfil o que o script mudou no storage. OK se nada a gravar.
+    fn guardar_storage(borrow mut self,borrow mut conta:perfil::Perfil):int{
+        if(!self.script.guardar(self.dados) || self.origem_dados.size()==0){return perfil::OK;}
+        return conta.gravar_site(self.origem_dados.as_slice(),self.dados);
     }
     /// O script atende o clique no nó? Roda o evento e refaz o layout.
     private fn clique_do_script(borrow mut self,no:doctree::NodeId):bool{

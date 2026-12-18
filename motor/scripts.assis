@@ -2,6 +2,7 @@ namespace scripts;
 import "std/webpage.assis";
 import "std/flowpage.assis";
 import "std/binary.assis";
+import "motor/perfil.assis";
 
 // Script da página (AssisWeb): o bytecode ASV3 roda no webpage::Page, que
 // guarda o que a página muda nas próprias tabelas. Depois de cada evento, as
@@ -38,12 +39,14 @@ public final class Script{
     fn sem_execucao(borrow mut self,estado:int,detalhe:int):void{self.parar();self.estado_atual=estado;self.detalhe_atual=detalhe;}
 
     /// Carrega o bytecode para o documento e roda o main (evento Load).
-    /// `origem` identifica o site (instância da página no host).
-    fn carregar(borrow mut self,borrow documento:documents::Document,borrow codigo:slice<byte>,origem:int):int{
+    /// `origem` identifica o site (instância da página no host) e `dados` é o
+    /// storage guardado desse site (o script vê até 64 chaves de até 4096 bytes).
+    fn carregar(borrow mut self,borrow documento:documents::Document,borrow codigo:slice<byte>,origem:int,borrow dados:perfil::Armazenamento):int{
         self.parar();
         own pagina:webpage::Page=try_new webpage::Page(1,origem);
         own nos:*doctree::NodeId=try_alloc<doctree::NodeId>(webpage::max_nodes());own originais:*int=try_alloc<int>(webpage::max_nodes());
         if(pagina==null || !pagina.is_open() || nos==null || originais==null){self.estado_atual=INVALIDO;self.detalhe_atual= -4;return self.estado_atual;}
+        for(let k:int=0;k<dados.quantos();k++){pagina.storage_put(dados.chave(k),dados.valor(k));}
         val r:int=pagina.load(documento,codigo,16,200000,2000);
         if(r!=0){self.estado_atual=INVALIDO;self.detalhe_atual=r;return self.estado_atual;}
         // O índice do webpage é a ordem de htdl::query sobre os elementos (como em load).
@@ -112,6 +115,22 @@ public final class Script{
         if(!self.ativo()){return false;}
         if(self.pagina.deliver_response(id,status,corpo)!=0){return false;}
         self.rodar();return true;
+    }
+    /// Passa para `dados` o que o script gravou ou tirou do storage desde a
+    /// última vez. true se mudou algo. Um valor que estoura a cota do site fica
+    /// de fora (o site segue com o que já tinha).
+    fn guardar(borrow mut self,borrow mut dados:perfil::Armazenamento):bool{
+        if(self.pagina==null){return false;}let mudou:bool=false;
+        own chave:binary::Buffer=new binary::Buffer();own valor:binary::Buffer=new binary::Buffer();
+        for(let s:int=0;s<self.pagina.storage_slots();s++){
+            val f:int=self.pagina.storage_flags(s);if((f&1)==0){continue;}
+            chave.clear();valor.clear();
+            for(let b:int=0;b<self.pagina.storage_key_size(s);b++){chave.push(self.pagina.storage_key_byte(s,b));}
+            if((f&2)!=0){if(dados.tirar(chave.as_slice())){mudou=true;}continue;}
+            for(let b:int=0;b<self.pagina.storage_value_size(s);b++){valor.push(self.pagina.storage_value_byte(s,b));}
+            if(dados.por(chave.as_slice(),valor.as_slice())==perfil::OK){mudou=true;}
+        }
+        self.pagina.storage_clean();return mudou;
     }
     /// Linhas novas do console desde a última chamada, "nível: texto" por linha.
     fn console(borrow mut self,borrow mut saida:binary::Buffer):int{

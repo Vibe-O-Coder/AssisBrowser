@@ -68,6 +68,14 @@ COM_SCRIPT = '''<div type="document" version="0.1" lang="pt-BR">
 </div>
 '''
 
+VISITAS = '''import "std/web.assis";
+fn main() {
+    let n = storage::get_int("visitas") + 1;
+    storage::set_int("visitas", n);
+    console::log_number(n);
+}
+'''
+
 PEDIDOS = []
 
 
@@ -96,6 +104,7 @@ class Servidor(http.server.BaseHTTPRequestHandler):
             '/p.fs': (200, 'text/fluxstyle', FOLHA, ()),
             '/outra.htdl': (200, 'text/htdl', OUTRA, ()),
             '/s/pagina.htdl': (200, 'text/htdl', COM_SCRIPT, ()),
+            '/v/pagina.htdl': (200, 'text/htdl', COM_SCRIPT, ()),
             '/s/dados.txt': (200, 'text/plain; charset=utf-8', 'dados da mesma origem', ()),
             '/sem-tipo.htdl': (200, 'application/octet-stream', PAGINA, ()),
             '/html': (200, 'text/html; charset=utf-8', '<html><body>oi</body></html>', ()),
@@ -170,6 +179,27 @@ class Rede(unittest.TestCase):
         self.assertIn('/s/dados.txt', caminhos)
         self.assertIn('/sumiu', caminhos)
         self.assertEqual(len(caminhos), 4, caminhos)        # página, folha vizinha, dados e /sumiu; nada para outro.example
+
+    def test_storage_do_script_fica_no_perfil(self):
+        fonte = TMP / 'v.assis'
+        fonte.write_text(VISITAS, encoding='utf-8')
+        compilado = TMP / 'v.asv3'
+        c = harness.assis('build', fonte, '--target', 'page-asv2', '-o', compilado)
+        self.assertEqual(c.returncode, 0, c.stdout + c.stderr)
+        casa = Path(tempfile.mkdtemp(prefix='assisbrowser-casa-'))
+        ambiente = dict(os.environ, HOME=str(casa), APPDATA=str(casa), XDG_DATA_HOME=str(casa / 'dados'))
+        def visitar(*extra):
+            r = subprocess.run([str(BIN), self.base + '/v/pagina.htdl', '--texto', '--script-compilado', str(compilado), *extra],
+                               cwd=REPO, capture_output=True, text=True, encoding='utf-8', timeout=120, env=ambiente)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            return [l for l in r.stdout.splitlines() if l.startswith('console: ')]
+        self.assertEqual(visitar(), ['console: log: 1'])
+        self.assertEqual(visitar(), ['console: log: 2'])            # o perfil guardou o storage do site
+        self.assertEqual(visitar('--perfil', 'outro'), ['console: log: 1'])
+        self.assertEqual(visitar('--privado'), ['console: log: 1'])  # privado começa vazio e não grava nada
+        self.assertEqual(visitar(), ['console: log: 3'])
+        r = subprocess.run([str(BIN), '--sites'], cwd=REPO, capture_output=True, text=True, encoding='utf-8', timeout=60, env=ambiente)
+        self.assertIn('127.0.0.1', r.stdout + r.stderr)
 
     def test_pagina_htdl_com_folha_e_bloqueios(self):
         r = rodar(self.base + '/p.htdl', '--texto')
