@@ -9,7 +9,7 @@ muita personalização e segurança.
 > **Estado: 0.2.0.** Abre um documento HTDL local, aplica a folha FluxStyle e
 > desenha a página dentro da moldura do navegador, numa janela nativa (Linux
 > X11 e Windows, escritas em AssisScript puro sobre a ABI C do sistema) ou em
-> PNG, PPM e texto. Ainda sem rede, abas múltiplas ou scripts de página.
+> PNG, PPM e texto. Ainda sem scripts de página.
 > O plano está em [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
 
 ![Página inicial no AssisBrowser](docs/imagens/inicio.png)
@@ -50,7 +50,7 @@ e Enter na caixa de busca da página faz outra busca. Sem o serviço rodando,
 a aba explica como ligá-lo.
 
 `--busca google` ou `--busca duckduckgo` trocam o mecanismo de propósito; como
-a rede ainda está desligada, a aba diz que essa busca precisa de rede e nada é
+eles respondem HTML, que esta versão ainda não converte, a aba avisa e nada é
 enviado. Não há troca silenciosa de um mecanismo pelo outro.
 
 Na janela: roda do mouse, setas, Page Up/Down, Espaço, Home e End rolam;
@@ -82,9 +82,27 @@ corpos caem, se empilham e podem ser arrastados e arremessados com o mouse
 (veja `exemplos/movimento/bancada.htdl`).
 
 A folha de estilo é `--estilo arquivo.fs` ou, se omitida, o `.fs` com o mesmo
-nome ao lado do `.htdl`. Endereços de rede (`https://...`) são recusados nesta
-versão, sem nenhuma conexão; `file://`, caminhos locais e a busca da WebAssis
-em `127.0.0.1` abrem.
+nome ao lado do `.htdl`.
+
+## Rede (0.8.0)
+
+`assisbrowser https://exemplo.org/pagina.htdl` abre uma página HTDL pela rede.
+A rede roda num processo à parte, `assisbrowser-rede`, que fica na mesma pasta
+do navegador (`tools/construir.py` gera os dois) e usa a pilha do sistema: a
+libcurl no Linux, o WinHTTP no Windows. Sem ele, só a rede falha.
+
+- Só HTTPS, com os certificados do sistema. `http://` vira `https://`; HTTP
+  puro só para este computador (`localhost`, `127.0.0.1`, `[::1]`). Outros
+  esquemas são recusados sem conexão.
+- Cada pedido leva GET, `User-Agent: AssisBrowser/0.8.0` (igual para todos),
+  `Accept` de HTDL e `Sec-GPC: 1`. Nada de cookie, `Referer`, idioma, cache ou
+  proxy implícito.
+- Até 5 redirecionamentos, cada um conferido de novo; a barra mostra o
+  endereço final.
+- A folha `.fs` vizinha vem da mesma origem. Recursos de outra origem nunca
+  são pedidos; o selo da barra mostra `https` e quantos foram bloqueados.
+- Páginas HTML são recusadas por enquanto (o conversor entra na próxima
+  entrega). Não há downloads.
 
 O motor de página (`std/page*`, `frame*`, `viewer`, `reader`, `window`)
 mora em `std/` deste repositório. HTDL, FluxStyle e SansSCript vêm dos
@@ -123,11 +141,15 @@ teclado e o mouse falsos vêm de `tests/ferramentas/x11-entrada.assis`.
 | Caminho | O quê |
 | --- | --- |
 | `assisbrowser.assis` | programa: opções, abrir, desenhar, gravar |
-| `motor/aba.assis` | uma aba: carrega HTDL + FluxStyle, diagrama, recusa rede |
+| `motor/aba.assis` | uma aba: carrega HTDL + FluxStyle, diagrama |
 | `motor/pintor.assis` | pinta o quadro diagramado; métrica de texto do layout |
 | `motor/interface.assis` | moldura do navegador (abas, endereço, selo de privacidade) |
 | `motor/busca.assis` | texto da barra -> busca; WebAssis local, Google e DuckDuckGo |
-| `plataforma/local.assis` | conexão só para 127.0.0.1 (o serviço da WebAssis) |
+| `plataforma/local.assis` | conexão só para 127.0.0.1 (WebAssis e processo de rede) |
+| `motor/politica.assis` | política de rede: esquemas, HTTPS, origem, recursos (testável sem rede) |
+| `motor/rede.assis` | páginas da rede: redirecionamentos, folha vizinha, bloqueios |
+| `plataforma/processo.assis` | abre o processo de rede com canos (posix_spawn, CreateProcessW) |
+| `assisbrowser-rede.assis`, `rede/` | o processo de rede (std/http) e a conversa com ele |
 | `motor/navegacao.assis` | endereços relativos, histórico, edição da barra (testável sem tela) |
 | `motor/controle.assis` | o que teclas, roda e cliques fazem (testável sem tela) |
 | `plataforma/janela.assis` | janela nativa: Xlib (Linux) e user32/gdi32 (Windows) |

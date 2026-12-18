@@ -51,3 +51,12 @@ def construir(destino):
     if r.returncode != 0:
         raise AssertionError('falha ao compilar o navegador:\n' + r.stdout + r.stderr)
     return Path(destino)
+
+
+def construir_rede(destino, alvo=None):
+    """Compila o processo de rede (assisbrowser-rede) em `destino`."""
+    extra = ['--target', alvo] if alvo else []
+    r = assis('build', *extra, REPO / 'assisbrowser-rede.assis', '-o', destino)
+    if r.returncode != 0:
+        raise AssertionError('falha ao compilar o processo de rede:\n' + r.stdout + r.stderr)
+    return Path(destino)

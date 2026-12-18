@@ -1,6 +1,7 @@
 namespace navegacao;
 import "std/binary.assis";
 import "std/str.assis";
+import "motor/politica.assis";
 
 // Endereços, histórico e edição da barra de endereço. Nada aqui lê arquivo
 // ou desenha: tudo é testável sem tela (tests/teste-navegacao.assis).
@@ -8,7 +9,7 @@ import "std/str.assis";
 public const INVALIDO:int=0;
 public const FRAGMENTO:int=1;   // "#id" na mesma página
 public const PAGINA:int=2;      // outra página local
-public const REDE:int=3;        // esquema de rede (https://...), recusado nesta versão
+public const REDE:int=3;        // endereço de rede (https://...), aberto pela camada de rede
 
 public const LIMITE_HISTORICO:int=50;
 public const LIMITE_ENDERECO:int=4096;
@@ -56,6 +57,8 @@ public safe fn resolver(borrow base:slice<byte>,borrow href:slice<byte>,borrow m
     if(cerquilha==0){if(fragmento.size()==0){return INVALIDO;}return FRAGMENTO;}
     borrow alvo:slice<byte>=slice_of(href,0,cerquilha);
     if(de_rede(alvo)){saida.append(alvo);return REDE;}
+    // Página da rede: o relativo resolve pela URL dela (RFC 3986).
+    if(de_rede(base)){if(politica::resolver(base,alvo,saida)){return REDE;}saida.clear();return INVALIDO;}
     let inicio:int=0;if(str::starts_with(alvo,utf8("file://"))){inicio=7;}
     borrow caminho:slice<byte>=slice_of(alvo,inicio,len(alvo)-inicio);
     if(len(caminho)>0 && caminho[0]=='/'){saida.push(byte('/'));juntar(saida,caminho);return PAGINA;}

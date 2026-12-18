@@ -1,0 +1,220 @@
+namespace processo;
+// Processo auxiliar do navegador (hoje só o processo de rede).
+//
+// O navegador abre o auxiliar com dois canos: escreve a chave na entrada dele
+// e lê a porta que ele escolheu na saída. Nada vai na linha de comando (que
+// qualquer usuário da máquina vê) nem em arquivo. O navegador mantém a
+// entrada do auxiliar aberta enquanto vive: quando ela fecha (navegador
+// fechou ou caiu), o auxiliar vê o fim do cano e termina sozinho.
+//
+// Linux: posix_spawn com ambiente vazio (nada de proxy ou variável herdada).
+// Windows: CreateProcessW sem janela, só os dois canos herdáveis.
+import "std/binary.assis";
+
+public const FALHA:int= -1;     // não abriu (executável ausente, sem memória)
+public const MUDO:int= -2;      // abriu, mas não disse a porta (biblioteca ausente, caiu)
+
+/// Porta lida da saída do auxiliar: dígitos até a quebra de linha.
+safe fn porta_de(borrow texto:slice<byte>):int{
+    let n:int=0;let digitos:int=0;
+    for(let i:int=0;i<len(texto);i++){
+        val c:int=int(texto[i]);
+        if(c==10 || c==13){break;}
+        if(c<48 || c>57 || digitos>=5){return MUDO;}
+        n=n*10+c-48;digitos++;
+    }
+    if(digitos==0 || n<1 || n>65535){return MUDO;}
+    return n;
+}
+
+platform("linux"){
+extern("libc.so.6","unused.dll","pipe2") fn l_pipe(borrow mut fds:*i32,flags:i32):i32;
+extern("libc.so.6","unused.dll","close") fn l_close(fd:i32):i32;
+extern("libc.so.6","unused.dll","write") fn l_write(fd:i32,borrow dados:*byte,n:u64):int;
+extern("libc.so.6","unused.dll","read") fn l_read(fd:i32,borrow mut dados:*byte,n:u64):int;
+extern("libc.so.6","unused.dll","poll") fn l_poll(borrow mut fds:*i32,n:u64,ms:i32):i32;
+extern("libc.so.6","unused.dll","waitpid") fn l_waitpid(pid:i32,borrow mut estado:*i32,flags:i32):i32;
+extern("libc.so.6","unused.dll","readlink") fn l_readlink(borrow caminho:*byte,borrow mut saida:*byte,n:u64):int;
+extern("libc.so.6","unused.dll","posix_spawn_file_actions_init") fn l_acoes(borrow mut acoes:*byte):i32;
+extern("libc.so.6","unused.dll","posix_spawn_file_actions_adddup2") fn l_dup2(borrow mut acoes:*byte,fd:i32,novo:i32):i32;
+extern("libc.so.6","unused.dll","posix_spawn_file_actions_destroy") fn l_acoes_fim(borrow mut acoes:*byte):i32;
+extern("libc.so.6","unused.dll","posix_spawn") fn l_spawn(borrow mut pid:*i32,borrow caminho:*byte,borrow acoes:*byte,atributos:u64,borrow argv:*u64,borrow envp:*u64):i32;
+
+/// estado: [pid, fd da entrada do auxiliar]
+safe fn nativo_abrir(borrow caminho:*byte,borrow chave:slice<byte>,borrow mut estado:*int,prazo_ms:int):int{
+    own entrada:*i32=alloc<i32>(2);own saida:*i32=alloc<i32>(2);
+    own acoes:*byte=alloc<byte>(256);own pid:*i32=alloc<i32>(1);
+    own argv:*u64=alloc<u64>(2);own envp:*u64=alloc<u64>(1);
+    own linha:*byte=alloc<byte>(len(chave)+1);
+    for(let i:int=0;i<len(chave);i++){linha[i]=chave[i];}linha[len(chave)]=byte(10);
+    own bloco:*byte=alloc<byte>(16);own lido:binary::Buffer=new binary::Buffer();
+    own espera:*i32=alloc<i32>(2);
+    unsafe{
+        // O_CLOEXEC: só as pontas duplicadas em 0 e 1 chegam ao auxiliar.
+        if(l_pipe(entrada,i32(0x80000))!=i32(0)){return FALHA;}
+        if(l_pipe(saida,i32(0x80000))!=i32(0)){l_close(entrada[0]);l_close(entrada[1]);return FALHA;}
+        argv[0]=address_of(caminho);argv[1]=u64(0);envp[0]=u64(0);
+        let ok:bool=l_acoes(acoes)==i32(0);
+        ok=ok && l_dup2(acoes,entrada[0],i32(0))==i32(0) && l_dup2(acoes,saida[1],i32(1))==i32(0);
+        ok=ok && l_spawn(pid,caminho,acoes,u64(0),argv,envp)==i32(0);
+        l_acoes_fim(acoes);
+        l_close(entrada[0]);l_close(saida[1]);
+        if(!ok){l_close(entrada[1]);l_close(saida[0]);return FALHA;}
+        estado[0]=int(pid[0]);estado[1]=int(entrada[1]);
+        if(l_write(entrada[1],linha,u64(len(chave)+1))!=len(chave)+1){l_close(saida[0]);return MUDO;}
+        val fim:int=monotonic_ms()+prazo_ms;
+        while(lido.size()<16){
+            val resta:int=fim-monotonic_ms();
+            if(resta<=0){l_close(saida[0]);return MUDO;}
+            espera[0]=saida[0];espera[1]=i32(1);
+            if(l_poll(espera,u64(1),i32(resta))<=i32(0)){continue;}
+            val n:int=l_read(saida[0],bloco,u64(16));
+            if(n<=0){break;}
+            lido.append(slice_of(bloco,0,n));
+            if(bloco[n-1]==10){break;}
+        }
+        l_close(saida[0]);
+    }
+    return porta_de(lido.as_slice());
+}
+safe fn nativo_vivo(borrow estado:*int):bool{
+    if(estado[0]<=0){return false;}
+    own s:*i32=alloc<i32>(1);
+    unsafe{return l_waitpid(i32(estado[0]),s,i32(1))==i32(0);}   // WNOHANG
+}
+safe fn nativo_fechar(borrow mut estado:*int):void{
+    own s:*i32=alloc<i32>(1);
+    unsafe{
+        if(estado[1]>0){l_close(i32(estado[1]));}
+        // Fim do cano: o auxiliar sai em até ~200 ms. Recolhe sem bloquear.
+        if(estado[0]>0){
+            val fim:int=monotonic_ms()+1000;
+            while(monotonic_ms()<fim && l_waitpid(i32(estado[0]),s,i32(1))==i32(0)){sleep_ms(10);}
+        }
+    }
+    estado[0]=0;estado[1]=0;
+}
+public safe fn executavel(borrow mut saida:binary::Buffer):bool{
+    saida.clear();
+    own c:*byte=alloc<byte>(15);own b:*byte=alloc<byte>(4096);
+    val nome:slice<byte>=utf8("/proc/self/exe");for(let i:int=0;i<14;i++){c[i]=nome[i];}c[14]=byte(0);
+    let n:int=0;unsafe{n=l_readlink(c,b,u64(4096));}
+    if(n<=0 || n>=4096){return false;}
+    saida.append(slice_of(b,0,n));return true;
+}
+public safe fn extensao():borrow(static) slice<byte>{return utf8("");}
+}
+
+platform("windows-x64"){
+extern("unused.so","KERNEL32.dll","CreatePipe") fn w_pipe(borrow mut leitor:*u64,borrow mut escritor:*u64,borrow atributos:*u64,tamanho:u32):i32;
+extern("unused.so","KERNEL32.dll","SetHandleInformation") fn w_heranca(h:u64,mascara:u32,flags:u32):i32;
+extern("unused.so","KERNEL32.dll","CloseHandle") fn w_close(h:u64):i32;
+extern("unused.so","KERNEL32.dll","CreateProcessW") fn w_criar(aplicacao:u64,borrow mut comando:*u16,pa:u64,ta:u64,herdar:i32,flags:u32,ambiente:u64,pasta:u64,borrow inicio:*u64,borrow mut info:*u64):i32;
+extern("unused.so","KERNEL32.dll","WriteFile") fn w_write(h:u64,borrow dados:*byte,n:u32,borrow mut escritos:*u32,sobreposto:u64):i32;
+extern("unused.so","KERNEL32.dll","ReadFile") fn w_read(h:u64,borrow mut dados:*byte,n:u32,borrow mut lidos:*u32,sobreposto:u64):i32;
+extern("unused.so","KERNEL32.dll","PeekNamedPipe") fn w_espiar(h:u64,dados:u64,n:u32,lidos:u64,borrow mut disponivel:*u32,resto:u64):i32;
+extern("unused.so","KERNEL32.dll","WaitForSingleObject") fn w_esperar(h:u64,ms:u32):u32;
+extern("unused.so","KERNEL32.dll","GetModuleFileNameW") fn w_modulo(m:u64,borrow mut nome:*u16,n:u32):u32;
+extern("unused.so","KERNEL32.dll","MultiByteToWideChar") fn w_largo(pagina:u32,flags:u32,borrow entrada:*byte,n:i32,borrow mut saida:*u16,capacidade:i32):i32;
+extern("unused.so","KERNEL32.dll","WideCharToMultiByte") fn w_estreito(pagina:u32,flags:u32,borrow entrada:*u16,n:i32,borrow mut saida:*byte,capacidade:i32,padrao:u64,usado:u64):i32;
+
+/// estado: [handle do processo, handle da entrada do auxiliar]
+safe fn nativo_abrir(borrow caminho:*byte,borrow chave:slice<byte>,borrow mut estado:*int,prazo_ms:int):int{
+    own e_ler:*u64=alloc<u64>(1);own e_escrever:*u64=alloc<u64>(1);
+    own s_ler:*u64=alloc<u64>(1);own s_escrever:*u64=alloc<u64>(1);
+    own atributos:*u64=alloc<u64>(3);atributos[0]=u64(24);atributos[2]=u64(1);
+    own inicio:*u64=alloc<u64>(13);inicio[0]=u64(104);inicio[7]=u64(256)<<32;   // STARTF_USESTDHANDLES
+    own info:*u64=alloc<u64>(3);
+    val n:int=len(caminho)-1;
+    own largo:*u16=alloc<u16>(n+1);own comando:*u16=alloc<u16>(n+3);
+    own linha:*byte=alloc<byte>(len(chave)+1);
+    for(let i:int=0;i<len(chave);i++){linha[i]=chave[i];}linha[len(chave)]=byte(10);
+    own escritos:*u32=alloc<u32>(1);own lidos:*u32=alloc<u32>(1);own disponivel:*u32=alloc<u32>(1);
+    own bloco:*byte=alloc<byte>(16);own lido:binary::Buffer=new binary::Buffer();
+    unsafe{
+        val unidades:int=int(w_largo(u32(65001),u32(8),caminho,i32(n),largo,i32(n)));
+        if(unidades<1){return FALHA;}
+        largo[unidades]=u16(0);
+        // Linha de comando: o caminho entre aspas (o auxiliar não lê argumentos).
+        comando[0]=u16(34);for(let i:int=0;i<unidades;i++){comando[i+1]=largo[i];}comando[unidades+1]=u16(34);comando[unidades+2]=u16(0);
+        if(w_pipe(e_ler,e_escrever,atributos,u32(0))==i32(0)){return FALHA;}
+        if(w_pipe(s_ler,s_escrever,atributos,u32(0))==i32(0)){w_close(e_ler[0]);w_close(e_escrever[0]);return FALHA;}
+        // As pontas do navegador não são herdadas.
+        w_heranca(e_escrever[0],u32(1),u32(0));w_heranca(s_ler[0],u32(1),u32(0));
+        inicio[10]=e_ler[0];inicio[11]=s_escrever[0];inicio[12]=s_escrever[0];
+        // CREATE_NO_WINDOW; ambiente herdado (o WinHTTP não lê proxy dele).
+        val criou:bool=w_criar(address_of(largo),comando,u64(0),u64(0),i32(1),u32(0x08000000),u64(0),u64(0),inicio,info)!=i32(0);
+        w_close(e_ler[0]);w_close(s_escrever[0]);
+        if(!criou){w_close(e_escrever[0]);w_close(s_ler[0]);return FALHA;}
+        w_close(info[1]);
+        estado[0]=int(info[0]);estado[1]=int(e_escrever[0]);
+        if(w_write(e_escrever[0],linha,u32(len(chave)+1),escritos,u64(0))==i32(0)){w_close(s_ler[0]);return MUDO;}
+        val fim:int=monotonic_ms()+prazo_ms;
+        while(lido.size()<16){
+            if(monotonic_ms()>=fim){w_close(s_ler[0]);return MUDO;}
+            disponivel[0]=u32(0);
+            if(w_espiar(s_ler[0],u64(0),u32(0),u64(0),disponivel,u64(0))==i32(0)){break;}
+            if(disponivel[0]==u32(0)){sleep_ms(5);continue;}
+            if(w_read(s_ler[0],bloco,u32(1),lidos,u64(0))==i32(0) || lidos[0]==u32(0)){break;}
+            lido.push(bloco[0]);
+            if(bloco[0]==10){break;}
+        }
+        w_close(s_ler[0]);
+    }
+    return porta_de(lido.as_slice());
+}
+safe fn nativo_vivo(borrow estado:*int):bool{
+    if(estado[0]==0){return false;}
+    unsafe{return w_esperar(u64(estado[0]),u32(0))==u32(258);}   // WAIT_TIMEOUT
+}
+safe fn nativo_fechar(borrow mut estado:*int):void{
+    unsafe{
+        if(estado[1]!=0){w_close(u64(estado[1]));}
+        if(estado[0]!=0){w_esperar(u64(estado[0]),u32(1000));w_close(u64(estado[0]));}
+    }
+    estado[0]=0;estado[1]=0;
+}
+public safe fn executavel(borrow mut saida:binary::Buffer):bool{
+    saida.clear();
+    own nome:*u16=alloc<u16>(32768);own b:*byte=alloc<byte>(32768*3);
+    unsafe{
+        val n:int=int(w_modulo(u64(0),nome,u32(32768)));
+        if(n<=0 || n>=32768){return false;}
+        val m:int=int(w_estreito(u32(65001),u32(0),nome,i32(n),b,i32(32768*3),u64(0),u64(0)));
+        if(m<=0){return false;}
+        saida.append(slice_of(b,0,m));
+    }
+    return true;
+}
+public safe fn extensao():borrow(static) slice<byte>{return utf8(".exe");}
+}
+
+platform("macos"){
+safe fn nativo_abrir(borrow caminho:*byte,borrow chave:slice<byte>,borrow mut estado:*int,prazo_ms:int):int{return FALHA;}
+safe fn nativo_vivo(borrow estado:*int):bool{return false;}
+safe fn nativo_fechar(borrow mut estado:*int):void{}
+public safe fn executavel(borrow mut saida:binary::Buffer):bool{saida.clear();return false;}
+public safe fn extensao():borrow(static) slice<byte>{return utf8("");}
+}
+
+/// O auxiliar aberto pelo navegador. Fechar (ou destruir) a aba de controle
+/// encerra o auxiliar.
+public final class Auxiliar{
+    private own estado:*int;
+    fn init(borrow mut self):void{self.estado=alloc<int>(2);}
+    /// Abre `caminho` e entrega `chave` (uma linha). Devolve a porta (1..65535),
+    /// FALHA ou MUDO. Fecha um auxiliar anterior.
+    fn abrir(borrow mut self,borrow caminho:slice<byte>,borrow chave:slice<byte>,prazo_ms:int):int{
+        self.fechar();
+        if(len(caminho)==0 || len(caminho)>4096 || len(chave)==0 || len(chave)>256){return FALHA;}
+        own c:*byte=alloc<byte>(len(caminho)+1);
+        for(let i:int=0;i<len(caminho);i++){if(caminho[i]==0){return FALHA;}c[i]=caminho[i];}
+        c[len(caminho)]=byte(0);
+        val porta:int=nativo_abrir(c,chave,self.estado,prazo_ms);
+        if(porta<0){self.fechar();}
+        return porta;
+    }
+    fn vivo(borrow self):bool{return nativo_vivo(self.estado);}
+    fn fechar(borrow mut self):void{if(self.estado[0]!=0 || self.estado[1]!=0){nativo_fechar(self.estado);}}
+    fn drop(borrow mut self):void{self.fechar();}
+}

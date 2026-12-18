@@ -61,3 +61,8 @@ safe fn test_edicao():void{
     navegacao::apagar(t);assert(str::equals(t.as_slice(),utf8("aé")));
     navegacao::apagar(t);navegacao::apagar(t);navegacao::apagar(t);assert(t.size()==0);
 }
+safe fn test_relativo_em_pagina_da_rede():void{
+    resolve(utf8("https://a.org/d/p.htdl"),utf8("q.htdl"),utf8("https://a.org/d/q.htdl"),navegacao::REDE);
+    resolve(utf8("https://a.org/d/p.htdl"),utf8("/r.htdl"),utf8("https://a.org/r.htdl"),navegacao::REDE);
+    resolve(utf8("http://127.0.0.1:8000/d/p.htdl"),utf8("../q.htdl#x"),utf8("http://127.0.0.1:8000/q.htdl"),navegacao::REDE);
+}

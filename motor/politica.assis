@@ -1,0 +1,150 @@
+namespace politica;
+// Política de rede do navegador: o que pode sair da máquina e como.
+//
+// - Só HTTPS. "http://" vira "https://" sozinho, menos para o próprio
+//   computador (localhost, 127.0.0.1, [::1]), onde não há para quem vazar.
+// - Outros esquemas (ftp, data, javascript...) são recusados sem pedido.
+// - Endereço com usuário/senha, espaço, byte de controle ou fora de ASCII é
+//   recusado (o httpurl do AssisScript confere a sintaxe).
+// - Recursos de uma página (folha, SansSCript) só da mesma origem.
+//
+// Nada aqui abre conexão: tudo é testável sem rede (tests/teste-politica.assis).
+import "std/httpurl.assis";
+import "std/binary.assis";
+import "std/str.assis";
+
+public const OK:int=0;
+public const ESQUEMA:int=1;      // esquema que o navegador não busca
+public const INVALIDO:int=2;     // endereço mal formado
+
+public const LIMITE_ENDERECO:int=4096;
+/// Quantos redirecionamentos uma navegação segue.
+public const REDIRECIONAMENTOS:int=5;
+
+/// Começa com http:// ou https:// (sem diferença de caixa no esquema)?
+public safe fn remoto(borrow endereco:slice<byte>):bool{
+    return prefixo(endereco,utf8("https://")) || prefixo(endereco,utf8("http://"));
+}
+safe fn prefixo(borrow texto:slice<byte>,borrow esperado:slice<byte>):bool{
+    if(len(texto)<len(esperado)){return false;}
+    for(let i:int=0;i<len(esperado);i++){if(httpurl::lower(int(texto[i]))!=int(esperado[i])){return false;}}
+    return true;
+}
+safe fn igual_sem_caixa(borrow a:slice<byte>,borrow b:slice<byte>):bool{
+    if(len(a)!=len(b)){return false;}
+    for(let i:int=0;i<len(a);i++){if(httpurl::lower(int(a[i]))!=httpurl::lower(int(b[i]))){return false;}}
+    return true;
+}
+
+/// O host é este computador? Só as grafias exatas (sem DNS).
+public safe fn local_host(borrow host:slice<byte>):bool{
+    return igual_sem_caixa(host,utf8("localhost")) || str::equals(host,utf8("127.0.0.1")) || str::equals(host,utf8("[::1]"));
+}
+
+/// Host do endereço (já validado) ou vazio.
+public safe fn host(borrow endereco:slice<byte>):borrow(endereco) slice<byte>{
+    val p:httpurl::Parts=httpurl::parse(endereco);
+    if(p.status!=0){return slice_of(endereco,0,0);}
+    return slice_of(endereco,p.host_start,p.host_end-p.host_start);
+}
+
+/// Normaliza o endereço que vai ser buscado: esquema em minúsculas, http
+/// promovido a https fora do próprio computador. Devolve OK, ESQUEMA ou INVALIDO.
+public safe fn normalizar(borrow entrada:slice<byte>,borrow mut saida:binary::Buffer):int{
+    saida.clear();
+    if(len(entrada)==0 || len(entrada)>LIMITE_ENDERECO){return INVALIDO;}
+    for(let i:int=0;i<len(entrada);i++){val c:int=int(entrada[i]);if(c<=32 || c>=127){return INVALIDO;}}
+    if(!remoto(entrada)){
+        // Algo como "ftp://", "data:" ou "javascript:" nunca é buscado.
+        return ESQUEMA;
+    }
+    let resto:int=7;let seguro:bool=false;
+    if(prefixo(entrada,utf8("https://"))){resto=8;seguro=true;}
+    own candidato:binary::Buffer=new binary::Buffer();
+    if(seguro){candidato.append(utf8("https://"));}else{candidato.append(utf8("http://"));}
+    candidato.append(slice_of(entrada,resto,len(entrada)-resto));
+    val p:httpurl::Parts=httpurl::parse(candidato.as_slice());
+    if(p.status!=0){return INVALIDO;}
+    if(!seguro && !local_host(slice_of(candidato.as_slice(),p.host_start,p.host_end-p.host_start))){
+        // HTTP para fora vira HTTPS. A porta explícita 80 cai (vira a 443 padrão).
+        saida.append(utf8("https://"));
+        saida.append(slice_of(candidato.as_slice(),p.host_start,p.host_end-p.host_start));
+        if(p.port!=80){saida.push(byte(':'));saida.append_int(p.port);}
+        saida.append(slice_of(candidato.as_slice(),p.path_start,candidato.size()-p.path_start));
+        if(httpurl::parse(saida.as_slice()).status!=0){saida.clear();return INVALIDO;}
+        return OK;
+    }
+    saida.append(candidato.as_slice());
+    return OK;
+}
+
+/// Parte do endereço que vai ao servidor: sem o #fragmento.
+public safe fn sem_fragmento(borrow endereco:slice<byte>):borrow(endereco) slice<byte>{
+    let i:int=0;while(i<len(endereco) && endereco[i]!='#'){i++;}
+    return slice_of(endereco,0,i);
+}
+
+/// Mesma origem (esquema, host sem caixa, porta efetiva)?
+public safe fn mesma_origem(borrow a:slice<byte>,borrow b:slice<byte>):bool{return httpurl::same_origin(a,b);}
+
+/// Resolve `referencia` a partir de `base` (absoluta). false se recusada.
+public safe fn resolver(borrow base:slice<byte>,borrow referencia:slice<byte>,borrow mut saida:binary::Buffer):bool{
+    saida.clear();
+    own r:*byte=httpurl::resolve(base,referencia);
+    if(r==null || len(r)==0){return false;}
+    saida.append(slice_of(r,0,len(r)-1));
+    return true;
+}
+
+/// O tipo da resposta é HTDL? Aceita text/htdl; text/plain e
+/// application/octet-stream só quando o caminho termina em .htdl.
+public safe fn tipo_htdl(borrow tipo:slice<byte>,borrow endereco:slice<byte>):bool{
+    let fim:int=0;while(fim<len(tipo) && tipo[fim]!=';'){fim++;}
+    while(fim>0 && tipo[fim-1]==' '){fim--;}
+    borrow t:slice<byte>=slice_of(tipo,0,fim);
+    if(igual_sem_caixa(t,utf8("text/htdl"))){return true;}
+    val p:httpurl::Parts=httpurl::parse(endereco);
+    if(p.status!=0){return false;}
+    borrow caminho:slice<byte>=slice_of(endereco,p.path_start,p.path_end-p.path_start);
+    if(!str::ends_with(caminho,utf8(".htdl"))){return false;}
+    return len(t)==0 || igual_sem_caixa(t,utf8("text/plain")) || igual_sem_caixa(t,utf8("application/octet-stream"));
+}
+public safe fn tipo_html(borrow tipo:slice<byte>):bool{
+    return prefixo(tipo,utf8("text/html")) || prefixo(tipo,utf8("application/xhtml"));
+}
+
+/// Endereço vizinho com outra extensão: ".../p.htdl" -> ".../p.fs" (mesma
+/// origem por construção). false se o caminho não termina em .htdl.
+public safe fn vizinho(borrow endereco:slice<byte>,borrow extensao:slice<byte>,borrow mut saida:binary::Buffer):bool{
+    saida.clear();
+    val p:httpurl::Parts=httpurl::parse(endereco);
+    if(p.status!=0){return false;}
+    borrow caminho:slice<byte>=slice_of(endereco,p.path_start,p.path_end-p.path_start);
+    if(!str::ends_with(caminho,utf8(".htdl"))){return false;}
+    saida.append(slice_of(endereco,0,p.path_end-5));saida.append(extensao);
+    return true;
+}
+
+/// Conta recursos (atributo src="...") de outra origem no HTDL. Eles nunca
+/// são buscados; o número aparece no selo de privacidade.
+public safe fn bloqueados(borrow fonte:slice<byte>,borrow pagina:slice<byte>):int{
+    let n:int=0;
+    let i:int=0;
+    while(i+5<len(fonte)){
+        if(fonte[i]=='s' && fonte[i+1]=='r' && fonte[i+2]=='c' && fonte[i+3]=='=' && (fonte[i+4]=='"' || fonte[i+4]==39) &&
+           (i==0 || fonte[i-1]==' ' || fonte[i-1]==9 || fonte[i-1]==10 || fonte[i-1]==13)){
+            val aspa:byte=fonte[i+4];
+            let fim:int=i+5;while(fim<len(fonte) && fonte[fim]!=aspa){fim++;}
+            borrow valor:slice<byte>=slice_of(fonte,i+5,fim-i-5);
+            if(len(valor)>0){
+                own alvo:binary::Buffer=new binary::Buffer();
+                // Outro host, //cdn ou esquema estranho (data:) conta como bloqueado.
+                if(!resolver(pagina,valor,alvo)){n++;}
+                else if(!mesma_origem(pagina,alvo.as_slice())){n++;}
+            }
+            i=fim;
+        }
+        i++;
+    }
+    return n;
+}

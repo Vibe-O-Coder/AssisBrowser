@@ -1,0 +1,170 @@
+// assisbrowser-rede: o processo de rede do AssisBrowser.
+//
+// O navegador abre este programa sozinho na primeira página da rede; não é
+// para rodar à mão. Lê a chave (64 hex) da entrada, escuta em 127.0.0.1 numa
+// porta livre e escreve a porta na saída. Cada pedido do navegador traz a
+// chave e um endereço; a resposta volta com status, tipo, Location e corpo.
+//
+// Por que um processo à parte: a libcurl (Linux) é carregada só aqui. Sem
+// ela, só a rede falha e o navegador continua abrindo páginas locais. E o
+// código que lida com TLS e HTTP de servidores estranhos fica fora do
+// processo que tem a janela e os dados das abas.
+//
+// O que cada pedido leva (e não leva): GET, User-Agent fixo, Accept de HTDL,
+// Sec-GPC: 1. Nada de cookie, Referer, idioma, cache, proxy implícito ou
+// redirecionamento automático (o navegador decide cada salto). TLS sempre
+// verificado pelos certificados do sistema.
+//
+// Termina quando a entrada fecha (navegador fechou ou caiu).
+import "std/http.assis";
+import "std/loopback.assis";
+import "std/binary.assis";
+import "std/str.assis";
+import "rede/protocolo.assis";
+import "motor/politica.assis";
+
+// Igual para todo mundo: a versão do navegador e nada mais.
+safe fn agente():borrow(static) slice<byte>{return utf8("AssisBrowser/0.8.0");}
+const PRAZO_PEDIDO_MS:int=20000;
+const PRAZO_CONVERSA_MS:int=5000;
+
+platform("linux"){
+extern("libc.so.6","unused.dll","read") fn l_read(fd:i32,borrow mut dados:*byte,n:u64):int;
+extern("libc.so.6","unused.dll","poll") fn l_poll(borrow mut fds:*i32,n:u64,ms:i32):i32;
+/// Lê uma linha da entrada (a chave), até `limite` bytes.
+safe fn ler_entrada(borrow mut saida:binary::Buffer,limite:int):bool{
+    own b:*byte=alloc<byte>(1);
+    while(saida.size()<limite){
+        let n:int=0;unsafe{n=l_read(i32(0),b,u64(1));}
+        if(n!=1){return false;}
+        if(b[0]==10){return true;}
+        saida.push(b[0]);
+    }
+    return false;
+}
+/// A entrada ainda está aberta? (fechada = o navegador saiu)
+safe fn navegador_vivo():bool{
+    own p:*i32=alloc<i32>(2);p[0]=i32(0);p[1]=i32(1);   // POLLIN
+    own b:*byte=alloc<byte>(1);
+    unsafe{
+        val r:i32=l_poll(p,u64(1),i32(0));
+        if(r<i32(0)){return false;}
+        if(r==i32(0)){return true;}
+        // revents: POLLHUP (16) ou POLLERR (8) = fechou; dado extra é ignorado.
+        val eventos:int=(int(p[1])>>16)&65535;
+        if((eventos&24)!=0){return false;}
+        return l_read(i32(0),b,u64(1))>0;
+    }
+}
+}
+platform("windows-x64"){
+extern("unused.so","KERNEL32.dll","GetStdHandle") fn w_padrao(qual:u32):u64;
+extern("unused.so","KERNEL32.dll","ReadFile") fn w_read(h:u64,borrow mut dados:*byte,n:u32,borrow mut lidos:*u32,sobreposto:u64):i32;
+extern("unused.so","KERNEL32.dll","PeekNamedPipe") fn w_espiar(h:u64,dados:u64,n:u32,lidos:u64,borrow mut disponivel:*u32,resto:u64):i32;
+safe fn ler_entrada(borrow mut saida:binary::Buffer,limite:int):bool{
+    own b:*byte=alloc<byte>(1);own lidos:*u32=alloc<u32>(1);
+    while(saida.size()<limite){
+        unsafe{if(w_read(w_padrao(u32(4294967286)),b,u32(1),lidos,u64(0))==i32(0) || lidos[0]!=u32(1)){return false;}}
+        if(b[0]==10){return true;}
+        if(b[0]!=13){saida.push(b[0]);}
+    }
+    return false;
+}
+safe fn navegador_vivo():bool{
+    own d:*u32=alloc<u32>(1);
+    unsafe{return w_espiar(w_padrao(u32(4294967286)),u64(0),u32(0),u64(0),d,u64(0))!=i32(0);}
+}
+}
+platform("macos"){
+safe fn ler_entrada(borrow mut saida:binary::Buffer,limite:int):bool{return false;}
+safe fn navegador_vivo():bool{return false;}
+}
+
+/// Faz o GET e monta a resposta para o navegador.
+safe fn buscar(borrow mut cliente:http::Client,borrow endereco:slice<byte>,borrow mut saida:binary::Buffer):void{
+    // Defesa em profundidade: o navegador já aplicou a política, mas o
+    // processo de rede confere de novo (só https, ou http para este computador).
+    own normal:binary::Buffer=new binary::Buffer();
+    if(politica::normalizar(endereco,normal)!=politica::OK || !str::equals(normal.as_slice(),endereco) ||
+       len(politica::sem_fragmento(endereco))!=len(endereco)){
+        protocolo::responder(saida,protocolo::RECUSADO,0,utf8(""),utf8(""),utf8(""));return;
+    }
+    own url:*byte=try_alloc<byte>(len(endereco)+1);
+    own campos:http::Headers=try_new http::Headers();
+    if(url==null || campos==null || !campos.available()){protocolo::responder(saida,protocolo::MEMORIA,0,utf8(""),utf8(""),utf8(""));return;}
+    for(let i:int=0;i<len(endereco);i++){url[i]=endereco[i];}url[len(endereco)]=byte(0);
+    
+    val ok:bool=campos.add(utf8("User-Agent"),agente()) &&
+        campos.add(utf8("Accept"),utf8("text/htdl, text/fluxstyle, text/sansscript, text/html;q=0.8")) &&
+        campos.add(utf8("Sec-GPC"),utf8("1"));
+    if(!ok){protocolo::responder(saida,protocolo::MEMORIA,0,utf8(""),utf8(""),utf8(""));return;}
+    own r:http::Response=cliente.get_with_headers(url,campos,PRAZO_PEDIDO_MS,protocolo::LIMITE_CORPO);
+    val e:int=r.error();
+    if(e!=0){
+        let erro:int=protocolo::CONEXAO;
+        if(e== -5){erro=protocolo::CERTIFICADO;}
+        else if(e== -3){erro=protocolo::PRAZO;}
+        else if(e== -2 || e== -8){erro=protocolo::GRANDE;}
+        else if(e== -1){erro=protocolo::RECUSADO;}
+        else if(e== -6){erro=protocolo::MEMORIA;}
+        protocolo::responder(saida,erro,0,utf8(""),utf8(""),utf8(""));return;
+    }
+    protocolo::responder(saida,protocolo::OK,r.status_code(),r.header(utf8("content-type")),r.header(utf8("location")),r.body());
+}
+
+/// Uma conversa: lê o pedido, confere a chave, responde e fecha.
+safe fn atender(borrow mut servidor:loopback::Server,vaga:int,borrow chave:slice<byte>,borrow mut cliente:http::Client,
+                borrow mut bloco:*byte,borrow mut entrada:binary::Buffer,borrow mut saida:binary::Buffer):void{
+    entrada.clear();saida.clear();
+    val prazo:int=monotonic_ms()+PRAZO_CONVERSA_MS;
+    let linhas:int=0;
+    while(linhas<3){
+        if(monotonic_ms()>=prazo || entrada.size()>protocolo::LIMITE_PEDIDO){servidor.disconnect(vaga);return;}
+        val lidos:int=servidor.receive(vaga,bloco,1024);
+        if(lidos== -2){let ignorado:int=servidor.wait(0,10);continue;}
+        if(lidos<=0){servidor.disconnect(vaga);return;}
+        for(let i:int=0;i<lidos;i++){entrada.push(bloco[i]);if(bloco[i]==10){linhas++;}}
+    }
+    borrow d:slice<byte>=entrada.as_slice();
+    borrow h:slice<byte>=protocolo::cabecalho();
+    if(!str::starts_with(d,h)){servidor.disconnect(vaga);return;}
+    val a:protocolo::Linha=protocolo::linha(d,len(h));
+    if(a.proxima<0 || !protocolo::mesma_chave(slice_of(d,a.inicio,a.tamanho),chave)){servidor.disconnect(vaga);return;}
+    val b:protocolo::Linha=protocolo::linha(d,a.proxima);
+    if(b.proxima!=len(d)){servidor.disconnect(vaga);return;}
+    buscar(cliente,slice_of(d,b.inicio,b.tamanho),saida);
+    let enviados:int=0;
+    val prazo_envio:int=monotonic_ms()+PRAZO_PEDIDO_MS;
+    while(enviados<saida.size()){
+        if(monotonic_ms()>=prazo_envio){break;}
+        let n:int=saida.size()-enviados;if(n>len(bloco)){n=len(bloco);}
+        for(let i:int=0;i<n;i++){bloco[i]=saida.get(enviados+i);}
+        val foram:int=servidor.send(vaga,bloco,n);
+        if(foram== -2){let ignorado:int=servidor.wait(1<<vaga,10);continue;}
+        if(foram<=0){break;}
+        enviados+=foram;
+    }
+    servidor.disconnect(vaga);
+}
+
+safe fn main():int{
+    own chave:binary::Buffer=new binary::Buffer();
+    if(!ler_entrada(chave,128) || chave.size()!=64){return 2;}
+    own servidor:loopback::Server=try_new loopback::Server(0,2);
+    if(servidor==null || servidor.port()==0){return 3;}
+    own cliente:http::Client=new http::Client();
+    print(servidor.port());
+    own bloco:*byte=alloc<byte>(16384);
+    own entrada:binary::Buffer=new binary::Buffer();
+    own saida:binary::Buffer=new binary::Buffer();
+    while(navegador_vivo()){
+        val pronto:int=servidor.wait(0,200);
+        if(pronto== -1){return 4;}
+        if(pronto==0){continue;}
+        val vaga:int=servidor.accept();
+        if(vaga== -1){return 4;}
+        if(vaga<0){continue;}
+        atender(servidor,vaga,chave.as_slice(),cliente,bloco,entrada,saida);
+    }
+    return 0;
+}
