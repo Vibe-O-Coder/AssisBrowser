@@ -127,7 +127,7 @@ safe fn local_profile(borrow document:documents::Document,forms:int):int{
     let reference_work:int=0;borrow tree:doctree::Tree=document.nodes();let n:doctree::NodeId=htdl::query(tree,0,utf8(""),new doctree::NodeId());
     while(!doctree::absent(n)){
         val k:int=htdl::kind(tree,n);
-        if(k==11 || k==23 || (k>63 && k!=68 && k!=SCENE && !scene_part(k)) || (forms==0 && ((k>=20 && k<=22) || k==53 || k==54))){return 203;}
+        if(k==23 || (k>63 && k!=68 && k!=SCENE && !scene_part(k)) || (forms==0 && ((k>=20 && k<=22) || k==53 || k==54))){return 203;}
         if(k==21 && forms<2 && pageedit::kind(tree,n)!=1){return 203;}
         if(k==20){
             reference_work+=document.source_size();
@@ -135,7 +135,8 @@ safe fn local_profile(borrow document:documents::Document,forms:int):int{
         }
         val live:doctree::NodeId=htdl::attribute(tree,n,24);
         if(!doctree::absent(live) && !htdl::value_equals(tree,live,utf8("off"))){return 203;}
-        for(let key:int=25;key<=30;key++){if(!doctree::absent(htdl::attribute(tree,n,key))){return 203;}}
+        // on:click (25) goes to the page script (AssisWeb); other events are not supported yet.
+        for(let key:int=26;key<=30;key++){if(!doctree::absent(htdl::attribute(tree,n,key))){return 203;}}
         if(k==17 && htdl::version(tree)<2){reference_work+=document.source_size();if(reference_work>8000000){return 401;}val href:doctree::NodeId=htdl::attribute(tree,n,15);
             val size:int=htdl::value_size(tree,href);if(size<2 || size>257 || htdl::value_byte(tree,href,0)!=byte(35)){return 203;}
             own id:*byte=try_alloc<byte>(size-1);if(id==null){return 401;}
@@ -161,6 +162,9 @@ public final class Frame{
     private own pieces:*Piece;private own first_piece:*int;private let piece_total:int;
     private let code:int;private let failed:doctree::NodeId;private let active:bool;
     private let composed:bool;private let sealed:bool;private let motion_revision:int;
+    // Page script changes (AssisWeb), copied from flowpage at layout time.
+    private own changed_nodes:*doctree::NodeId;private own changed_flags:*int;private own changed_at:*int;private own changed_size:*int;
+    private own changed_text:*byte;private let changed_total:int;
     private fn fail(borrow mut self,code:int,node:doctree::NodeId):void{
         if(self.code==0){self.code=code;self.failed=node;}
     }
@@ -169,6 +173,34 @@ public final class Frame{
     }
     private fn find(borrow self,node:doctree::NodeId):int{
         for(let i:int=0;i<self.count;i++){if(same(self.node(i),node)){return i;}}return -1;
+    }
+    /// Index of the page script change for this node, or -1.
+    private fn change(borrow self,node:doctree::NodeId):int{
+        for(let i:int=0;i<self.changed_total;i++){if(same(self.changed_nodes[i],node)){return i;}}return -1;
+    }
+    private fn copy_changes(borrow mut self,borrow page:flowpage::Page):bool{
+        val total:int=page.script_changes();if(total==0){return true;}
+        let room:int=0;for(let i:int=0;i<total;i++){room+=len(page.script_text(i));}
+        self.changed_nodes=try_alloc<doctree::NodeId>(total);self.changed_flags=try_alloc<int>(total);self.changed_at=try_alloc<int>(total);
+        self.changed_size=try_alloc<int>(total);self.changed_text=try_alloc<byte>(room+1);
+        if(self.changed_nodes==null || self.changed_flags==null || self.changed_at==null || self.changed_size==null || self.changed_text==null){return false;}
+        let used:int=0;
+        for(let i:int=0;i<total;i++){
+            self.changed_nodes[i]=page.script_node(i);self.changed_flags[i]=page.script_flags(i);
+            borrow t:slice<byte>=page.script_text(i);self.changed_at[i]=used;self.changed_size[i]=len(t);
+            for(let k:int=0;k<len(t);k++){self.changed_text[used+k]=t[k];}used+=len(t);
+        }
+        self.changed_total=total;return true;
+    }
+    /// Text the page script put in the node; runs of spaces collapse as in HTDL.
+    private fn put_changed(borrow mut self,c:int):bool{
+        let pending:bool=false;
+        for(let k:int=0;k<self.changed_size[c];k++){
+            val b:byte=self.changed_text[self.changed_at[c]+k];
+            if(htdl::space(int(b))){pending=true;continue;}
+            if(pending && self.used>0 && self.content[self.used-1]!=32 && self.content[self.used-1]!=10){if(!self.put(byte(32))){return false;}}
+            pending=false;if(!self.put(b)){return false;}
+        }return true;
     }
     private fn put(borrow mut self,c:byte):bool{
         if(self.used==len(self.content)){self.fail(401,new doctree::NodeId());return false;}
@@ -180,7 +212,10 @@ public final class Frame{
     private fn hidden(borrow self,borrow tree:doctree::Tree,node:doctree::NodeId):bool{
         let n:doctree::NodeId=node;
         while(!doctree::absent(n)){
-            if(htdl::value_equals(tree,htdl::attribute(tree,n,7),utf8("true"))){return true;}
+            // The page script decides "hidden" for the nodes it changed; others follow the attribute.
+            let c:int= -1;if(tree.kind(n)==1){c=self.change(n);}
+            if(c>=0){if((self.changed_flags[c]&flowpage::SCRIPT_HIDDEN)!=0){return true;}}
+            else if(htdl::value_equals(tree,htdl::attribute(tree,n,7),utf8("true"))){return true;}
             // model, camera e light (e os model dentro de model) são do compositor 3D.
             if(tree.kind(n)==1 && scene_part(htdl::kind(tree,n))){return true;}
             // dialog começa fechado (HTDL 0.3): só aparece com open="true".
@@ -201,11 +236,20 @@ public final class Frame{
     /// Junta o texto dos descendentes. Sem `preserve`, espaços seguidos viram
     /// um só (como no HTML); `break` vira quebra de linha (byte 10).
     private fn collect_text(borrow mut self,borrow tree:doctree::Tree,node:doctree::NodeId,preserve:bool):bool{
+        val own_change:int=self.change(node);
+        if(own_change>=0 && (self.changed_flags[own_change]&flowpage::SCRIPT_TEXT)!=0){return self.put_changed(own_change);}
         let n:doctree::NodeId=tree.first_child(node);val end:doctree::NodeId=self.after(tree,node);
         val start:int=self.used;let pending:bool=false;val open:int=self.inline_total;
         while(!doctree::absent(n) && !same(n,end)){
             if(self.recording){self.close_inlines(open,n);}
             if(self.hidden(tree,n)){n=self.after(tree,n);continue;}
+            if(tree.kind(n)==1){
+                val c:int=self.change(n);
+                if(c>=0 && (self.changed_flags[c]&flowpage::SCRIPT_TEXT)!=0){
+                    if(pending){if(!self.put(byte(32))){return false;}pending=false;}
+                    if(!self.put_changed(c)){return false;}n=self.after(tree,n);continue;
+                }
+            }
             if(tree.kind(n)==1 && htdl::kind(tree,n)==29){if(!self.put(byte(10))){return false;}pending=false;n=self.after(tree,n);continue;}
             if(self.recording && tree.kind(n)==1 && styled_inline(htdl::kind(tree,n))){
                 // O espaço antes do trecho fica fora dele (não é sublinhado nem pintado).
@@ -268,11 +312,12 @@ public final class Frame{
         // Cap before arithmetic; includes bounded box/line storage and text workspace.
         if(document.source_size()>1048576 || max_bytes<6000000+2*document.source_size()){self.fail(401,new doctree::NodeId());return;}
         val profile:int=editing_profile(document);if(profile!=0){self.fail(profile,new doctree::NodeId());return;}
-        self.data=try_alloc<int>(256*STRIDE);self.content=try_alloc<byte>(2*document.source_size()+2048);self.runs=try_alloc<pageframe::Run>(32768);
+        self.data=try_alloc<int>(256*STRIDE);self.content=try_alloc<byte>(2*document.source_size()+2048+2*65536);self.runs=try_alloc<pageframe::Run>(32768);
         self.inlines=try_alloc<pageframe::TextSpan>(4096);self.stops=try_alloc<doctree::NodeId>(4096);
         self.pieces=try_alloc<pageframe::Piece>(32768);self.first_piece=try_alloc<int>(32768);
         if(self.data==null || self.content==null || self.runs==null || self.inlines==null || self.stops==null ||
            self.pieces==null || self.first_piece==null){self.fail(401,new doctree::NodeId());return;}
+        if(!self.copy_changes(page)){self.fail(401,new doctree::NodeId());return;}
         self.width=width;self.height=height;self.scroll=scroll_y;
         self.instance_id=document.instance();self.semantic=document.semantic_version();self.revision=frame_version;
         if(page.document_instance()==document.instance()){self.style=page.version();}
@@ -431,6 +476,7 @@ public final class Frame{
                             self.fail(303,node);return;
                         }
                         self.data[p+44]=int(htdl::value_equals(tree,htdl::attribute(tree,node,22),utf8("true")));
+                        val scripted:int=self.change(node);if(scripted>=0){self.data[p+44]=int((self.changed_flags[scripted]&flowpage::SCRIPT_CHECKED)!=0);}
                         self.data[p+43]=self.control_of(tree,node);
                         if(self.data[p+43]==CONTROL_RANGE){self.data[p+44]= -1;self.data[p+42]=self.range_value(tree,node);}
                     }
@@ -639,7 +685,9 @@ public final class Frame{
     }
     /// Desativado pelo próprio atributo ou por um group (fieldset) desativado acima.
     private fn disabled(borrow self,borrow tree:doctree::Tree,node:doctree::NodeId):bool{
-        if(htdl::value_equals(tree,htdl::attribute(tree,node,8),utf8("true"))){return true;}
+        val c:int=self.change(node);
+        if(c>=0){if((self.changed_flags[c]&flowpage::SCRIPT_DISABLED)!=0){return true;}}
+        else if(htdl::value_equals(tree,htdl::attribute(tree,node,8),utf8("true"))){return true;}
         let n:doctree::NodeId=tree.parent(node);
         while(!doctree::absent(n)){
             if(tree.kind(n)==1 && htdl::kind(tree,n)==53 && htdl::value_equals(tree,htdl::attribute(tree,n,8),utf8("true"))){return true;}

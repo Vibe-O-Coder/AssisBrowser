@@ -14,6 +14,8 @@ public const PROPERTIES:int=29;
 
 /// One immutable FS program and two preallocated page output/context banks.
 /// This is a trusted local host API, not a page capability or geometry engine.
+/// Mudanças do script da página (AssisWeb), em Page.script_set.
+public const SCRIPT_HIDDEN:int=1;public const SCRIPT_DISABLED:int=2;public const SCRIPT_CHECKED:int=4;public const SCRIPT_TEXT:int=256;
 public final class Page{
     private own program:fluxstyle::Program;
     // Folha padrão do navegador (origem do navegador). Avaliada à parte; em
@@ -25,6 +27,10 @@ public final class Page{
     private let next_instance:int;private let next_semantic:int;private let revision:int;
     private let evaluated:int;private let reused:int;private let begun:bool;private let active:bool;
     private let error:htdl::Diagnostic;private let failed_node:doctree::NodeId;
+    // AssisWeb: o que o script da página mudou, por nó (até 1024 nós e 65536
+    // bytes de texto). O navegador põe aqui; o pageframe lê no próximo layout.
+    private own changed_nodes:*doctree::NodeId;private own changed_flags:*int;private own changed_at:*int;
+    private own changed_size:*int;private own changed_text:*byte;private let changed_total:int;private let changed_used:int;
 
     fn init(borrow mut self,borrow source:slice<byte>,max_nodes:int,input_capacity:int,max_bytes:int):void{
         self.error=new htdl::Diagnostic(401,0,0,1,1,1,1);
@@ -203,6 +209,30 @@ public final class Page{
     fn value(borrow self,borrow document:documents::Document,node:doctree::NodeId,property:int):fluxstyle::Number{
         if(!self.has(document,node,property)){return new fluxstyle::Number(204,0);}
         return new fluxstyle::Number(0,self.data[self.offset+self.find(node)*self.stride+3+property]);
+    }
+    /// Esquece as mudanças do script (página nova ou script parado).
+    fn script_clear(borrow mut self):void{self.changed_total=0;self.changed_used=0;}
+    /// Mudança do script no nó: `flags` usa SCRIPT_HIDDEN, SCRIPT_DISABLED,
+    /// SCRIPT_CHECKED e, com SCRIPT_TEXT, o texto do nó vira `value`.
+    /// false sem memória ou passou do limite.
+    fn script_set(borrow mut self,node:doctree::NodeId,flags:int,borrow value:slice<byte>):bool{
+        if(self.changed_nodes==null){
+            self.changed_nodes=try_alloc<doctree::NodeId>(1024);self.changed_flags=try_alloc<int>(1024);self.changed_at=try_alloc<int>(1024);
+            self.changed_size=try_alloc<int>(1024);self.changed_text=try_alloc<byte>(65536);
+        }
+        if(self.changed_nodes==null || self.changed_flags==null || self.changed_at==null || self.changed_size==null || self.changed_text==null){return false;}
+        let size:int=0;if((flags&SCRIPT_TEXT)!=0){size=len(value);}
+        if(self.changed_total==1024 || size>65536-self.changed_used){return false;}
+        val i:int=self.changed_total;
+        self.changed_nodes[i]=node;self.changed_flags[i]=flags;self.changed_at[i]=self.changed_used;self.changed_size[i]=size;
+        for(let k:int=0;k<size;k++){self.changed_text[self.changed_used+k]=value[k];}
+        self.changed_used+=size;self.changed_total++;return true;
+    }
+    fn script_changes(borrow self):int{return self.changed_total;}
+    fn script_node(borrow self,i:int):doctree::NodeId{assert(i>=0 && i<self.changed_total);return self.changed_nodes[i];}
+    fn script_flags(borrow self,i:int):int{assert(i>=0 && i<self.changed_total);return self.changed_flags[i];}
+    fn script_text(borrow self,i:int):borrow(self) slice<byte>{
+        assert(i>=0 && i<self.changed_total);return slice_of(self.changed_text,self.changed_at[i],self.changed_size[i]);
     }
     fn close(borrow mut self):void{
         self.active=false;self.begun=false;self.count=0;

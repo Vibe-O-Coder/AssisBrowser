@@ -1,0 +1,12 @@
+<div type="document" version="0.1" lang="pt-BR">
+  <div type="head">
+    <div type="title">Contador</div>
+    <div type="script" src="./contador.assis" format="source"></div>
+  </div>
+  <div type="body">
+    <div type="heading" level="1">Contador</div>
+    <div type="paragraph" id="count">sem script</div>
+    <div type="button" id="add" on:click="increment">Somar um</div>
+    <div type="button" id="reset" on:click="reset">Zerar</div>
+  </div>
+</div>

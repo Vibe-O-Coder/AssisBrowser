@@ -1,0 +1,19 @@
+import "std/web.assis";
+fn main() {
+    state::set_int("count", 0);
+    show_count();
+    console::log("contador pronto");
+}
+fn increment(event: Event) {
+    state::set_int("count", state::get_int("count") + 1);
+    show_count();
+    console::log_number(state::get_int("count"));
+}
+fn reset(event: Event) {
+    state::set_int("count", 0);
+    show_count();
+    console::log("zerado");
+}
+fn show_count() {
+    document::require_by_id("count").set_number(state::get_int("count"));
+}

@@ -213,6 +213,42 @@ página, um nó por linha. A proposta com as fases seguintes (AT-SPI por D-Bus e
 AssisScript, MSAA depois de `export fn` no AssisScript, NSAccessibility com a
 janela macOS) está em https://claude.ai/artifact/W1zyNmJyr5wPW4EQERWgfy.
 
+## Scripts AssisWeb na aba (0.8.2)
+
+O `script` do head (`format="source"`) roda no `webpage::Page` do AssisScript,
+como bytecode ASV3, isolado da janela: a página só lê e muda o que a API
+AssisWeb deixa (texto, oculto, desabilitado, marcado, estado, console).
+
+- `motor/scripts.assis` (`Script`): carrega o bytecode com o documento, roda o
+  `main` (evento Load) e os eventos da fila com limite de trabalho, e entrega
+  os cliques. O índice dos nós do webpage é a ordem de `htdl::query`, a mesma
+  que ele usa no `load`.
+- As mudanças nunca tocam o documento HTDL. Depois de cada evento a aba põe
+  no `flowpage::Page` o que mudou (`script_set`: `SCRIPT_TEXT`,
+  `SCRIPT_HIDDEN`, `SCRIPT_DISABLED`, `SCRIPT_CHECKED`), e o `pageframe` lê isso
+  no próximo layout: o texto do nó troca o dos filhos, e oculto/desabilitado
+  valem no lugar dos atributos. Foco, campos digitados e marcas seguem iguais,
+  porque os nós não mudam.
+- Clique do mouse, Enter ou Espaço num `button` com `on:click` viram o evento
+  do script. O `pageframe` passa a aceitar `script` e `on:click`; os outros
+  eventos (chaves 26..30) continuam recusados.
+- O console vai para o terminal, uma linha `console: nível: texto` por
+  entrada. Script recusado ou parado não impede a página de abrir; o
+  terminal diz o código.
+
+Compilar a fonte depende da decisão em
+https://claude.ai/artifact/Bq6iVztcEuH5TFqroAxfB3 (processo auxiliar,
+recomendado). Até lá a página abre sem o script e o terminal avisa; para
+desenvolvimento, `--script-compilado <arquivo.asv3>` roda um bytecode pronto
+(`assis build pagina.assis --target page-asv2 -o pagina.asv3`). Exemplo em
+`exemplos/assisweb/contador.htdl`.
+
+`net`: a cada volta do laço a aba entrega os pedidos do script. Só GET de uma
+página da rede para a **mesma origem** sai, pelo mesmo processo de rede das
+páginas (sem seguir redirecionamento; o status volta para o script). Outra
+origem, POST ou página local recebem -1 sem nada sair da máquina; falha de
+rede vira -2. Falta o `storage` (no perfil).
+
 ## Cenas 3D da HTDL 0.7 (0.8.1)
 
 `scene` (tipo 70) já é aceita, mas o compositor 3D ainda não existe (é da
