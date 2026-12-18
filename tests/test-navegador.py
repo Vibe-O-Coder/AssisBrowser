@@ -93,18 +93,65 @@ class Navegador(unittest.TestCase):
             self.assertNotEqual(r.returncode, 0, src)
             self.assertIn('código 208', r.stdout, src)    # H208 no components: a página não abre
 
-    def test_cena_3d_mostra_o_conteudo_alternativo(self):
-        # HTDL 0.7: sem compositor 3D, model/camera/light somem e o resto da scene aparece.
+    def test_cena_3d_desenhada(self):
+        # HTDL 0.7 + FS 0.5: o compositor 3D desenha a scene; o conteúdo alternativo some.
+        saida = TMP / 'cena-3d.png'
+        r = rodar('exemplos/cena-3d.htdl', '--png', saida, '--largura', 900, '--altura', 640)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, _, pixel = ler_png(saida)
+        canais = lambda c: ((c >> 16) & 255, (c >> 8) & 255, c & 255)
+        self.assertEqual(pixel(30, 160), 0xdfe7ee)                 # fundo da scene (style scene)
+        r_, g, b = canais(pixel(380, 280)); self.assertTrue(r_ > 150 and g < 120 and b < 100, hex(pixel(380, 280)))  # caixa, face iluminada
+        r2, g2, b2 = canais(pixel(450, 290)); self.assertTrue(r2 > g2 and r2 < r_, hex(pixel(450, 290)))           # outra face, mais escura
+        r_, g, b = canais(pixel(585, 410)); self.assertTrue(b > r_ + 60, hex(pixel(585, 410)))                     # esfera azul
+        r_, g, b = canais(pixel(100, 560)); self.assertTrue(abs(r_ - b) < 30 and 150 < r_ < 220, hex(pixel(100, 560)))  # chão
         r = rodar('exemplos/cena-3d.htdl', '--texto')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn('Seu navegador não mostra 3D', r.stdout)
+        self.assertNotIn('Seu navegador não mostra 3D', r.stdout)
         self.assertIn('Depois da cena.', r.stdout)
         r = rodar('exemplos/cena-3d.htdl', '--arvore')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         linhas = r.stdout.splitlines()
         self.assertIn('      grupo "Vitrine 3D do tênis"', linhas)
-        self.assertIn('        parágrafo "Seu navegador não mostra 3D: veja a foto do tênis abaixo."', linhas)
-        self.assertEqual(len(linhas), 12, r.stdout)       # nenhum nó para model, camera ou light
+        self.assertEqual(len(linhas), 11, r.stdout)       # nenhum nó para model, camera, light ou alternativo
+
+    def cena(self, nome, corpo, folha, movimento=None, largura=400, altura=300):
+        pasta = TMP / ('cena-' + nome); pasta.mkdir(exist_ok=True)
+        (pasta / 'p.htdl').write_text('<div type="document" version="0.7" lang="pt-BR"><div type="head"><div type="title">Cena</div></div>'
+                                      '<div type="body"><div type="main"><div type="scene" a11y-label="Cena" width="320" height="240">'
+                                      + corpo + '</div></div></div></div>', encoding='utf-8')
+        (pasta / 'p.fs').write_text('fluxstyle 0.5;\nstyle scene { background: #ffffff; }\n' + folha, encoding='utf-8')
+        if movimento:
+            (pasta / 'p.sscr').write_text(movimento, encoding='utf-8')
+        saida = pasta / 'p.png'
+        r = rodar(pasta / 'p.htdl', '--png', saida, '--largura', largura, '--altura', altura, '--avancar', 400)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return ler_png(saida)[2]
+
+    def test_cena_3d_profundidade_e_giro(self):
+        # A cena começa em (16, 96) na janela de 400x300; o centro dela fica em (176, 216).
+        cubo = '<div type="model" shape="box" id="perto" alt="perto"></div>'
+        # O cubo azul vem depois no documento, mas está atrás: o z-buffer deixa o vermelho na frente.
+        pixel = self.cena('profundidade', cubo + '<div type="model" shape="box" id="longe" alt="longe"></div>',
+                          'style #perto { background: #ff0000; } style #longe { x: 0.3; z: -2; scaleX: 3; scaleY: 3; background: #0000ff; }')
+        self.assertEqual((pixel(176, 216) >> 16) & 255 > 100 and pixel(176, 216) & 255 < 60, True, hex(pixel(176, 216)))
+        self.assertGreater(pixel(290, 216) & 255, 100)            # o azul aparece em volta
+        # De frente, um cubo sem giro mostra uma face só (mesma cor dos dois lados do centro).
+        reto = self.cena('reto', cubo, 'style #perto { background: #808080; }')
+        self.assertEqual(reto(160, 216), reto(192, 216))
+        self.assertEqual(reto(30, 120), 0xffffff)
+        # Girado 45 graus em Y, duas faces aparecem com tons diferentes.
+        girado = self.cena('girado', cubo, 'style #perto { rotateY: 45deg; background: #808080; }')
+        self.assertNotEqual(girado(150, 216), girado(202, 216))
+
+    def test_cena_3d_com_molas_do_sanscript_04(self):
+        cubo = '<div type="model" shape="box" id="perto" alt="perto"></div>'
+        folha = 'style #perto { rotateY: 45deg; background: #808080; }'
+        sem = self.cena('sem-mola', cubo, folha)
+        com = self.cena('com-mola', cubo, folha, 'ssc 0.4;\nmotion Giro { spring(target: fs.target.rotateY, preset: bouncy) -> presentation.rotateY; }\nbind #perto to Giro;\n')
+        # A mola começa no destino: o desenho é o mesmo, e a página com SSC 0.4 abre sem erro.
+        for xy in [(150, 216), (202, 216), (176, 150)]:
+            self.assertEqual(sem(*xy), com(*xy), xy)
 
     def test_script_assisweb_roda_o_main_e_avisa_sem_compilador(self):
         pagina = 'exemplos/assisweb/contador.htdl'

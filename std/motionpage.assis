@@ -68,7 +68,7 @@ public final class Page{
            styles.document_instance()!=document.instance() || self.revision==9223372036854775807){return self.fail(403,new doctree::NodeId());}
         self.next_instance=document.instance();self.next_semantic=document.semantic_version();self.next_style=styles.version();
         self.pending_motions=try_new owned::OwnedArray<sanscript::Motion>();
-        own values:*int=try_alloc<int>(29);
+        own values:*int=try_alloc<int>(38);
         if(self.pending_motions==null || values==null){return self.fail(403,new doctree::NodeId());}
         let node:doctree::NodeId=htdl::query(document.nodes(),0,utf8(""),new doctree::NodeId());
         while(!doctree::absent(node)){
@@ -77,10 +77,10 @@ public final class Page{
                 if(self.pending_count==256){return self.fail(403,node);}
                 own scratch:fluxstyle::Style=try_new fluxstyle::Style();
                 if(scratch==null || !scratch.is_ready()){return self.fail(403,node);}
-                // All 29 FS 0.3 outputs: SSC 0.2 springs also follow target.scale/rotate/opacity.
-                let mask:int=0;for(let key:int=1;key<=29;key++){
+                // All 38 FS 0.5 outputs: SSC springs also follow target.scale/rotate/opacity and the 3D targets.
+                let mask:int=0;for(let key:int=1;key<=38;key++){
                     values[key-1]=0;if(styles.has(document,node,key)){mask|=1<<(key-1);values[key-1]=styles.value(document,node,key).value;}}
-                if(!scratch.commit(node,styles.version(),mask,slice_of(values,0,29))){return self.fail(403,node);}
+                if(!scratch.commit(node,styles.version(),mask,slice_of(values,0,38))){return self.fail(403,node);}
                 own motion:sanscript::Motion=self.program.attach(document,node,scratch);
                 if(motion==null){return self.fail(403,node);}if(!motion.is_open()){return self.fail(motion.status(),node);}
                 self.pending_channels+=motion.channels();if(self.pending_channels>256){return self.fail(403,node);}
@@ -182,7 +182,7 @@ public final class Page{
     /// Does a `motion` bound to `node` drive offsetX/offsetY? Asked with both FS
     /// targets present, so the answer does not depend on the current style.
     private fn offset_spring(borrow mut self,borrow document:documents::Document,node:doctree::NodeId):bool{
-        own scratch:fluxstyle::Style=try_new fluxstyle::Style();own values:*int=try_alloc<int>(29);
+        own scratch:fluxstyle::Style=try_new fluxstyle::Style();own values:*int=try_alloc<int>(38);
         if(scratch==null || values==null || !scratch.is_ready()){return false;}
         for(let k:int=0;k<29;k++){values[k]=0;}
         if(!scratch.commit(node,1,(1<<13)|(1<<14),slice_of(values,0,29))){return false;}

@@ -9,7 +9,7 @@ muita personalização e segurança.
 > **Estado: 0.2.0.** Abre um documento HTDL local, aplica a folha FluxStyle e
 > desenha a página dentro da moldura do navegador, numa janela nativa (Linux
 > X11 e Windows, escritas em AssisScript puro sobre a ABI C do sistema) ou em
-> PNG, PPM e texto. Scripts de página em AssisWeb desde a 0.8.5.
+> PNG, PPM e texto. Scripts de página em AssisWeb desde a 0.8.5 e cenas 3D desde a 0.9.0.
 > O plano está em [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
 
 ![Página inicial no AssisBrowser](docs/imagens/inicio.png)
@@ -120,6 +120,14 @@ assisbrowser --limpar-site exemplo.org       # apaga decisões e dados do site
 ```
 
 `ASSISBROWSER_PERFIS` troca a pasta base (testes, instalação portátil).
+
+### Cenas 3D (0.9.0)
+
+A `scene` da HTDL 0.7 aparece em 3D: formas prontas (`model shape="box"`,
+`sphere`, `plane`, `cylinder`, `cone`), posicionadas, giradas e escaladas pelo
+FluxStyle 0.5 e animadas por molas do SansSCript 0.4, num compositor por
+software próprio. Veja `exemplos/cena-3d.htdl` e a seção "Cenas 3D" de
+[docs/ARQUITETURA.md](docs/ARQUITETURA.md).
 
 ### Scripts de página (0.8.5)
 

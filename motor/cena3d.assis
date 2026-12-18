@@ -1,0 +1,211 @@
+namespace cena3d;
+import "std/pageframe.assis";
+import "std/fluxspace.assis";
+import "raster.assis";
+
+// Compositor 3D por software (etapa 2 do FS/SSC 1.0): desenha uma scene do HTDL 0.7
+// com os destinos do FluxStyle 0.5 (ou a apresentação das molas do SansSCript 0.4).
+// Tudo inteiro: posições Q16, matrizes do fluxspace, profundidade com z-buffer.
+//
+// Formas prontas têm tamanho 1 (cubo de aresta 1, esfera de diâmetro 1, plano 1x1 em XZ,
+// cilindro e cone de diâmetro 1 e altura 1), centradas na origem do model.
+// Sem camera, a câmera padrão fica em z = 4 olhando para -z, com campo de visão de 50 graus.
+// Sem light, luz ambiente 0.35 e uma direcional vinda de cima, da esquerda e da frente.
+
+/// Triângulos por página (regra da HTDL 0.7) e área máxima de uma scene em pixels.
+public const MAX_TRIANGULOS:int=65536;public const MAX_PIXELS:int=4194304;
+const UM:int=65536;
+const DISTANCIA:int=262144;      // câmera padrão: z = 4
+const CAMPO:int=3276800;         // 50 graus
+const PERTO:int=3277;            // 0.05 unidade
+const AMBIENTE:int=22938;        // 0.35
+const DIRECIONAL:int=52429;      // 0.8
+
+public value struct V3{let x:int;let y:int;let z:int;}
+/// Resultado de um desenho: triângulos desenhados e se o limite da página foi atingido.
+public value struct Resultado{let triangulos:int;let estourou:bool;}
+
+pure fn sub(a:V3,b:V3):V3{return new V3(a.x-b.x,a.y-b.y,a.z-b.z);}
+pure fn ponto(m:fluxspace::Matrix,v:V3):V3{val r:fluxspace::Vec3=fluxspace::apply(m,new fluxspace::Vec3(v.x,v.y,v.z));return new V3(r.x,r.y,r.z);}
+/// Raiz quadrada inteira (piso) de n >= 0.
+public pure fn raiz(n:int):int{
+    if(n<=0){return 0;}let x:int=n;let y:int=(x+1)/2;
+    while(y<x){x=y;y=(x+n/x)/2;}return x;
+}
+/// Vetor normalizado para comprimento 65536 (zero continua zero).
+pure fn unitario(v:V3):V3{
+    // Reduz antes de elevar ao quadrado para não estourar 64 bits.
+    let a:V3=v;while(a.x>1073741824 || a.x< -1073741824 || a.y>1073741824 || a.y< -1073741824 || a.z>1073741824 || a.z< -1073741824){a=new V3(a.x/2,a.y/2,a.z/2);}
+    val n:int=raiz(a.x*a.x+a.y*a.y+a.z*a.z);if(n==0){return new V3(0,0,0);}
+    return new V3(a.x*UM/n,a.y*UM/n,a.z*UM/n);
+}
+pure fn escalar(a:V3,b:V3):int{return (a.x*b.x+a.y*b.y+a.z*b.z)>>16;}
+/// Produto vetorial de dois vetores Q16 (reduzidos para caber em 64 bits), resultado em escala arbitrária.
+pure fn vetorial_de(a:V3,b:V3):V3{
+    val ax:int=a.x>>4;val ay:int=a.y>>4;val az:int=a.z>>4;val bx:int=b.x>>4;val by:int=b.y>>4;val bz:int=b.z>>4;
+    return new V3(ay*bz-az*by,az*bx-ax*bz,ax*by-ay*bx);
+}
+/// Ponto do mundo no espaço da câmera: R^T (p - t), com a câmera só girada (sem escala).
+pure fn na_camera(c:fluxspace::Matrix,p:V3):V3{
+    val dx:int=p.x-c.x;val dy:int=p.y-c.y;val dz:int=p.z-c.z;
+    return new V3((c.m0*dx+c.m3*dy+c.m6*dz+8388608)>>24,(c.m1*dx+c.m4*dy+c.m7*dz+8388608)>>24,(c.m2*dx+c.m5*dy+c.m8*dz+8388608)>>24);
+}
+
+/// Malha de uma forma pronta: até 1024 vértices (3 ints) e 2048 triângulos (3 índices).
+public final class Malha{
+    private own v:*int;private own t:*int;private let nv:int;private let nt:int;
+    fn init(borrow mut self):void{self.v=try_alloc<int>(1024*3);self.t=try_alloc<int>(2048*3);}
+    fn is_open(borrow self):bool{return self.v!=null && self.t!=null;}
+    fn vertices(borrow self):int{return self.nv;}
+    fn triangulos(borrow self):int{return self.nt;}
+    fn vertice(borrow self,i:int):V3{return new V3(self.v[i*3],self.v[i*3+1],self.v[i*3+2]);}
+    fn indice(borrow self,i:int,k:int):int{return self.t[i*3+k];}
+    private fn add(borrow mut self,x:int,y:int,z:int):int{val i:int=self.nv;self.v[i*3]=x;self.v[i*3+1]=y;self.v[i*3+2]=z;self.nv++;return i;}
+    /// Triângulo virado para fora (a forma é convexa e contém a origem).
+    private fn tri(borrow mut self,a:int,b:int,c:int):void{
+        val pa:V3=self.vertice(a);val pb:V3=self.vertice(b);val pc:V3=self.vertice(c);
+        val n:V3=vetorial_de(sub(pb,pa),sub(pc,pa));
+        val centro:V3=new V3((pa.x+pb.x+pc.x)/3,(pa.y+pb.y+pc.y)/3,(pa.z+pb.z+pc.z)/3);
+        val p:int=self.nt*3;self.t[p]=a;
+        if((n.x>>8)*(centro.x>>8)+(n.y>>8)*(centro.y>>8)+(n.z>>8)*(centro.z>>8)<0){self.t[p+1]=c;self.t[p+2]=b;}else{self.t[p+1]=b;self.t[p+2]=c;}
+        self.nt++;
+    }
+    private fn quad(borrow mut self,a:int,b:int,c:int,d:int):void{self.tri(a,b,c);self.tri(a,c,d);}
+    /// 1 box, 2 sphere, 3 plane, 4 cylinder, 5 cone; outras não têm malha.
+    fn montar(borrow mut self,forma:int):void{
+        self.nv=0;self.nt=0;val h:int=UM/2;
+        if(forma==1){
+            for(let i:int=0;i<8;i++){let x:int= -h;let y:int= -h;let z:int= -h;if((i&1)!=0){x=h;}if((i&2)!=0){y=h;}if((i&4)!=0){z=h;}self.add(x,y,z);}
+            self.quad(0,1,3,2);self.quad(4,5,7,6);self.quad(0,1,5,4);self.quad(2,3,7,6);self.quad(0,2,6,4);self.quad(1,3,7,5);
+        }else if(forma==3){
+            self.add(-h,0,-h);self.add(h,0,-h);self.add(h,0,h);self.add(-h,0,h);
+            // Plano: os dois lados aparecem (o desenho não descarta as costas dele); normal para +y.
+            val p:int=0;self.t[p]=0;self.t[p+1]=2;self.t[p+2]=1;self.t[p+3]=0;self.t[p+4]=3;self.t[p+5]=2;self.nt=2;
+        }else if(forma==2){
+            val anel:int=16;val faixas:int=10;
+            for(let a:int=0;a<=faixas;a++){
+                val lat:int= -90*UM+a*180*UM/faixas;val r:int=(fluxspace::cos_deg(lat)>>14)/2;val y:int=(fluxspace::sin_deg(lat)>>14)/2;
+                for(let b:int=0;b<anel;b++){val lon:int=b*360*UM/anel;
+                    self.add((r*(fluxspace::cos_deg(lon)>>14))>>16,y,(r*(fluxspace::sin_deg(lon)>>14))>>16);}}
+            for(let a:int=0;a<faixas;a++){for(let b:int=0;b<anel;b++){
+                val i0:int=a*anel+b;val i1:int=a*anel+(b+1)%anel;val j0:int=i0+anel;val j1:int=i1+anel;
+                if(a>0){self.tri(i0,i1,j1);}if(a<faixas-1){self.tri(i0,j1,j0);}}}
+        }else if(forma==4 || forma==5){
+            val lados:int=20;
+            for(let b:int=0;b<lados;b++){val lon:int=b*360*UM/lados;
+                val x:int=(fluxspace::cos_deg(lon)>>14)/2;val z:int=(fluxspace::sin_deg(lon)>>14)/2;
+                self.add(x,-h,z);if(forma==4){self.add(x,h,z);}}
+            val baixo:int=self.add(0,-h,0);val cima:int=self.add(0,h,0);
+            for(let b:int=0;b<lados;b++){val c:int=(b+1)%lados;
+                if(forma==4){self.quad(b*2,c*2,c*2+1,b*2+1);self.tri(baixo,b*2,c*2);self.tri(cima,b*2+1,c*2+1);}
+                else{self.tri(b,c,cima);self.tri(baixo,b,c);}}
+        }
+    }
+}
+
+/// Luzes de uma scene: ambiente e até 8 luzes (direção para a luz, ou posição de luz pontual).
+final class Luzes{
+    let ambiente:int;let n:int;private own d:*int;
+    fn init(borrow mut self):void{self.d=try_alloc<int>(8*5);}
+    fn is_open(borrow self):bool{return self.d!=null;}
+    fn add(borrow mut self,pontual:bool,v:V3,intensidade:int):void{
+        if(self.n==8){return;}val p:int=self.n*5;self.d[p]=int(pontual);self.d[p+1]=v.x;self.d[p+2]=v.y;self.d[p+3]=v.z;self.d[p+4]=intensidade;self.n++;
+    }
+    /// Brilho (Q16) de uma face com normal unitária `n` e centro `c`.
+    fn brilho(borrow self,n:V3,c:V3):int{
+        let b:int=self.ambiente;
+        for(let i:int=0;i<self.n;i++){val p:int=i*5;let l:V3=new V3(self.d[p+1],self.d[p+2],self.d[p+3]);
+            if(self.d[p]!=0){l=unitario(sub(l,c));}
+            val k:int=escalar(n,l);if(k>0){b+=(k*self.d[p+4])>>16;}}
+        if(b>UM){return UM;}return b;
+    }
+}
+
+pure fn tingir(cor:int,brilho:int):int{
+    val r:int=(((cor>>24)&255)*brilho)>>16;val g:int=(((cor>>16)&255)*brilho)>>16;val b:int=(((cor>>8)&255)*brilho)>>16;
+    return (r<<24)|(g<<16)|(b<<8)|(cor&255);
+}
+
+/// Desenha a scene da caixa `caixa_i` do quadro na área `alvo` da tela, limitada a `recorte`.
+/// `usados` são os triângulos já desenhados nesta página.
+public safe fn desenhar(borrow frame:pageframe::Frame,caixa_i:int,borrow mut tela:raster::Tela,alvo:raster::Area,recorte:raster::Area,usados:int):Resultado{
+    val area:raster::Area=raster::cortar(raster::cortar(alvo,recorte),tela.inteira());
+    if(area.largura<1 || area.altura<1 || area.largura*area.altura>MAX_PIXELS || alvo.altura<1){return new Resultado(0,false);}
+    val total:int=frame.scene_item_count();if(total==0){return new Resultado(0,false);}
+    own mundo:*int=try_alloc<int>(total*12);own z:*int=try_alloc<int>(area.largura*area.altura);
+    own malha:Malha=try_new Malha();own luzes:Luzes=try_new Luzes();
+    if(mundo==null || z==null || malha==null || !malha.is_open() || luzes==null || !luzes.is_open()){return new Resultado(0,false);}
+    for(let i:int=0;i<area.largura*area.altura;i++){z[i]=9223372036854775807;}
+    // Transformação de cada item no mundo (o pai vem antes do filho na ordem do documento).
+    let camera:int= -1;let tem_luz:bool=false;
+    for(let i:int=0;i<total;i++){val it:pageframe::SceneItem=frame.scene_item_at(i);if(it.scene!=caixa_i){continue;}
+        let sx:int=it.scale_x;let sy:int=it.scale_y;let sz:int=it.scale_z;if(it.role!=71){sx=UM;sy=UM;sz=UM;}
+        let m:fluxspace::Matrix=fluxspace::build(it.x,it.y,it.z,it.rotate_x,it.rotate_y,it.rotate_z,sx,sy,sz);
+        if(it.parent>=0){val q:int=it.parent*12;
+            m=fluxspace::compose(new fluxspace::Matrix(mundo[q],mundo[q+1],mundo[q+2],mundo[q+3],mundo[q+4],mundo[q+5],mundo[q+6],mundo[q+7],mundo[q+8],mundo[q+9],mundo[q+10],mundo[q+11]),m);}
+        val p:int=i*12;mundo[p]=m.m0;mundo[p+1]=m.m1;mundo[p+2]=m.m2;mundo[p+3]=m.m3;mundo[p+4]=m.m4;mundo[p+5]=m.m5;
+        mundo[p+6]=m.m6;mundo[p+7]=m.m7;mundo[p+8]=m.m8;mundo[p+9]=m.x;mundo[p+10]=m.y;mundo[p+11]=m.z;
+        if(it.role==72 && camera<0){camera=i;}
+        if(it.role==73){tem_luz=true;
+            if(it.shape==1){luzes.ambiente+=AMBIENTE;}
+            else if(it.shape==2){luzes.add(false,unitario(new V3(m.m2,m.m5,m.m8)),DIRECIONAL);}
+            else{luzes.add(true,new V3(m.x,m.y,m.z),DIRECIONAL);}}
+    }
+    if(!tem_luz){luzes.ambiente=AMBIENTE;luzes.add(false,unitario(new V3(-22938,36045,49152)),DIRECIONAL);}
+    else if(luzes.ambiente==0){luzes.ambiente=9830;}
+    let cam:fluxspace::Matrix=fluxspace::build(0,0,DISTANCIA,0,0,0,UM,UM,UM);
+    if(camera>=0){val q:int=camera*12;cam=new fluxspace::Matrix(mundo[q],mundo[q+1],mundo[q+2],mundo[q+3],mundo[q+4],mundo[q+5],mundo[q+6],mundo[q+7],mundo[q+8],mundo[q+9],mundo[q+10],mundo[q+11]);}
+    val olho:V3=new V3(cam.x,cam.y,cam.z);
+    // Distância focal em pixels (Q16) para o campo de visão vertical.
+    val focal:int=fluxspace::div_round((alvo.altura*32768)*(fluxspace::cos_deg(CAMPO/2)>>8),fluxspace::sin_deg(CAMPO/2)>>8);
+    val cx:int=alvo.x*UM+alvo.largura*32768;val cy:int=alvo.y*UM+alvo.altura*32768;
+    let desenhados:int=0;
+    for(let i:int=0;i<total;i++){val it:pageframe::SceneItem=frame.scene_item_at(i);
+        if(it.scene!=caixa_i || it.role!=71 || it.shape<1 || it.shape>5){continue;}
+        malha.montar(it.shape);val q:int=i*12;
+        val m:fluxspace::Matrix=new fluxspace::Matrix(mundo[q],mundo[q+1],mundo[q+2],mundo[q+3],mundo[q+4],mundo[q+5],mundo[q+6],mundo[q+7],mundo[q+8],mundo[q+9],mundo[q+10],mundo[q+11]);
+        for(let t:int=0;t<malha.triangulos();t++){
+            if(usados+desenhados>=MAX_TRIANGULOS){return new Resultado(desenhados,true);}
+            val a:V3=ponto(m,malha.vertice(malha.indice(t,0)));val b:V3=ponto(m,malha.vertice(malha.indice(t,1)));val c:V3=ponto(m,malha.vertice(malha.indice(t,2)));
+            let n:V3=unitario(vetorial_de(sub(b,a),sub(c,a)));
+            val centro:V3=new V3((a.x+b.x+c.x)/3,(a.y+b.y+c.y)/3,(a.z+b.z+c.z)/3);
+            val vista:int=escalar(n,unitario(sub(olho,centro)));
+            if(vista<=0){if(it.shape!=3){continue;}n=new V3(-n.x,-n.y,-n.z);}
+            val cor:int=tingir(it.color,luzes.brilho(n,centro));
+            val ca:V3=na_camera(cam,a);val cb:V3=na_camera(cam,b);val cc:V3=na_camera(cam,c);
+            val ra:fluxspace::Projected=fluxspace::project(new fluxspace::Vec3(ca.x,ca.y,ca.z),focal,cx,cy,PERTO);
+            val rb:fluxspace::Projected=fluxspace::project(new fluxspace::Vec3(cb.x,cb.y,cb.z),focal,cx,cy,PERTO);
+            val rc:fluxspace::Projected=fluxspace::project(new fluxspace::Vec3(cc.x,cc.y,cc.z),focal,cx,cy,PERTO);
+            // Sem recorte pelo plano perto ainda: um triângulo que passa atrás da câmera não aparece.
+            if(!ra.visible || !rb.visible || !rc.visible){continue;}
+            triangulo(tela,z,area,ra,rb,rc,cor);desenhados++;
+        }
+    }
+    return new Resultado(desenhados,false);
+}
+
+/// Preenche um triângulo projetado (coordenadas Q16 da tela) com teste de profundidade.
+safe fn triangulo(borrow mut tela:raster::Tela,borrow mut z:*int,area:raster::Area,a:fluxspace::Projected,b0:fluxspace::Projected,c0:fluxspace::Projected,cor:int):void{
+    // Subpixel de 1/16: coordenadas Q4.
+    let b:fluxspace::Projected=b0;let c:fluxspace::Projected=c0;
+    let ax:int=a.x>>12;let ay:int=a.y>>12;let bx:int=b.x>>12;let by:int=b.y>>12;let cx:int=c.x>>12;let cy:int=c.y>>12;
+    // Até 8192 px fora da origem da tela, para as contas de cobertura e profundidade caberem em 64 bits.
+    if(ax< -131072 || ax>131072 || ay< -131072 || ay>131072 || bx< -131072 || bx>131072 || by< -131072 || by>131072 ||
+       cx< -131072 || cx>131072 || cy< -131072 || cy>131072){return;}
+    let dupla:int=(bx-ax)*(cy-ay)-(by-ay)*(cx-ax);if(dupla==0){return;}
+    if(dupla<0){val t:fluxspace::Projected=b;b=c;c=t;bx=b.x>>12;by=b.y>>12;cx=c.x>>12;cy=c.y>>12;dupla= -dupla;}
+    val x0:int=raster::maior(area.x,raster::menor(ax,raster::menor(bx,cx))>>4);val x1:int=raster::menor(area.x+area.largura-1,(raster::maior(ax,raster::maior(bx,cx))+15)>>4);
+    val y0:int=raster::maior(area.y,raster::menor(ay,raster::menor(by,cy))>>4);val y1:int=raster::menor(area.y+area.altura-1,(raster::maior(ay,raster::maior(by,cy))+15)>>4);
+    val za:int=a.depth>>8;val zb:int=b.depth>>8;val zc:int=c.depth>>8;
+    for(let y:int=y0;y<=y1;y++){val py:int=y*16+8;
+        for(let x:int=x0;x<=x1;x++){val px:int=x*16+8;
+            // Regra de cobertura: arestas com peso >= 0 contam (pode repetir o pixel de uma aresta comum).
+            val w0:int=(cx-bx)*(py-by)-(cy-by)*(px-bx);if(w0<0){continue;}
+            val w1:int=(ax-cx)*(py-cy)-(ay-cy)*(px-cx);if(w1<0){continue;}
+            val w2:int=(bx-ax)*(py-ay)-(by-ay)*(px-ax);if(w2<0){continue;}
+            val profundidade:int=(w0*za+w1*zb+w2*zc)/dupla;
+            val k:int=(y-area.y)*area.largura+(x-area.x);
+            if(profundidade<z[k]){z[k]=profundidade;tela.ponto(x,y,cor);}
+        }
+    }
+}

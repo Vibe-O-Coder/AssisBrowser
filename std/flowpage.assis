@@ -5,12 +5,14 @@ import "std/fluxstyle.assis";
 /// Allocator headers, RSS, Document and caller-owned Inputs are separate.
 public pure fn reservation(source_bytes:int,nodes:int,inputs:int):int{
     if(source_bytes<0 || source_bytes>65536 || nodes<1 || nodes>256 || inputs<1 || inputs>2048){return -1;}
-    return 401000+source_bytes+2*nodes*(34+4*inputs)*8;
+    return 401000+source_bytes+2*nodes*(INPUT_BASE+4*inputs)*8;
 }
 
-/// Propriedades guardadas por nó: 1..15 (FS 0.1), 16..26 (FS 0.2), 27..29 (FS 0.3).
+/// Propriedades guardadas por nó: 1..15 (FS 0.1), 16..26 (FS 0.2), 27..29 (FS 0.3), 30..38 (FS 0.5, 3D).
 /// Com um FluxStyle mais antigo, as que ele não conhece só ficam ausentes.
-public const PROPERTIES:int=29;
+public const PROPERTIES:int=38;
+/// Registro de um nó: 3 palavras de identidade, a máscara, PROPERTIES valores, a marca de pronto e as entradas.
+const DONE:int=42;const INPUT_BASE:int=43;
 
 /// One immutable FS program and two preallocated page output/context banks.
 /// This is a trusted local host API, not a page capability or geometry engine.
@@ -38,7 +40,7 @@ public final class Page{
         if(need<0 || max_bytes<need){return;}
         self.program=try_new fluxstyle::Program(source,400000+len(source));
         if(self.program==null){return;}if(!self.program.is_open()){self.error=self.program.diagnostic();return;}
-        self.stride=34+4*input_capacity;
+        self.stride=INPUT_BASE+4*input_capacity;
         self.data=try_alloc<int>(2*max_nodes*self.stride);
         if(self.data==null){return;}
         self.capacity=max_nodes;self.inputs=input_capacity;self.reserved=need;self.active=true;
@@ -100,7 +102,7 @@ public final class Page{
             if(kind>=4 && kind!=10 && kind!=11){
                 if(self.staged==self.capacity){return self.fail(401,node);}
                 val p:int=self.staged*self.stride;
-                self.data[self.capacity*self.stride-self.offset+p]=node.instance;self.data[self.capacity*self.stride-self.offset+p+1]=node.slot;self.data[self.capacity*self.stride-self.offset+p+2]=node.generation;self.data[self.capacity*self.stride-self.offset+p+33]=0;self.staged++;
+                self.data[self.capacity*self.stride-self.offset+p]=node.instance;self.data[self.capacity*self.stride-self.offset+p+1]=node.slot;self.data[self.capacity*self.stride-self.offset+p+2]=node.generation;self.data[self.capacity*self.stride-self.offset+p+DONE]=0;self.staged++;
             }
             node=htdl::query(document.nodes(),0,utf8(""),node);
         }
@@ -114,24 +116,24 @@ public final class Page{
         let index:int=-1;for(let i:int=0;i<self.staged;i++){val n:doctree::NodeId=self.pending_node(i);
             if(n.instance==node.instance && n.slot==node.slot && n.generation==node.generation){index=i;break;}}
         if(index<0){return self.fail(204,node);}val p:int=index*self.stride;
-        if(self.data[self.capacity*self.stride-self.offset+p+33]!=0){return self.fail(204,node);}
+        if(self.data[self.capacity*self.stride-self.offset+p+DONE]!=0){return self.fail(204,node);}
         let witness:int=-1;for(let i:int=0;i<self.staged;i++){
-            if(self.data[self.capacity*self.stride-self.offset+i*self.stride+33]!=0){witness=i;break;}}
+            if(self.data[self.capacity*self.stride-self.offset+i*self.stride+DONE]!=0){witness=i;break;}}
         val previous:int=self.find(node);let clean:bool=previous>=0 && self.instance==document.instance() && self.semantic==document.semantic_version();
         val q:int=previous*self.stride;
         for(let i:int=0;i<self.inputs;i++){
             let present:int=0;let type:int=0;let value:int=0;
             if(input.has(i)){present=1;type=input.type(i);value=input.value(i);}
-            val at:int=34+i*3;
+            val at:int=INPUT_BASE+i*3;
             if(clean && (self.data[self.offset+q+at]!=present || self.data[self.offset+q+at+1]!=type || self.data[self.offset+q+at+2]!=value)){clean=false;}
             self.data[self.capacity*self.stride-self.offset+p+at]=present;self.data[self.capacity*self.stride-self.offset+p+at+1]=type;self.data[self.capacity*self.stride-self.offset+p+at+2]=value;
             val shared:fluxstyle::Number=self.program.shared_state(i,input);
             if(shared.code!=0 && shared.code!=1){return self.fail(shared.code,node);}
-            if(shared.code==0){val cell:int=34+3*self.inputs+i;
+            if(shared.code==0){val cell:int=INPUT_BASE+3*self.inputs+i;
                 if(witness>=0 && self.data[self.capacity*self.stride-self.offset+witness*self.stride+cell]!=shared.value){return self.fail(304,node);}
                 self.data[self.capacity*self.stride-self.offset+p+cell]=shared.value;}
         }
-        if(clean){for(let i:int=3;i<33;i++){self.data[self.capacity*self.stride-self.offset+p+i]=self.data[self.offset+q+i];}self.reused++;}
+        if(clean){for(let i:int=3;i<DONE;i++){self.data[self.capacity*self.stride-self.offset+p+i]=self.data[self.offset+q+i];}self.reused++;}
         else{
             own scratch:fluxstyle::Style=try_new fluxstyle::Style();
             if(scratch==null || !scratch.is_ready()){return self.fail(401,node);}self.evaluated++;
@@ -152,13 +154,13 @@ public final class Page{
             }
             self.data[self.capacity*self.stride-self.offset+p+3]=mask;
         }
-        self.data[self.capacity*self.stride-self.offset+p+33]=1;return 0;
+        self.data[self.capacity*self.stride-self.offset+p+DONE]=1;return 0;
     }
     /// Validates completeness and the unchanged semantic revision, then swaps banks.
     fn commit(borrow mut self,borrow document:documents::Document):int{
         if(self.error.code!=0){return self.error.code;}
         if(!self.valid(document)){return self.fail(204,new doctree::NodeId());}
-        for(let i:int=0;i<self.staged;i++){if(self.data[self.capacity*self.stride-self.offset+i*self.stride+33]!=1){return self.fail(204,self.pending_node(i));}}
+        for(let i:int=0;i<self.staged;i++){if(self.data[self.capacity*self.stride-self.offset+i*self.stride+DONE]!=1){return self.fail(204,self.pending_node(i));}}
         self.offset=self.capacity*self.stride-self.offset;
         self.count=self.staged;self.instance=self.next_instance;self.semantic=self.next_semantic;self.revision++;self.begun=false;return 0;
     }
