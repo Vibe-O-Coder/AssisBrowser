@@ -9,7 +9,7 @@ muita personalização e segurança.
 > **Estado: 0.2.0.** Abre um documento HTDL local, aplica a folha FluxStyle e
 > desenha a página dentro da moldura do navegador, numa janela nativa (Linux
 > X11 e Windows, escritas em AssisScript puro sobre a ABI C do sistema) ou em
-> PNG, PPM e texto. Ainda sem scripts de página.
+> PNG, PPM e texto. Scripts de página em AssisWeb desde a 0.8.5.
 > O plano está em [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
 
 ![Página inicial no AssisBrowser](docs/imagens/inicio.png)
@@ -121,6 +121,16 @@ assisbrowser --limpar-site exemplo.org       # apaga decisões e dados do site
 
 `ASSISBROWSER_PERFIS` troca a pasta base (testes, instalação portátil).
 
+### Scripts de página (0.8.5)
+
+`<div type="script" src="app.aw" format="source">` roda um script AssisWeb
+(`.aw`) ou AssisScript de página (`.assis`). O navegador compila a fonte num
+processo à parte, `assisbrowser-scripts`, que fica na mesma pasta com o
+compilador `assis` e a biblioteca do sandbox (`tools/construir.py` põe os
+três lá). Sem eles, a página abre sem o script e o terminal avisa. A fonte
+vem do arquivo vizinho (página local) ou da mesma origem (página da rede);
+`src` de outra origem nunca é pedido. Veja `exemplos/assisweb/`.
+
 O motor de página (`std/page*`, `frame*`, `viewer`, `reader`, `window`)
 mora em `std/` deste repositório. HTDL, FluxStyle e SansSCript vêm dos
 repositórios próprios. `tools/construir.py` monta o `ASSIS_PATH` sozinho
@@ -165,8 +175,9 @@ teclado e o mouse falsos vêm de `tests/ferramentas/x11-entrada.assis`.
 | `plataforma/local.assis` | conexão só para 127.0.0.1 (WebAssis e processo de rede) |
 | `motor/politica.assis` | política de rede: esquemas, HTTPS, origem, recursos (testável sem rede) |
 | `motor/rede.assis` | páginas da rede: redirecionamentos, folha vizinha, bloqueios |
-| `plataforma/processo.assis` | abre o processo de rede com canos (posix_spawn, CreateProcessW) |
+| `plataforma/processo.assis` | abre os auxiliares (rede, scripts) com canos (posix_spawn, CreateProcessW) |
 | `assisbrowser-rede.assis`, `rede/` | o processo de rede (std/http) e a conversa com ele |
+| `assisbrowser-scripts.assis`, `compilacao/`, `motor/compilador.assis` | auxiliar que compila os scripts das páginas (pagecompiler) e a conversa com ele |
 | `motor/navegacao.assis` | endereços relativos, histórico, edição da barra (testável sem tela) |
 | `motor/controle.assis` | o que teclas, roda e cliques fazem (testável sem tela) |
 | `plataforma/janela.assis` | janela nativa: Xlib (Linux) e user32/gdi32 (Windows) |

@@ -1,0 +1,99 @@
+namespace compilador;
+// Scripts das páginas: a fonte vai para o auxiliar assisbrowser-scripts (ao
+// lado do executável do navegador), que compila no sandbox do pagecompiler e
+// devolve o bytecode ASV3. O auxiliar só abre na primeira página com script;
+// a conversa usa a conexão local (plataforma/local.assis) com uma chave nova
+// a cada abertura, como o processo de rede.
+//
+// Linux: o auxiliar recebe só LD_LIBRARY_PATH=<pasta dele>, para achar a
+// libassis_worker_v1.so que vem junto; no Windows a DLL ao lado do .exe já
+// é achada. Sem auxiliar, biblioteca ou compilador, a página abre sem script.
+import "compilacao/protocolo.assis";
+import "plataforma/local.assis";
+import "plataforma/processo.assis";
+import "std/binary.assis";
+import "std/random.assis";
+
+public const OK:int=0;
+public const SEM_AUXILIAR:int=1;   // o auxiliar não abriu (ausente, biblioteca ausente)
+public const SEM_COMPILADOR:int=2; // abriu, mas o compilador `assis` não está ao lado dele
+public const RECUSADO:int=3;       // o compilador recusou a fonte (detalhe = código)
+public const FALHA:int=4;          // conversa quebrada, prazo, memória ou formato
+
+const PRAZO_ABRIR_MS:int=5000;
+const PRAZO_PEDIDO_MS:int=20000;
+
+safe fn gerar_chave(borrow mut chave:binary::Buffer):bool{
+    own bruto:*byte=alloc<byte>(32);
+    if(!random::system_fill(bruto,32)){return false;}
+    chave.clear();
+    borrow digitos:slice<byte>=utf8("0123456789abcdef");
+    for(let i:int=0;i<32;i++){val v:int=int(bruto[i]);chave.push(digitos[v>>4]);chave.push(digitos[v&15]);}
+    return true;
+}
+
+public final class Compilador{
+    private own auxiliar:processo::Auxiliar;
+    private own chave:binary::Buffer;
+    private own caminho:binary::Buffer;
+    private let porta:int;private let ultimo_detalhe:int;
+    fn init(borrow mut self):void{
+        self.auxiliar=new processo::Auxiliar();self.chave=new binary::Buffer();self.caminho=new binary::Buffer();
+    }
+    /// Outro executável para o auxiliar (testes). Vazio = ao lado do navegador.
+    fn usar(borrow mut self,borrow caminho:slice<byte>):void{self.caminho.clear();self.caminho.append(caminho);self.fechar();}
+    /// Código do pagecompiler do último RECUSADO (negativo).
+    fn detalhe(borrow self):int{return self.ultimo_detalhe;}
+    fn fechar(borrow mut self):void{self.auxiliar.fechar();self.porta=0;}
+
+    private fn garantir(borrow mut self):int{
+        if(self.porta>0 && self.auxiliar.vivo()){return OK;}
+        self.porta=0;
+        own executavel:binary::Buffer=new binary::Buffer();
+        if(self.caminho.size()>0){executavel.append(self.caminho.as_slice());}
+        else{
+            if(!processo::executavel(executavel)){return SEM_AUXILIAR;}
+            let fim:int=executavel.size();
+            while(fim>0 && executavel.get(fim-1)!='/' && executavel.get(fim-1)!=92){fim--;}
+            executavel.truncate(fim);
+            executavel.append(utf8("assisbrowser-scripts"));executavel.append(processo::extensao());
+        }
+        // A pasta do auxiliar, onde fica a biblioteca do sandbox.
+        let fim:int=executavel.size();
+        while(fim>0 && executavel.get(fim-1)!='/' && executavel.get(fim-1)!=92){fim--;}
+        own ambiente:binary::Buffer=new binary::Buffer();
+        if(fim>0){ambiente.append(utf8("LD_LIBRARY_PATH="));ambiente.append(executavel.range(0,fim));}
+        if(!gerar_chave(self.chave)){return SEM_AUXILIAR;}
+        val p:int=self.auxiliar.abrir_com(executavel.as_slice(),self.chave.as_slice(),ambiente.as_slice(),PRAZO_ABRIR_MS);
+        if(p<=0){return SEM_AUXILIAR;}
+        self.porta=p;
+        return OK;
+    }
+
+    /// Compila `fonte` (`tipo` = compilacao::ASSIS ou ASSISWEB) e põe o ASV3 em `codigo`.
+    fn compilar(borrow mut self,tipo:int,borrow fonte:slice<byte>,borrow mut codigo:binary::Buffer):int{
+        codigo.clear();self.ultimo_detalhe=0;
+        if(len(fonte)<1 || len(fonte)>compilacao::LIMITE_FONTE){return RECUSADO;}
+        val g:int=self.garantir();
+        if(g!=OK){return g;}
+        own pedido:binary::Buffer=new binary::Buffer();
+        compilacao::pedido(pedido,self.chave.as_slice(),tipo,fonte);
+        own bruto:binary::Buffer=new binary::Buffer();
+        let r:int=conexao::pedir(self.porta,pedido.as_slice(),bruto,compilacao::LIMITE_CODIGO+256,PRAZO_PEDIDO_MS);
+        if(r==conexao::RECUSADA){
+            // O auxiliar caiu entre um pedido e outro: abre de novo, uma vez.
+            self.fechar();
+            val g2:int=self.garantir();
+            if(g2!=OK){return g2;}
+            compilacao::pedido(pedido,self.chave.as_slice(),tipo,fonte);
+            r=conexao::pedir(self.porta,pedido.as_slice(),bruto,compilacao::LIMITE_CODIGO+256,PRAZO_PEDIDO_MS);
+        }
+        own resposta:compilacao::Resposta=new compilacao::Resposta();
+        if(r!=conexao::OK || !resposta.ler(bruto.as_slice())){return FALHA;}
+        val e:int=resposta.erro();
+        if(e==compilacao::OK){codigo.append(resposta.codigo());return OK;}
+        if(e==compilacao::SEM_COMPILADOR){return SEM_COMPILADOR;}
+        if(e==compilacao::FALHOU){self.ultimo_detalhe=resposta.detalhe();return RECUSADO;}
+        return FALHA;
+    }
+}

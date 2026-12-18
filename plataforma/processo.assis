@@ -1,5 +1,5 @@
 namespace processo;
-// Processo auxiliar do navegador (hoje só o processo de rede).
+// Processos auxiliares do navegador (rede e compilação de scripts).
 //
 // O navegador abre o auxiliar com dois canos: escreve a chave na entrada dele
 // e lê a porta que ele escolheu na saída. Nada vai na linha de comando (que
@@ -41,10 +41,13 @@ extern("libc.so.6","unused.dll","posix_spawn_file_actions_destroy") fn l_acoes_f
 extern("libc.so.6","unused.dll","posix_spawn") fn l_spawn(borrow mut pid:*i32,borrow caminho:*byte,borrow acoes:*byte,atributos:u64,borrow argv:*u64,borrow envp:*u64):i32;
 
 /// estado: [pid, fd da entrada do auxiliar]
-safe fn nativo_abrir(borrow caminho:*byte,borrow chave:slice<byte>,borrow mut estado:*int,prazo_ms:int):int{
+safe fn nativo_abrir(borrow caminho:*byte,borrow chave:slice<byte>,borrow ambiente:slice<byte>,borrow mut estado:*int,prazo_ms:int):int{
     own entrada:*i32=alloc<i32>(2);own saida:*i32=alloc<i32>(2);
     own acoes:*byte=alloc<byte>(256);own pid:*i32=alloc<i32>(1);
-    own argv:*u64=alloc<u64>(2);own envp:*u64=alloc<u64>(1);
+    own argv:*u64=alloc<u64>(2);own envp:*u64=alloc<u64>(2);
+    // Ambiente: vazio, ou uma única variável (a pasta das bibliotecas do auxiliar).
+    own variavel:*byte=alloc<byte>(len(ambiente)+1);
+    for(let i:int=0;i<len(ambiente);i++){variavel[i]=ambiente[i];}variavel[len(ambiente)]=byte(0);
     own linha:*byte=alloc<byte>(len(chave)+1);
     for(let i:int=0;i<len(chave);i++){linha[i]=chave[i];}linha[len(chave)]=byte(10);
     own bloco:*byte=alloc<byte>(16);own lido:binary::Buffer=new binary::Buffer();
@@ -53,7 +56,8 @@ safe fn nativo_abrir(borrow caminho:*byte,borrow chave:slice<byte>,borrow mut es
         // O_CLOEXEC: só as pontas duplicadas em 0 e 1 chegam ao auxiliar.
         if(l_pipe(entrada,i32(0x80000))!=i32(0)){return FALHA;}
         if(l_pipe(saida,i32(0x80000))!=i32(0)){l_close(entrada[0]);l_close(entrada[1]);return FALHA;}
-        argv[0]=address_of(caminho);argv[1]=u64(0);envp[0]=u64(0);
+        argv[0]=address_of(caminho);argv[1]=u64(0);envp[0]=u64(0);envp[1]=u64(0);
+        if(len(ambiente)>0){envp[0]=address_of(variavel);}
         let ok:bool=l_acoes(acoes)==i32(0);
         ok=ok && l_dup2(acoes,entrada[0],i32(0))==i32(0) && l_dup2(acoes,saida[1],i32(1))==i32(0);
         ok=ok && l_spawn(pid,caminho,acoes,u64(0),argv,envp)==i32(0);
@@ -119,7 +123,7 @@ extern("unused.so","KERNEL32.dll","MultiByteToWideChar") fn w_largo(pagina:u32,f
 extern("unused.so","KERNEL32.dll","WideCharToMultiByte") fn w_estreito(pagina:u32,flags:u32,borrow entrada:*u16,n:i32,borrow mut saida:*byte,capacidade:i32,padrao:u64,usado:u64):i32;
 
 /// estado: [handle do processo, handle da entrada do auxiliar]
-safe fn nativo_abrir(borrow caminho:*byte,borrow chave:slice<byte>,borrow mut estado:*int,prazo_ms:int):int{
+safe fn nativo_abrir(borrow caminho:*byte,borrow chave:slice<byte>,borrow ambiente:slice<byte>,borrow mut estado:*int,prazo_ms:int):int{
     own e_ler:*u64=alloc<u64>(1);own e_escrever:*u64=alloc<u64>(1);
     own s_ler:*u64=alloc<u64>(1);own s_escrever:*u64=alloc<u64>(1);
     own atributos:*u64=alloc<u64>(3);atributos[0]=u64(24);atributos[2]=u64(1);
@@ -190,7 +194,7 @@ public safe fn extensao():borrow(static) slice<byte>{return utf8(".exe");}
 }
 
 platform("macos"){
-safe fn nativo_abrir(borrow caminho:*byte,borrow chave:slice<byte>,borrow mut estado:*int,prazo_ms:int):int{return FALHA;}
+safe fn nativo_abrir(borrow caminho:*byte,borrow chave:slice<byte>,borrow ambiente:slice<byte>,borrow mut estado:*int,prazo_ms:int):int{return FALHA;}
 safe fn nativo_vivo(borrow estado:*int):bool{return false;}
 safe fn nativo_fechar(borrow mut estado:*int):void{}
 public safe fn executavel(borrow mut saida:binary::Buffer):bool{saida.clear();return false;}
@@ -205,12 +209,20 @@ public final class Auxiliar{
     /// Abre `caminho` e entrega `chave` (uma linha). Devolve a porta (1..65535),
     /// FALHA ou MUDO. Fecha um auxiliar anterior.
     fn abrir(borrow mut self,borrow caminho:slice<byte>,borrow chave:slice<byte>,prazo_ms:int):int{
+        return self.abrir_com(caminho,chave,utf8(""),prazo_ms);
+    }
+    /// Como abrir, com uma variável de ambiente "NOME=valor" (Linux; no
+    /// Windows o ambiente já é herdado). Serve ao auxiliar de scripts, que
+    /// acha a biblioteca do compilador na própria pasta.
+    fn abrir_com(borrow mut self,borrow caminho:slice<byte>,borrow chave:slice<byte>,borrow ambiente:slice<byte>,prazo_ms:int):int{
         self.fechar();
+        if(len(ambiente)>8192){return FALHA;}
+        for(let i:int=0;i<len(ambiente);i++){if(ambiente[i]==0){return FALHA;}}
         if(len(caminho)==0 || len(caminho)>4096 || len(chave)==0 || len(chave)>256){return FALHA;}
         own c:*byte=alloc<byte>(len(caminho)+1);
         for(let i:int=0;i<len(caminho);i++){if(caminho[i]==0){return FALHA;}c[i]=caminho[i];}
         c[len(caminho)]=byte(0);
-        val porta:int=nativo_abrir(c,chave,self.estado,prazo_ms);
+        val porta:int=nativo_abrir(c,chave,ambiente,self.estado,prazo_ms);
         if(porta<0){self.fechar();}
         return porta;
     }

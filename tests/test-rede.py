@@ -76,6 +76,22 @@ fn main() {
 }
 '''
 
+APP_AW = '''// Script AssisWeb servido pela mesma origem; o navegador compila sozinho.
+net.get("dados.txt", chegou);
+console.log("app pronto");
+function chegou(event) {
+    const t = makeText();
+    event.bodyTo(t);
+    document.requireById("saida").setTextFrom(t);
+}
+'''
+COM_AW = '''<div type="document" version="0.1" lang="pt-BR">
+  <div type="head"><div type="title">Com AssisWeb</div><div type="script" src="app.aw" format="source"></div></div>
+  <div type="body"><div type="paragraph" id="saida">esperando</div></div>
+</div>
+'''
+FORA_AW = COM_AW.replace('src="app.aw"', 'src="https://outro.example/app.aw"')
+
 PEDIDOS = []
 
 
@@ -106,6 +122,10 @@ class Servidor(http.server.BaseHTTPRequestHandler):
             '/s/pagina.htdl': (200, 'text/htdl', COM_SCRIPT, ()),
             '/v/pagina.htdl': (200, 'text/htdl', COM_SCRIPT, ()),
             '/s/dados.txt': (200, 'text/plain; charset=utf-8', 'dados da mesma origem', ()),
+            '/w/pagina.htdl': (200, 'text/htdl', COM_AW, ()),
+            '/w/fora.htdl': (200, 'text/htdl', FORA_AW, ()),
+            '/w/app.aw': (200, 'text/plain; charset=utf-8', APP_AW, ()),
+            '/w/dados.txt': (200, 'text/plain; charset=utf-8', 'dados para o AssisWeb', ()),
             '/sem-tipo.htdl': (200, 'application/octet-stream', PAGINA, ()),
             '/html': (200, 'text/html; charset=utf-8', '<html><body>oi</body></html>', ()),
             '/binario': (200, 'application/octet-stream', 'xx', ()),
@@ -130,6 +150,8 @@ def servir(contexto=None):
 def setUpModule():
     harness.construir(BIN)
     harness.construir_rede(REDE)
+    if sys.platform != 'win32':
+        harness.construir_scripts(TMP)      # auxiliar de scripts ao lado do navegador
 
 
 def rodar(*argumentos):
@@ -179,6 +201,21 @@ class Rede(unittest.TestCase):
         self.assertIn('/s/dados.txt', caminhos)
         self.assertIn('/sumiu', caminhos)
         self.assertEqual(len(caminhos), 4, caminhos)        # página, folha vizinha, dados e /sumiu; nada para outro.example
+
+    @unittest.skipIf(sys.platform == 'win32', 'auxiliar de scripts montado só no Linux')
+    def test_script_assisweb_da_mesma_origem_e_compilado(self):
+        r = rodar(self.base + '/w/pagina.htdl', '--texto', '--privado')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('dados para o AssisWeb', r.stdout)
+        self.assertIn('console: log: app pronto', r.stdout.splitlines())
+        caminhos = [c for c, _ in PEDIDOS]
+        self.assertEqual(caminhos, ['/w/pagina.htdl', '/w/pagina.fs', '/w/app.aw', '/w/dados.txt'])
+        PEDIDOS.clear()
+        r = rodar(self.base + '/w/fora.htdl', '--texto', '--privado')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('esperando', r.stdout)                 # script de outra origem não roda
+        self.assertIn('não foi encontrado (ou é de outra origem)', r.stdout)
+        self.assertEqual([c for c, _ in PEDIDOS], ['/w/fora.htdl', '/w/fora.fs'])
 
     def test_storage_do_script_fica_no_perfil(self):
         fonte = TMP / 'v.assis'

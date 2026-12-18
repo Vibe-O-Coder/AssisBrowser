@@ -39,6 +39,14 @@ def contador_compilado():
         assert r.returncode == 0, r.stdout + r.stderr
     return destino
 
+def auxiliar_de_scripts():
+    """O auxiliar assisbrowser-scripts com a biblioteca e o compilador ao lado
+    (numa pasta própria: ao lado do navegador de teste não há auxiliar)."""
+    destino = TMP / 'scripts' / ('assisbrowser-scripts.exe' if sys.platform == 'win32' else 'assisbrowser-scripts')
+    if not destino.exists():
+        harness.construir_scripts(destino.parent)
+    return destino
+
 def ler_png(caminho):
     """Decodifica o PNG RGB 8 bits que o navegador grava (filtro 0)."""
     dados = Path(caminho).read_bytes()
@@ -103,7 +111,7 @@ class Navegador(unittest.TestCase):
         r = rodar(pagina, '--texto')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn('sem script', r.stdout)                       # o texto original continua
-        self.assertIn('ainda não compila scripts', r.stdout)
+        self.assertIn('assisbrowser-scripts) não está instalado', r.stdout)
         r = rodar(pagina, '--texto', '--script-compilado', contador_compilado())
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         linhas = r.stdout.splitlines()
@@ -114,6 +122,42 @@ class Navegador(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn('sem script', r.stdout)
         self.assertIn('script da página foi recusado', r.stdout)
+
+    def test_scripts_compilados_pelo_auxiliar(self):
+        # O navegador busca o src do script, compila no auxiliar (sandbox do
+        # pagecompiler) e roda: .assis de página e .aw (AssisWeb).
+        auxiliar = auxiliar_de_scripts()
+        r = rodar('exemplos/assisweb/contador.htdl', '--texto', '--auxiliar-scripts', auxiliar)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        linhas = r.stdout.splitlines()
+        self.assertIn('0', linhas)
+        self.assertIn('console: log: contador pronto', linhas)
+        self.assertNotIn('sem script', r.stdout)
+        r = rodar('exemplos/assisweb/visitas.htdl', '--texto', '--privado', '--auxiliar-scripts', auxiliar)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        linhas = r.stdout.splitlines()
+        self.assertIn('Visita número 1', linhas)
+        self.assertIn('console: log: visitas pronto', linhas)
+        pasta = REPO / 'exemplos' / 'assisweb'
+        pagina = (pasta / 'visitas.htdl').read_text(encoding='utf-8')
+        quebrado = pasta / 'teste-quebrado.aw'
+        quebrado.write_text('function (\n', encoding='utf-8')
+        casos = [('teste-quebrado.aw', 'não compilou'), ('nao-existe.aw', 'não foi encontrado'),
+                 ('https://outro.example/a.aw', 'não foi encontrado')]
+        try:
+            for src, aviso in casos:
+                caminho = pasta / 'teste-script.htdl'
+                caminho.write_text(pagina.replace('./visitas.aw', src), encoding='utf-8')
+                r = rodar(caminho, '--texto', '--privado', '--auxiliar-scripts', auxiliar)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn(aviso, r.stdout, src)
+                self.assertIn('sem script', r.stdout, src)      # a página abre sem o script
+        finally:
+            quebrado.unlink()
+            (pasta / 'teste-script.htdl').unlink(missing_ok=True)
+        r = rodar('exemplos/assisweb/contador.htdl', '--texto', '--auxiliar-scripts', TMP / 'nao-existe')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('não está instalado', r.stdout)
 
     def test_arvore_acessivel(self):
         r = rodar('exemplos/formularios.htdl', '--arvore')

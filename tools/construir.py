@@ -4,10 +4,13 @@ O ASSIS_PATH põe este repositório na frente (std/ daqui é o motor oficial) e,
 se houver checkouts irmãos, HTDL, FluxStyle e SansSCript mais novos que as
 cópias do compilador.
 
-    python3 tools/construir.py                       # ./assisbrowser e ./assisbrowser-rede
-    python3 tools/construir.py --windows             # assisbrowser.exe e assisbrowser-rede.exe
+    python3 tools/construir.py                       # ./assisbrowser, ./assisbrowser-rede e ./assisbrowser-scripts
+    python3 tools/construir.py --windows             # os mesmos, .exe para Windows x64
 
-O processo de rede (assisbrowser-rede) fica sempre na mesma pasta do navegador.
+Os auxiliares (assisbrowser-rede e assisbrowser-scripts) ficam sempre na mesma
+pasta do navegador. No Linux, com o checkout do AssisScript ao lado, o
+auxiliar de scripts recebe também a biblioteca do sandbox e o compilador
+`assis` (sem eles, as páginas abrem sem script).
     python3 tools/construir.py --assis caminho/assis --saida bin/assisbrowser
 """
 import argparse
@@ -36,14 +39,28 @@ def main():
     ambiente = dict(os.environ, ASSIS_PATH=os.pathsep.join(caminhos + [os.environ.get('ASSIS_PATH', '')]).rstrip(os.pathsep))
     saida = a.saida or ('assisbrowser.exe' if a.windows or os.name == 'nt' else 'assisbrowser')
     pasta = Path(saida).parent
-    rede = str(pasta / ('assisbrowser-rede.exe' if saida.endswith('.exe') else 'assisbrowser-rede'))
-    for fonte, destino in [('assisbrowser.assis', saida), ('assisbrowser-rede.assis', rede)]:
+    exe = '.exe' if saida.endswith('.exe') else ''
+    rede = str(pasta / ('assisbrowser-rede' + exe))
+    scripts = str(pasta / ('assisbrowser-scripts' + exe))
+    for fonte, destino in [('assisbrowser.assis', saida), ('assisbrowser-rede.assis', rede), ('assisbrowser-scripts.assis', scripts)]:
         comando = [assis, 'build', str(RAIZ / fonte), '-o', destino]
         if a.windows:
             comando[2:2] = ['--target', 'windows-x64']
         r = subprocess.run(comando, env=ambiente).returncode
         if r != 0:
             return r
+    # Biblioteca do sandbox e compilador ao lado do auxiliar de scripts (só no
+    # sistema em que roda: a DLL do Windows precisa ser gerada no Windows).
+    assisscript = Path(os.environ.get('ASSISSCRIPT_ROOT') or RAIZ.parent / 'AssisScript')
+    gerador = assisscript / 'tools' / 'build-page-worker.py'
+    if not a.windows and gerador.is_file() and Path(assis).is_file():
+        r = subprocess.run([sys.executable, str(gerador), '--output', str(pasta.resolve()), '--compiler', str(Path(assis).resolve())],
+                           cwd=assisscript, stdout=subprocess.DEVNULL).returncode
+        if r != 0:
+            return r
+        destino = pasta / Path(assis).name
+        if destino.resolve() != Path(assis).resolve():
+            shutil.copy2(assis, destino)
     return 0
 
 
