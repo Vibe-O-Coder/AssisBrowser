@@ -1,0 +1,13 @@
+<div type="document" version="0.2" lang="pt-BR">
+  <div type="head">
+    <div type="title">Lâmpadas</div>
+    <div type="script" src="./lampadas.aw" format="source"></div>
+  </div>
+  <div type="body">
+    <div type="paragraph" id="sala" class="lampada">Sala</div>
+    <div type="paragraph" id="forno" class="forno">Forno</div>
+    <div type="paragraph" id="tempo">Ticks: 0</div>
+    <div type="button" id="ligar" on:click="toggle">Sala</div>
+    <div type="button" id="aquecer" on:click="heat">Forno</div>
+  </div>
+</div>

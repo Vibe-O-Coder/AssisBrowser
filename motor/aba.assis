@@ -99,6 +99,8 @@ public final class Aba{
     private let script_pendente:bool;private own dados:perfil::Armazenamento;private own origem_dados:binary::Buffer;
     // Fonte do script a compilar: caminho local ou endereço da mesma origem.
     private own fonte_script:binary::Buffer;private let fonte_tipo:int;
+    // Relógio do script (ms desde que carregou): temporizadores.
+    private let tempo_script:int;
 
     fn init(borrow mut self):void{
         self.url=new binary::Buffer();self.estilo_usado=new binary::Buffer();self.ancora= -1;self.ponta= -1;self.convertida= -1;
@@ -116,8 +118,7 @@ public final class Aba{
     /// Entrega a resposta ao script e refaz o layout com o que ele mudou.
     fn responder_script(borrow mut self,id:int,status:int,borrow corpo:slice<byte>):bool{
         if(!self.script.responder(id,status,corpo)){return false;}
-        if(!self.script.aplicar(self.pagina)){self.pagina.script_clear();}
-        if(self.aberta){self.refazer(new doctree::NodeId(),new doctree::NodeId(),0);}
+        if(self.aberta){self.depois_do_script();}
         return true;
     }
     /// Linhas novas do console da página.
@@ -256,8 +257,10 @@ public final class Aba{
         if(politica::remoto(self.url.as_slice()) && politica::origem(self.url.as_slice(),self.origem_dados)){
             if(conta.ler_site(self.origem_dados.as_slice(),self.dados)!=perfil::OK){self.dados.limpar();}
         }else{self.origem_dados.clear();}
+        self.tempo_script=0;
         self.script.carregar(self.loja.active_document(),codigo,1,self.dados);
         if(!self.script.aplicar(self.pagina)){self.script.sem_execucao(scripts::PARADO,-4);self.pagina.script_clear();}
+        if(!self.estilo_do_script()){return;}
         self.refazer(new doctree::NodeId(),new doctree::NodeId(),0);
     }
     /// Grava no perfil o que o script mudou no storage. OK se nada a gravar.
@@ -270,8 +273,33 @@ public final class Aba{
         if(!self.script.ativo() || doctree::absent(no)){return false;}
         if(doctree::absent(htdl::attribute(self.loja.active_document().nodes(),no,25))){return false;}
         if(!self.script.clicar(no)){return false;}
+        self.depois_do_script();return true;
+    }
+    /// Depois de um evento do script: mudanças para o flowpage, FluxStyle de
+    /// novo (classes e estado por nó mudam os seletores e as entradas) e layout.
+    private fn depois_do_script(borrow mut self):void{
         if(!self.script.aplicar(self.pagina)){self.pagina.script_clear();}
-        self.refazer(new doctree::NodeId(),new doctree::NodeId(),0);return true;
+        if(!self.estilo_do_script()){return;}
+        self.refazer(new doctree::NodeId(),new doctree::NodeId(),0);
+    }
+    /// FluxStyle com o que o script mudou. Se a folha não fecha com as classes
+    /// ou o estado dele (ex.: 302, duas regras na mesma propriedade), o script
+    /// para e a página volta ao estilo sem as mudanças dele.
+    private fn estilo_do_script(borrow mut self):bool{
+        val r:int=self.pagina.refresh_host(self.loja.active_document(),self.sobre,self.foco,self.apertado,self.reduzir,0,0,65536);
+        if(r==0){return true;}
+        self.script.sem_execucao(scripts::PARADO,r);self.pagina.script_clear();
+        return self.estilizar()==OK;
+    }
+    /// Temporizadores do script armados (a janela acorda a cada ~16 ms enquanto houver).
+    fn script_temporizadores(borrow self):int{return self.script.temporizadores();}
+    /// Passa `ms` no relógio do script (começa em 0 quando ele carrega) e roda
+    /// os temporizadores vencidos. true se algum rodou (quadro refeito).
+    fn avancar_script(borrow mut self,ms:int):bool{
+        if(!self.aberta || !self.script.ativo() || ms<=0){return false;}
+        self.tempo_script+=pageframe::minimum(ms,1000);
+        if(!self.script.avancar(self.tempo_script)){return false;}
+        self.depois_do_script();return true;
     }
     /// Refaz o layout (janela redimensionada, rolagem ou zoom) sem recarregar.
     fn diagramar(borrow mut self,largura:int,altura:int,rolagem:int,escala:int):int{
