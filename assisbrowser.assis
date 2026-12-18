@@ -28,6 +28,8 @@ import "motor/busca.assis";
 import "motor/rede.assis";
 import "motor/politica.assis";
 import "motor/perfil.assis";
+import "motor/scripts.assis";
+import "rede/protocolo.assis";
 import "plataforma/janela.assis";
 import "plataforma/atspi.assis";
 import "std/time.assis";
@@ -37,7 +39,7 @@ value struct Opcoes{
     let valido:bool;let endereco:int;let estilo:int;let saida:int;let formato:int;
     let largura:int;let altura:int;let rolagem:int;let zoom:int;let texto:bool;let ajuda:bool;
     let janela:bool;let fechar_apos:int;let reduzir:bool;let avancar:int;let tema:int;
-    let busca:int;let webassis:int;let processo_rede:int;let vetorial:bool;let arvore:bool;
+    let busca:int;let webassis:int;let processo_rede:int;let vetorial:bool;let arvore:bool;let compilado:int;
     let perfil:int;let privado:bool;let limpar_site:int;let listar_sites:bool;
 }
 
@@ -68,6 +70,7 @@ safe fn ajuda():void{
     print("  --privado               perfil só na memória: nada é lido nem gravado no disco");
     print("  --sites                 lista as decisões e os sites com dados guardados no perfil");
     print("  --limpar-site <origem>  apaga as decisões e os dados de um site no perfil");
+    print("  --script-compilado <arquivo.asv3>  roda este bytecode AssisWeb como script da página (desenvolvimento)");
     print("");
     print("Na janela: rolar com roda, setas, Page Up/Down, Espaço, Home, End;");
     print("Ctrl+roda, Ctrl++ e Ctrl+- dão zoom, Ctrl+0 volta a 100%; F5 ou Ctrl+R recarrega;");
@@ -100,12 +103,12 @@ safe fn ler_opcoes():Opcoes{
     let endereco:int=0;let estilo:int=0;let saida:int=0;let formato:int=0;
     let largura:int=1024;let altura:int=768;let rolagem:int=0;let zoom:int=100;let texto:bool=false;
     let em_janela:bool=false;let fechar_apos:int=0;let reduzir:bool=false;let com_movimento:bool=false;let avancar:int=0;let t:int=tema::CLARO;
-    let mecanismo:int=busca::WEBASSIS;let webassis:int=0;let processo_rede:int=0;let vetorial:bool=true;let arvore:bool=false;
+    let mecanismo:int=busca::WEBASSIS;let webassis:int=0;let processo_rede:int=0;let vetorial:bool=true;let arvore:bool=false;let compilado:int=0;
     let perfil_nome:int=0;let privado:bool=false;let limpar_site:int=0;let listar_sites:bool=false;
     let i:int=1;
     while(i<arg_count()){
         own a:cli::Argument=cli::argument(i);
-        if(igual(a,utf8("--ajuda")) || igual(a,utf8("--help")) || igual(a,utf8("-h"))){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0,0,false,false,0,false,0,false);}
+        if(igual(a,utf8("--ajuda")) || igual(a,utf8("--help")) || igual(a,utf8("-h"))){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0,0,false,false,0,0,false,0,false);}
         if(igual(a,utf8("--texto"))){texto=true;i++;continue;}
         if(igual(a,utf8("--arvore"))){arvore=true;i++;continue;}
         if(igual(a,utf8("--privado"))){privado=true;i++;continue;}
@@ -147,6 +150,7 @@ safe fn ler_opcoes():Opcoes{
             perfil_nome=i+1;i+=2;continue;
         }
         if(igual(a,utf8("--limpar-site"))){limpar_site=i+1;i+=2;continue;}
+        if(igual(a,utf8("--script-compilado"))){compilado=i+1;i+=2;continue;}
         if(igual(a,utf8("--fonte"))){
             own nome:cli::Argument=cli::argument(i+1);i+=2;
             if(igual(nome,utf8("vetorial"))){vetorial=true;}
@@ -159,11 +163,64 @@ safe fn ler_opcoes():Opcoes{
         print("assisbrowser: opção desconhecida (use --ajuda)");return new Opcoes();
     }
     if(perfil_nome!=0 && privado){print("assisbrowser: use --perfil ou --privado, não os dois");return new Opcoes();}
-    if(endereco==0 && limpar_site==0 && !listar_sites){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0,0,false,false,0,false,0,false);}
+    if(endereco==0 && limpar_site==0 && !listar_sites){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0,0,false,false,0,0,false,0,false);}
     if(saida==0 && !em_janela && !arvore){texto=true;}
     // Preferência do sistema (GTK/KDE no Linux, "Mostrar animações" no Windows).
     if(!reduzir && !com_movimento){reduzir=preferencias::movimento_reduzido();}
-    return new Opcoes(true,endereco,estilo,saida,formato,largura,altura,rolagem,zoom,texto,false,em_janela,fechar_apos,reduzir,avancar,t,mecanismo,webassis,processo_rede,vetorial,arvore,perfil_nome,privado,limpar_site,listar_sites);
+    return new Opcoes(true,endereco,estilo,saida,formato,largura,altura,rolagem,zoom,texto,false,em_janela,fechar_apos,reduzir,avancar,t,mecanismo,webassis,processo_rede,vetorial,arvore,compilado,perfil_nome,privado,limpar_site,listar_sites);
+}
+
+/// Console do script da página (AssisWeb) no terminal, "console: nível: texto".
+safe fn mostrar_console(borrow mut guia:aba::Aba):void{
+    own linhas:binary::Buffer=new binary::Buffer();
+    if(guia.console(linhas)==0){return;}
+    let inicio:int=0;borrow t:slice<byte>=linhas.as_slice();
+    for(let k:int=0;k<len(t);k++){
+        if(t[k]==byte(10)){
+            own linha:binary::Buffer=new binary::Buffer();linha.append("console: ");linha.append(slice_of(t,inicio,k-inicio));
+            print(linha.as_slice());inicio=k+1;
+        }
+    }
+}
+/// Pedidos de rede do script da página. Só GET da mesma origem de uma página
+/// da rede passa, pelo mesmo processo de rede das páginas; o resto recebe -1
+/// sem sair da máquina, e falha de rede vira -2. true se respondeu algum.
+safe fn atender_pedidos(borrow mut b:busca::Busca,borrow mut guia:aba::Aba):bool{
+    let algum:bool=false;
+    own url:binary::Buffer=new binary::Buffer();
+    for(let k:int=0;k<8;k++){
+        val id:int=guia.pedido_do_script(url);if(id<0){break;}
+        let status:int= -1;
+        own resposta:protocolo::Resposta=new protocolo::Resposta();
+        own alvo:binary::Buffer=new binary::Buffer();own normal:binary::Buffer=new binary::Buffer();
+        own pagina:binary::Buffer=new binary::Buffer();pagina.append(guia.endereco());
+        if(guia.metodo_do_pedido(id)==0 && politica::remoto(pagina.as_slice()) &&
+           politica::resolver(pagina.as_slice(),url.as_slice(),alvo) &&
+           politica::normalizar(alvo.as_slice(),normal)==politica::OK &&
+           politica::mesma_origem(pagina.as_slice(),normal.as_slice())){
+            val r:int=b.pedir_pela_rede(politica::sem_fragmento(normal.as_slice()),resposta);
+            if(r==aba::OK){status=resposta.status();}else{status= -2;}
+        }
+        if(status>0){guia.responder_script(id,status,resposta.corpo());}else{guia.responder_script(id,status,"");}
+        algum=true;
+    }
+    return algum;
+}
+/// Avisa no terminal quando o script da página não roda.
+safe fn avisar_script(borrow guia:aba::Aba):void{
+    val e:int=guia.script_estado();
+    if(e==scripts::SEM_COMPILADOR){print("assisbrowser: a página tem script AssisWeb, mas este navegador ainda não compila scripts; ela abre sem ele.");}
+    else if(e==scripts::INVALIDO || e==scripts::PARADO){
+        own m:binary::Buffer=new binary::Buffer();
+        if(e==scripts::INVALIDO){m.append("assisbrowser: o script da página foi recusado (código ");}else{m.append("assisbrowser: o script da página parou (código ");}
+        m.append_int(guia.script_detalhe());m.append("); a página continua sem ele.");print(m.as_slice());
+    }
+}
+
+/// Preferências da linha de comando que valem para toda aba nova.
+safe fn preparar_aba(borrow mut guia:aba::Aba,o:Opcoes):void{
+    guia.reduzir_movimento(o.reduzir);guia.usar_vetorial(o.vetorial);
+    if(o.compilado!=0){own c:cli::Argument=cli::argument(o.compilado);if(c.ok){guia.usar_compilado(slice_of(c.data,0,c.size));}}
 }
 
 /// Explica o erro da aba no terminal e, se houver tela, numa página de erro.
@@ -407,7 +464,7 @@ safe fn navegar(o:Opcoes,borrow mut b:busca::Busca,borrow url:slice<byte>,borrow
     own guias:owned::OwnedArray<aba::Aba>=new owned::OwnedArray<aba::Aba>();
     own historicos:owned::OwnedArray<navegacao::Historico>=new owned::OwnedArray<navegacao::Historico>();
     own rolagens:*int=alloc<int>(interface::MAXIMO_ABAS);own codigos:*int=alloc<int>(interface::MAXIMO_ABAS);
-    guias.push(new aba::Aba());guias.get_mut(0).reduzir_movimento(o.reduzir);guias.get_mut(0).usar_vetorial(o.vetorial);historicos.push(new navegacao::Historico());historicos.get_mut(0).visitar(url);
+    guias.push(new aba::Aba());preparar_aba(guias.get_mut(0),o);historicos.push(new navegacao::Historico());historicos.get_mut(0).visitar(url);
     let atual:int=0;
     // A folha de --estilo vale só para a primeira página; as outras usam a vizinha.
     own estilo_atual:binary::Buffer=new binary::Buffer();estilo_atual.append(estilo);
@@ -431,7 +488,7 @@ safe fn navegar(o:Opcoes,borrow mut b:busca::Busca,borrow url:slice<byte>,borrow
     own documento_servido:binary::Buffer=new binary::Buffer();
     while(!feito){
         if(nova && guias.size()<interface::MAXIMO_ABAS){
-            guias.push(new aba::Aba());guias.get_mut(guias.size()-1).reduzir_movimento(o.reduzir);guias.get_mut(guias.size()-1).usar_vetorial(o.vetorial);historicos.push(new navegacao::Historico());
+            guias.push(new aba::Aba());preparar_aba(guias.get_mut(guias.size()-1),o);historicos.push(new navegacao::Historico());
             val n:int=guias.size()-1;rolagens[n]=0;codigos[n]=VAZIA;
             if(nova_destino){historicos.get_mut(n).visitar(destino.as_slice());codigos[n]=aba::OK;rolagens[n]= -1;}
             else{trocar_para=n;}
@@ -460,6 +517,7 @@ safe fn navegar(o:Opcoes,borrow mut b:busca::Busca,borrow url:slice<byte>,borrow
         if(e.recarregar && codigo!=VAZIA){
             area=interface::conteudo(e.largura,e.altura);
             codigo=carregar(b,guias.get_mut(atual),historicos.get(atual).endereco(),estilo_atual.as_slice(),e);
+            if(codigo==aba::OK){avisar_script(guias.get(atual));}
             if(codigo==aba::OK && fragmento.size()>0){
                 val alvo:int=guias.get(atual).rolagem_do_id(fragmento.as_slice());
                 if(alvo>0){e=rolar_para(e,alvo);codigo=rediagramar(guias.get_mut(atual),e);}
@@ -516,6 +574,8 @@ safe fn navegar(o:Opcoes,borrow mut b:busca::Busca,borrow url:slice<byte>,borrow
         // da frente anima; as de fundo e a janela minimizada ficam paradas (o tempo não conta).
         val animando:bool=codigo==aba::OK && j.visivel() && guias.get(atual).movendo();
         let espera:int=50;if(animando){espera=16;}
+        mostrar_console(guias.get_mut(atual));
+        if(codigo==aba::OK && atender_pedidos(b,guias.get_mut(atual))){e=so_redesenhar(e);continue;}
         ponte.atender();
         val ev:janela::Evento=j.esperar(espera);
         if(animando){
@@ -690,11 +750,13 @@ safe fn main():int{
     val area:raster::Area=interface::conteudo(o.largura,o.altura);
     val m:int=interface::MARGEM;
     own guia:aba::Aba=new aba::Aba();
-    guia.reduzir_movimento(o.reduzir);guia.usar_vetorial(o.vetorial);
+    preparar_aba(guia,o);
     let codigo:int=busca::abrir(b,guia,url,slice_of(estilo.data,0,estilo_bytes),area.largura-2*m,area.altura-2*m,o.rolagem,o.zoom*65536/100);
     // --avancar: o mesmo relógio da janela, em passos de 16 ms, sem esperar de verdade.
     let falta:int=o.avancar;
     while(codigo==aba::OK && falta>0){val passo:int=raster::menor(16,falta);codigo=guia.animar(passo);falta-=passo;}
+    // Script da página: atende a rede antes de desenhar (uma resposta pode pedir outra).
+    for(let rodada:int=0;rodada<8 && codigo==aba::OK;rodada++){if(!atender_pedidos(b,guia)){break;}}
     own tela:raster::Tela=try_new raster::Tela(o.largura,o.altura);
     val com_tela:bool=o.saida!=0 && tela!=null && tela.is_open();
     if(o.saida!=0 && !com_tela){print("assisbrowser: memória insuficiente para a janela");return 4;}
@@ -711,6 +773,7 @@ safe fn main():int{
                 print(sobre.as_slice());
             }
         }
+        avisar_script(guia);mostrar_console(guia);
         if(o.arvore){mostrar_arvore(guia,url,o.largura,o.altura);}
         if(com_tela){
             tela.limpar(tema::paleta(pintor::tema_da_pagina(guia.quadro(),o.tema)).pagina);

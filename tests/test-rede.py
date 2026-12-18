@@ -47,6 +47,27 @@ PAGINA = '''<div type="document" version="0.3" lang="pt-BR">
 OUTRA = '<div type="document" version="0.2"><div type="head"><div type="title">Outra</div></div><div type="body"><div type="paragraph">Chegou pelo link.</div></div></div>'
 FOLHA = 'flow Grande{40px -> text.size;}\nbind .titulo to Grande;\n'
 
+SCRIPT = '''import "std/web.assis";
+fn main() {
+    net::get("dados.txt", chegou);
+    net::get("https://outro.example/rastrear", negado);
+    net::get("/sumiu", sumiu);
+}
+fn chegou(event: Event) {
+    console::log_number(event.status());
+    let t = make_text();
+    event.body_to(t);
+    document::require_by_id("saida").set_text_from(t);
+}
+fn negado(event: Event) { console::log_number(event.status()); }
+fn sumiu(event: Event) { console::log_number(event.status()); }
+'''
+COM_SCRIPT = '''<div type="document" version="0.1" lang="pt-BR">
+  <div type="head"><div type="title">Com script</div><div type="script" src="./s.assis" format="source"></div></div>
+  <div type="body"><div type="paragraph" id="saida">esperando</div></div>
+</div>
+'''
+
 PEDIDOS = []
 
 
@@ -74,6 +95,8 @@ class Servidor(http.server.BaseHTTPRequestHandler):
             '/p.htdl': (200, 'text/htdl; charset=utf-8', PAGINA, ()),
             '/p.fs': (200, 'text/fluxstyle', FOLHA, ()),
             '/outra.htdl': (200, 'text/htdl', OUTRA, ()),
+            '/s/pagina.htdl': (200, 'text/htdl', COM_SCRIPT, ()),
+            '/s/dados.txt': (200, 'text/plain; charset=utf-8', 'dados da mesma origem', ()),
             '/sem-tipo.htdl': (200, 'application/octet-stream', PAGINA, ()),
             '/html': (200, 'text/html; charset=utf-8', '<html><body>oi</body></html>', ()),
             '/binario': (200, 'application/octet-stream', 'xx', ()),
@@ -130,6 +153,23 @@ class Rede(unittest.TestCase):
 
     def setUp(self):
         PEDIDOS.clear()
+
+    def test_script_da_pagina_so_busca_na_mesma_origem(self):
+        fonte = TMP / 's.assis'
+        fonte.write_text(SCRIPT, encoding='utf-8')
+        compilado = TMP / 's.asv3'
+        c = harness.assis('build', fonte, '--target', 'page-asv2', '-o', compilado)
+        self.assertEqual(c.returncode, 0, c.stdout + c.stderr)
+        r = rodar(self.base + '/s/pagina.htdl', '--texto', '--script-compilado', compilado)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('dados da mesma origem', r.stdout)
+        self.assertNotIn('esperando', r.stdout)
+        console = [l for l in r.stdout.splitlines() if l.startswith('console: ')]
+        self.assertEqual(sorted(console), sorted(['console: log: 200', 'console: log: -1', 'console: log: 404']), r.stdout)
+        caminhos = [c for c, _ in PEDIDOS]
+        self.assertIn('/s/dados.txt', caminhos)
+        self.assertIn('/sumiu', caminhos)
+        self.assertEqual(len(caminhos), 4, caminhos)        # página, folha vizinha, dados e /sumiu; nada para outro.example
 
     def test_pagina_htdl_com_folha_e_bloqueios(self):
         r = rodar(self.base + '/p.htdl', '--texto')

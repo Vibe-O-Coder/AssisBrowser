@@ -6,6 +6,7 @@ import "motor/aba.assis";
 import "plataforma/local.assis";
 import "motor/rede.assis";
 import "motor/politica.assis";
+import "rede/protocolo.assis";
 
 // Busca pela barra de endereço. Texto que não parece endereço vira busca no
 // mecanismo escolhido:
@@ -123,6 +124,8 @@ public final class Busca{
         return self.paginas.abrir(guia,endereco,largura,altura,rolagem,escala);
     }
     fn status_da_rede(borrow self):int{return self.paginas.status();}
+    /// Um GET do script da página pelo processo de rede (a política já foi conferida).
+    fn pedir_pela_rede(borrow mut self,borrow endereco:slice<byte>,borrow mut resposta:protocolo::Resposta):int{return self.paginas.pedir(endereco,resposta);}
     /// Status HTTP do último erro RECUSOU.
     fn status(borrow self):int{return self.status_http;}
 
