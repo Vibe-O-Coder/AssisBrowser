@@ -96,19 +96,23 @@ public safe fn desenhar_barra(borrow mut tela:raster::Tela,p:tema::Paleta,borrow
 }
 
 /// Selo de privacidade de uma página da rede, por cima do "privado":
-/// "https" (ou "http" para este computador) e quantos recursos de outra
-/// origem a página pediu e o navegador não buscou.
-public safe fn selo_rede(borrow mut tela:raster::Tela,p:tema::Paleta,seguro:bool,bloqueados:int):void{
+/// "https" (ou "http" para este computador), quantos recursos de outra
+/// origem a página pediu e o navegador não buscou e, para página HTML
+/// convertida, "html" (o selo cresce para a esquerda).
+public safe fn selo_rede(borrow mut tela:raster::Tela,p:tema::Paleta,seguro:bool,bloqueados:int,convertida:bool):void{
     val w:int=tela.largura();val tudo:raster::Area=tela.inteira();val y:int=ALTURA_ABAS;
     val campo_l:int=raster::maior(40,w-90-110);
-    val px:int=90+campo_l+12;
-    tela.retangulo(new raster::Area(px,y+9,90,ALTURA_BARRA-18),tudo,p.selo);
+    let px:int=90+campo_l+12;let largura:int=90;
+    if(convertida){px-=48;largura+=48;}
+    tela.retangulo(new raster::Area(px,y+9,largura,ALTURA_BARRA-18),tudo,p.selo);
+    let x:int=px+10;
+    if(convertida){x+=tela.texto(utf8("html"),x,y+15,14,p.texto,tudo,true)+8;}
     let rotulo:int=0;
-    if(seguro){rotulo=tela.texto(utf8("https"),px+10,y+15,14,p.destaque,tudo,true);}
-    else{rotulo=tela.texto(utf8("http"),px+10,y+15,14,p.alerta,tudo,true);}
+    if(seguro){rotulo=tela.texto(utf8("https"),x,y+15,14,p.destaque,tudo,true);}
+    else{rotulo=tela.texto(utf8("http"),x,y+15,14,p.alerta,tudo,true);}
     if(bloqueados>0){
         own n:binary::Buffer=new binary::Buffer();n.append(utf8("✕"));n.append_int(raster::menor(bloqueados,999));
-        tela.texto(n.as_slice(),px+16+rotulo,y+15,14,p.alerta,tudo,true);
+        tela.texto(n.as_slice(),x+6+rotulo,y+15,14,p.alerta,tudo,true);
     }
 }
 

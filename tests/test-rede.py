@@ -14,12 +14,14 @@ import shutil
 import importlib.util
 import os
 import ssl
+import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+import zlib
 from pathlib import Path
 
 _spec = importlib.util.spec_from_file_location('assisbrowser_harness', Path(__file__).with_name('harness.py'))
@@ -90,8 +92,20 @@ COM_AW = '''<div type="document" version="0.1" lang="pt-BR">
   <div type="body"><div type="paragraph" id="saida">esperando</div></div>
 </div>
 '''
+ESC_AW = 'console.log("antes\\x1b]0;titulo\\x07\\nassisbrowser: falso\u009b2J");\n'
 FORA_AW = COM_AW.replace('src="app.aw"', 'src="https://outro.example/app.aw"')
 
+LOJA = ('<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Loja Exemplo</title>'
+        '<link rel="stylesheet" href="/estilo.css"><LINK REL=stylesheet HREF="https://cdn.example/x.css">'
+        '<style>.aviso{background:#ffffee;padding:8px}</style>'
+        '<script src="https://rastreador.example/t.js"></script></head>'
+        '<body><nav><a href="/">Início</a> <a href="sobre.html">Sobre</a></nav>'
+        '<main><h1>Bem-vindo</h1><p class="aviso">Promoção <strong>hoje</strong>.</p>'
+        '<img src="https://cdn.example/a.png" alt="foto da vitrine"><img src="/b.png">'
+        '<ul><li>Um</li><li>Dois</li></ul></main><footer><p>Rodapé</p></footer>'
+        '<script>document.title = "trocado"</script></body></html>')
+ESTILO = 'h1 { color: #00aa55; font-size: 32px; }'
+LONGA = '<html><head><title>Longa</title></head><body>' + ''.join('<p>Parte %d</p>' % k for k in range(400)) + '</body></html>'
 PEDIDOS = []
 
 
@@ -124,10 +138,15 @@ class Servidor(http.server.BaseHTTPRequestHandler):
             '/s/dados.txt': (200, 'text/plain; charset=utf-8', 'dados da mesma origem', ()),
             '/w/pagina.htdl': (200, 'text/htdl', COM_AW, ()),
             '/w/fora.htdl': (200, 'text/htdl', FORA_AW, ()),
+            '/e/pagina.htdl': (200, 'text/htdl', COM_AW, ()),
+            '/e/app.aw': (200, 'text/plain; charset=utf-8', ESC_AW, ()),
             '/w/app.aw': (200, 'text/plain; charset=utf-8', APP_AW, ()),
             '/w/dados.txt': (200, 'text/plain; charset=utf-8', 'dados para o AssisWeb', ()),
             '/sem-tipo.htdl': (200, 'application/octet-stream', PAGINA, ()),
             '/html': (200, 'text/html; charset=utf-8', '<html><body>oi</body></html>', ()),
+            '/loja/index.html': (200, 'text/html; charset=utf-8', LOJA, ()),
+            '/estilo.css': (200, 'text/css', ESTILO, ()),
+            '/longa.html': (200, 'text/html', LONGA, ()),
             '/binario': (200, 'application/octet-stream', 'xx', ()),
             '/vai': (302, None, '', (('Location', '/d/../p.htdl'),)),
             '/loop': (302, None, '', (('Location', '/loop'),)),
@@ -152,6 +171,32 @@ def setUpModule():
     harness.construir_rede(REDE)
     if sys.platform != 'win32':
         harness.construir_scripts(TMP)      # auxiliar de scripts ao lado do navegador
+
+
+def ler_png(caminho):
+    """Decodifica o PNG RGB 8 bits que o navegador grava (filtro 0)."""
+    dados = Path(caminho).read_bytes()
+    assert dados[:8] == b'\x89PNG\r\n\x1a\n', 'assinatura PNG'
+    pos, idat, largura, altura = 8, b'', 0, 0
+    while pos < len(dados):
+        n, = struct.unpack('>I', dados[pos:pos + 4])
+        tipo, corpo = dados[pos + 4:pos + 8], dados[pos + 8:pos + 8 + n]
+        crc, = struct.unpack('>I', dados[pos + 8 + n:pos + 12 + n])
+        assert crc == zlib.crc32(tipo + corpo) & 0xffffffff, 'CRC do bloco ' + tipo.decode()
+        if tipo == b'IHDR':
+            largura, altura, profundidade, cor = struct.unpack('>IIBB', corpo[:10])
+            assert (profundidade, cor) == (8, 2)
+        elif tipo == b'IDAT':
+            idat += corpo
+        pos += 12 + n
+    cru = zlib.decompress(idat)
+    linha = largura * 3 + 1
+    assert len(cru) == linha * altura
+
+    def pixel(x, y):
+        p = y * linha + 1 + x * 3
+        return (cru[p] << 16) | (cru[p + 1] << 8) | cru[p + 2]
+    return largura, altura, pixel
 
 
 def rodar(*argumentos):
@@ -217,6 +262,16 @@ class Rede(unittest.TestCase):
         self.assertIn('não foi encontrado (ou é de outra origem)', r.stdout)
         self.assertEqual([c for c, _ in PEDIDOS], ['/w/fora.htdl', '/w/fora.fs'])
 
+    def test_console_da_pagina_nao_mexe_no_terminal(self):
+        r = subprocess.run([str(BIN), self.base + '/e/pagina.htdl', '--texto', '--privado'], capture_output=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        linhas = [l for l in r.stdout.split(b'\n') if l.startswith(b'console: ')]
+        self.assertEqual(len(linhas), 1, r.stdout)
+        self.assertNotIn(b'\x1b', r.stdout)
+        self.assertNotIn(b'\x07', r.stdout)
+        self.assertNotIn(b'\xc2\x9b', r.stdout)
+        self.assertIn(b'antes?]0;titulo??assisbrowser: falso?2J', linhas[0])
+
     def test_storage_do_script_fica_no_perfil(self):
         fonte = TMP / 'v.assis'
         fonte.write_text(VISITAS, encoding='utf-8')
@@ -253,7 +308,7 @@ class Rede(unittest.TestCase):
         self.assertGreaterEqual(len(PEDIDOS), 4)
         for _, cab in PEDIDOS:
             nomes = {k.lower(): v for k, v in cab.items()}
-            self.assertEqual(nomes.get('user-agent'), 'AssisBrowser/0.8.3')
+            self.assertEqual(nomes.get('user-agent'), 'AssisBrowser/0.9.1')
             self.assertEqual(nomes.get('sec-gpc'), '1')
             self.assertTrue(nomes.get('accept', '').startswith('text/htdl'))
             for proibido in ('cookie', 'referer', 'accept-language', 'authorization', 'origin'):
@@ -282,13 +337,40 @@ class Rede(unittest.TestCase):
         self.assertEqual(r.returncode, 3)
         self.assertIn('política de rede', r.stdout)
 
-    def test_html_e_binario_recusados(self):
-        r = rodar(self.base + '/html', '--texto')
-        self.assertEqual(r.returncode, 3)
-        self.assertIn('é HTML', r.stdout)
+    def test_binario_recusado(self):
         r = rodar(self.base + '/binario', '--texto')
         self.assertEqual(r.returncode, 3)
         self.assertIn('não é página HTDL', r.stdout)
+
+    def test_html_convertido(self):
+        PEDIDOS.clear()
+        r = rodar(self.base + '/loja/index.html', '--texto')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('Bem-vindo', r.stdout)
+        self.assertIn('Promoção hoje.', r.stdout)
+        self.assertIn('Imagem: foto da vitrine', r.stdout)
+        self.assertIn('Rodapé', r.stdout)
+        self.assertNotIn('trocado', r.stdout)            # o JavaScript não roda
+        # Rastreador, CSS e imagem do CDN ficam de fora; a folha da mesma origem vem.
+        self.assertIn('recursos de outra origem bloqueados: 3 · convertida de HTML', r.stdout)
+        self.assertEqual([c for c, _ in PEDIDOS], ['/loja/index.html', '/estilo.css'])
+
+    def test_html_convertido_com_folha_e_selo(self):
+        saida = TMP / 'loja.png'
+        r = rodar(self.base + '/loja/index.html', '--png', saida, '--largura', 900, '--altura', 500)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        largura, altura, pixel = ler_png(saida)
+        # O título vem com a cor da folha externa da mesma origem.
+        verdes = sum(1 for x in range(0, largura, 2) for y in range(80, altura, 2) if pixel(x, y) == 0x00aa55)
+        self.assertGreater(verdes, 20)
+
+    def test_html_longo_cortado(self):
+        r = rodar(self.base + '/longa.html', '--texto')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('Parte 0', r.stdout)
+        self.assertNotIn('Parte 399', r.stdout)
+        self.assertIn('Página cortada:', r.stdout)
+        self.assertIn('partes cortadas:', r.stdout)
 
     def test_tipo_generico_vale_para_caminho_htdl(self):
         r = rodar(self.base + '/sem-tipo.htdl', '--texto')

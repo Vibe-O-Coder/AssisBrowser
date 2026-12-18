@@ -94,15 +94,15 @@ libcurl no Linux, o WinHTTP no Windows. Sem ele, só a rede falha.
 - Só HTTPS, com os certificados do sistema. `http://` vira `https://`; HTTP
   puro só para este computador (`localhost`, `127.0.0.1`, `[::1]`). Outros
   esquemas são recusados sem conexão.
-- Cada pedido leva GET, `User-Agent: AssisBrowser/0.8.3` (igual para todos),
+- Cada pedido leva GET, `User-Agent: AssisBrowser/0.9.1` (igual para todos),
   `Accept` de HTDL e `Sec-GPC: 1`. Nada de cookie, `Referer`, idioma, cache ou
   proxy implícito.
 - Até 5 redirecionamentos, cada um conferido de novo; a barra mostra o
   endereço final.
 - A folha `.fs` vizinha vem da mesma origem. Recursos de outra origem nunca
   são pedidos; o selo da barra mostra `https` e quantos foram bloqueados.
-- Páginas HTML são recusadas por enquanto (o conversor entra na próxima
-  entrega). Não há downloads.
+- Páginas HTML são convertidas para HTDL e FluxStyle (0.9.1, veja abaixo).
+  Não há downloads.
 
 ### Perfis (0.8.3)
 
@@ -128,6 +128,18 @@ A `scene` da HTDL 0.7 aparece em 3D: formas prontas (`model shape="box"`,
 FluxStyle 0.5 e animadas por molas do SansSCript 0.4, num compositor por
 software próprio. Veja `exemplos/cena-3d.htdl` e a seção "Cenas 3D" de
 [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
+
+### Páginas HTML (0.9.1)
+
+Uma resposta `text/html` passa pelo conversor do AssisScript
+(`htmlstatic::Page`): HTML vira HTDL 0.3 e CSS vira FluxStyle 0.3. Entram o
+`<style>` da página e até 4 folhas `<link rel=stylesheet>` da mesma origem;
+as de outra origem contam como bloqueadas. Imagens viram o texto alternativo
+("Imagem: ..."), o JavaScript da página não roda, e uma página maior que o
+motor (cerca de 240 blocos) mostra o começo e avisa quantas partes ficaram de
+fora. O selo da barra mostra `html`, e `--texto` diz "convertida de HTML".
+Proposta: [páginas HTML pela rede](https://claude.ai/artifact/YNmrGejBQLAJPCdjJnCPDy).
+Ameaças, controles e riscos abertos da rede: [docs/AMEACAS-REDE.md](docs/AMEACAS-REDE.md).
 
 ### Scripts de página (0.8.5)
 

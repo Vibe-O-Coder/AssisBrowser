@@ -24,7 +24,7 @@ import "rede/protocolo.assis";
 import "motor/politica.assis";
 
 // Igual para todo mundo: a versão do navegador e nada mais.
-safe fn agente():borrow(static) slice<byte>{return utf8("AssisBrowser/0.8.3");}
+safe fn agente():borrow(static) slice<byte>{return utf8("AssisBrowser/0.9.1");}
 const PRAZO_PEDIDO_MS:int=20000;
 const PRAZO_CONVERSA_MS:int=5000;
 

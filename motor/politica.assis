@@ -48,6 +48,13 @@ public safe fn host(borrow endereco:slice<byte>):borrow(endereco) slice<byte>{
     return slice_of(endereco,p.host_start,p.host_end-p.host_start);
 }
 
+/// Um redirecionamento que começou em `inicio` pode ir para `destino`?
+/// Site de fora não leva a este computador: serviços em localhost não
+/// esperam pedidos vindos de páginas da internet.
+public safe fn salto_permitido(borrow inicio:slice<byte>,borrow destino:slice<byte>):bool{
+    return local_host(host(inicio)) || !local_host(host(destino));
+}
+
 /// Normaliza o endereço que vai ser buscado: esquema em minúsculas, http
 /// promovido a https fora do próprio computador. Devolve OK, ESQUEMA ou INVALIDO.
 public safe fn normalizar(borrow entrada:slice<byte>,borrow mut saida:binary::Buffer):int{
@@ -141,6 +148,72 @@ public safe fn tipo_htdl(borrow tipo:slice<byte>,borrow endereco:slice<byte>):bo
 }
 public safe fn tipo_html(borrow tipo:slice<byte>):bool{
     return prefixo(tipo,utf8("text/html")) || prefixo(tipo,utf8("application/xhtml"));
+}
+
+/// Folhas CSS de uma página HTML: cada <link rel="stylesheet" href="...">.
+/// As da mesma origem (até FOLHAS_HTML) vão para `saida`, uma por linha, já
+/// resolvidas; devolve quantas ficaram de fora por serem de outra origem.
+public const FOLHAS_HTML:int=4;
+public safe fn folhas_html(borrow html:slice<byte>,borrow pagina:slice<byte>,borrow mut saida:binary::Buffer):int{
+    saida.clear();
+    let fora:int=0;let aceitas:int=0;let i:int=0;
+    while(i+5<len(html)){
+        if(html[i]==byte('<') && prefixo(slice_of(html,i+1,len(html)-i-1),utf8("link")) &&
+           (html[i+5]==byte(' ') || html[i+5]==byte(9) || html[i+5]==byte(10) || html[i+5]==byte(13) || html[i+5]==byte('/'))){
+            let fim:int=i+5;let aspa:byte=byte(0);
+            while(fim<len(html)){
+                val c:byte=html[fim];
+                if(aspa!=byte(0)){if(c==aspa){aspa=byte(0);}}
+                else if(c==byte('"') || c==byte(39)){aspa=c;}
+                else if(c==byte('>')){break;}
+                fim++;
+            }
+            val tag:slice<byte>=slice_of(html,i,fim-i);
+            own rel:binary::Buffer=new binary::Buffer();own href:binary::Buffer=new binary::Buffer();
+            atributo_html(tag,utf8("rel"),rel);atributo_html(tag,utf8("href"),href);
+            if(contem_sem_caixa(rel.as_slice(),utf8("stylesheet")) && href.size()>0){
+                own alvo:binary::Buffer=new binary::Buffer();
+                if(!resolver(pagina,href.as_slice(),alvo) || !mesma_origem(pagina,alvo.as_slice())){fora++;}
+                else if(aceitas<FOLHAS_HTML){saida.append(sem_fragmento(alvo.as_slice()));saida.push(byte(10));aceitas++;}
+            }
+            i=fim;
+        }
+        i++;
+    }
+    return fora;
+}
+/// Valor de um atributo HTML (nome sem diferença de caixa; com aspas simples,
+/// duplas ou sem aspas). Vazio se não há.
+safe fn atributo_html(borrow tag:slice<byte>,borrow nome:slice<byte>,borrow mut saida:binary::Buffer):void{
+    saida.clear();
+    let j:int=1;let aspa:byte=byte(0);
+    while(j<len(tag)){
+        val c:byte=tag[j];
+        if(aspa!=byte(0)){if(c==aspa){aspa=byte(0);}j++;continue;}
+        if(c==byte('"') || c==byte(39)){aspa=c;j++;continue;}
+        val antes:byte=tag[j-1];
+        if((antes==byte(' ') || antes==byte(9) || antes==byte(10) || antes==byte(13)) && j+len(nome)<len(tag) &&
+           igual_sem_caixa(slice_of(tag,j,len(nome)),nome)){
+            let k:int=j+len(nome);
+            while(k<len(tag) && (tag[k]==byte(' ') || tag[k]==byte(9))){k++;}
+            if(k<len(tag) && tag[k]==byte('=')){
+                k++;while(k<len(tag) && (tag[k]==byte(' ') || tag[k]==byte(9))){k++;}
+                if(k<len(tag) && (tag[k]==byte('"') || tag[k]==byte(39))){
+                    val q:byte=tag[k];let e:int=k+1;while(e<len(tag) && tag[e]!=q){e++;}
+                    saida.append(slice_of(tag,k+1,e-k-1));
+                }else{
+                    let e:int=k;while(e<len(tag) && tag[e]!=byte(' ') && tag[e]!=byte(9) && tag[e]!=byte(10) && tag[e]!=byte('>') && tag[e]!=byte('/')){e++;}
+                    saida.append(slice_of(tag,k,e-k));
+                }
+                return;
+            }
+        }
+        j++;
+    }
+}
+safe fn contem_sem_caixa(borrow texto:slice<byte>,borrow parte:slice<byte>):bool{
+    for(let i:int=0;i+len(parte)<=len(texto);i++){if(igual_sem_caixa(slice_of(texto,i,len(parte)),parte)){return true;}}
+    return false;
 }
 
 /// Endereço vizinho com outra extensão: ".../p.htdl" -> ".../p.fs" (mesma
