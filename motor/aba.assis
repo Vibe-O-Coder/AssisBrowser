@@ -11,6 +11,7 @@ import "pintor.assis";
 import "padrao.assis";
 import "navegacao.assis";
 import "bibliotecas.assis";
+import "scripts.assis";
 
 // Uma aba: documento HTDL, folha FluxStyle e o quadro diagramado.
 // Abre arquivos locais; páginas da rede chegam prontas por motor/rede
@@ -83,8 +84,20 @@ public final class Aba{
     private let bloqueados:int;
     // Fonte vetorial: muda a métrica do layout, da seleção e dos campos.
     private let vetorial:bool;
+    // Script da página (AssisWeb) e, para desenvolvimento, um bytecode ASV3 pronto.
+    private own script:scripts::Script;private own compilado:binary::Buffer;
 
-    fn init(borrow mut self):void{self.url=new binary::Buffer();self.estilo_usado=new binary::Buffer();self.ancora= -1;self.ponta= -1;}
+    fn init(borrow mut self):void{
+        self.url=new binary::Buffer();self.estilo_usado=new binary::Buffer();self.ancora= -1;self.ponta= -1;
+        self.script=new scripts::Script();self.compilado=new binary::Buffer();
+    }
+    /// Usa o bytecode ASV3 do arquivo `caminho` no lugar de compilar o script
+    /// da página (desenvolvimento, até o navegador compilar sozinho).
+    fn usar_compilado(borrow mut self,borrow caminho:slice<byte>):void{self.compilado.clear();self.compilado.append(caminho);}
+    fn script_estado(borrow self):int{return self.script.estado();}
+    fn script_detalhe(borrow self):int{return self.script.detalhe();}
+    /// Linhas novas do console da página.
+    fn console(borrow mut self,borrow mut saida:binary::Buffer):int{return self.script.console(saida);}
 
     /// Carrega `endereco` (HTDL) e, se houver, a folha `estilo` (vazia = procurar a vizinha).
     fn abrir(borrow mut self,borrow endereco:slice<byte>,borrow estilo:slice<byte>,largura:int,altura:int,rolagem:int,escala:int):int{
@@ -161,7 +174,27 @@ public final class Aba{
         own campos:pageedit::Fields=try_new pageedit::Fields(loja.active_document().nodes());
         if(campos==null){self.codigo=SEM_MEMORIA;return self.codigo;}
         self.loja=move(loja);self.pagina=move(pagina);self.entradas=move(entradas);self.campos=move(campos);
+        self.ligar_script();
         return self.diagramar(largura,altura,rolagem,escala);
+    }
+    /// Script da página: roda o main e põe as mudanças no flowpage. Uma falha
+    /// do script não impede a página de abrir.
+    private fn ligar_script(borrow mut self):void{
+        self.pagina.script_clear();
+        if(doctree::absent(scripts::no_do_script(self.loja.active_document()))){self.script.parar();return;}
+        if(self.compilado.size()==0){self.script.sem_execucao(scripts::SEM_COMPILADOR,0);return;}
+        own codigo:binary::Buffer=new binary::Buffer();
+        if(!fs::read_binary(self.compilado.as_slice(),codigo)){self.script.sem_execucao(scripts::INVALIDO,-1);return;}
+        self.script.carregar(self.loja.active_document(),codigo.as_slice(),1);
+        if(!self.script.aplicar(self.pagina)){self.script.sem_execucao(scripts::PARADO,-4);self.pagina.script_clear();}
+    }
+    /// O script atende o clique no nó? Roda o evento e refaz o layout.
+    private fn clique_do_script(borrow mut self,no:doctree::NodeId):bool{
+        if(!self.script.ativo() || doctree::absent(no)){return false;}
+        if(doctree::absent(htdl::attribute(self.loja.active_document().nodes(),no,25))){return false;}
+        if(!self.script.clicar(no)){return false;}
+        if(!self.script.aplicar(self.pagina)){self.pagina.script_clear();}
+        self.refazer(new doctree::NodeId(),new doctree::NodeId(),0);return true;
     }
     /// Refaz o layout (janela redimensionada, rolagem ou zoom) sem recarregar.
     fn diagramar(borrow mut self,largura:int,altura:int,rolagem:int,escala:int):int{
@@ -327,6 +360,7 @@ public final class Aba{
         }
         if(t==LINK){self.foco=new doctree::NodeId();return IGNORADO;}
         val antes:bool=pageframe::same(alvo,self.foco);self.foco=alvo;
+        if(t==BOTAO){self.clique_do_script(alvo);return MUDOU;}
         if(t==MARCAR){self.refazer(alvo,new doctree::NodeId(),0);}
         else if(t==FAIXA){self.refazer(new doctree::NodeId(),alvo,self.posicao_em(alvo,x));}
         else if(t==CAMPO && self.campos.has(alvo)){
@@ -375,7 +409,10 @@ public final class Aba{
             self.refazer(new doctree::NodeId(),no,nova);return MUDOU;
         }
         if(t==LINK && tecla && a==janela::ENTER){return SEGUIR;}
-        if((t==BOTAO || t==MARCAR) && ((texto && a==32) || (tecla && a==janela::ENTER))){return MUDOU;}
+        if((t==BOTAO || t==MARCAR) && ((texto && a==32) || (tecla && a==janela::ENTER))){
+            if(t==BOTAO){self.clique_do_script(no);}
+            return MUDOU;
+        }
         return IGNORADO;
     }
     /// Rolagem que deixa o foco à vista, ou -1 se ele já está na tela.

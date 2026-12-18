@@ -30,6 +30,15 @@ def rodar(*argumentos):
                           text=True, encoding='utf-8', timeout=120)
 
 
+
+def contador_compilado():
+    """Bytecode ASV3 do exemplo exemplos/assisweb/contador.assis."""
+    destino = TMP / 'contador.asv3'
+    if not destino.exists():
+        r = harness.assis('build', REPO / 'exemplos' / 'assisweb' / 'contador.assis', '--target', 'page-asv2', '-o', destino)
+        assert r.returncode == 0, r.stdout + r.stderr
+    return destino
+
 def ler_png(caminho):
     """Decodifica o PNG RGB 8 bits que o navegador grava (filtro 0)."""
     dados = Path(caminho).read_bytes()
@@ -88,6 +97,23 @@ class Navegador(unittest.TestCase):
         self.assertIn('      grupo "Vitrine 3D do tênis"', linhas)
         self.assertIn('        parágrafo "Seu navegador não mostra 3D: veja a foto do tênis abaixo."', linhas)
         self.assertEqual(len(linhas), 12, r.stdout)       # nenhum nó para model, camera ou light
+
+    def test_script_assisweb_roda_o_main_e_avisa_sem_compilador(self):
+        pagina = 'exemplos/assisweb/contador.htdl'
+        r = rodar(pagina, '--texto')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('sem script', r.stdout)                       # o texto original continua
+        self.assertIn('ainda não compila scripts', r.stdout)
+        r = rodar(pagina, '--texto', '--script-compilado', contador_compilado())
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        linhas = r.stdout.splitlines()
+        self.assertIn('0', linhas)                                  # main trocou o texto do parágrafo
+        self.assertNotIn('sem script', r.stdout)
+        self.assertIn('console: log: contador pronto', linhas)
+        r = rodar(pagina, '--texto', '--script-compilado', TMP / 'nao-existe.asv3')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('sem script', r.stdout)
+        self.assertIn('script da página foi recusado', r.stdout)
 
     def test_arvore_acessivel(self):
         r = rodar('exemplos/formularios.htdl', '--arvore')
@@ -877,6 +903,17 @@ class JanelaX11(unittest.TestCase):
             daemon.terminate()
             daemon.wait(timeout=10)
             daemon.stdout.close()
+
+    def test_script_assisweb_atende_cliques_e_teclado(self):
+        pagina = 'exemplos/assisweb/contador.htdl'
+        codigo, _, final, texto = self.janela(pagina, [
+            'esperar:200', 'tecla:ff09', 'esperar:100', 'tecla:ff0d', 'esperar:100', 'tecla:ff0d', 'esperar:100',
+            'digitar: ', 'esperar:100', 'tecla:ff09', 'esperar:100', 'tecla:ff0d', 'esperar:300'],
+            '--script-compilado', contador_compilado(), fechar=2500)
+        self.assertEqual(codigo, 0, texto)
+        linhas = [l for l in texto.splitlines() if l.startswith('console: ')]
+        self.assertEqual(linhas, ['console: log: contador pronto', 'console: log: 1', 'console: log: 2',
+                                  'console: log: 3', 'console: log: zerado'], texto)
 
     def test_arrastar_seleciona_e_ctrl_c_copia(self):
         comandos = ['esperar:150', 'segurar:42,188', 'mover:100,188', 'mover:156,188', 'esperar:100', 'soltar',

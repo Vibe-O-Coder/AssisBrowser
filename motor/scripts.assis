@@ -1,0 +1,112 @@
+namespace scripts;
+import "std/webpage.assis";
+import "std/flowpage.assis";
+import "std/binary.assis";
+
+// Script da página (AssisWeb): o bytecode ASV3 roda no webpage::Page, que
+// guarda o que a página muda nas próprias tabelas. Depois de cada evento, as
+// mudanças (texto, oculto, desabilitado, marcado) vão para o flowpage, e o
+// próximo layout as desenha. O documento HTDL nunca é alterado.
+
+// Estado do script da aba.
+public const SEM_SCRIPT:int=0;      // a página não tem script
+public const RODANDO:int=1;
+public const SEM_COMPILADOR:int=2;  // a página tem script, mas este navegador não compila (ainda)
+public const INVALIDO:int=3;        // bytecode recusado ou on:click sem função
+public const PARADO:int=4;          // o script falhou e parou; a página continua
+
+// Trabalho por evento: o script nunca segura a janela.
+const PASSOS:int=64;const TRABALHO:int=4000;
+
+/// Primeiro `script` do head, ou ausente.
+public safe fn no_do_script(borrow documento:documents::Document):doctree::NodeId{
+    return htdl::query(documento.nodes(),11,utf8(""),new doctree::NodeId());
+}
+
+public final class Script{
+    private own pagina:webpage::Page;private own nos:*doctree::NodeId;private own originais:*int;
+    private let total:int;private let estado_atual:int;private let detalhe_atual:int;private let lidos:int;
+    fn init(borrow mut self):void{}
+    fn estado(borrow self):int{return self.estado_atual;}
+    fn detalhe(borrow self):int{return self.detalhe_atual;}
+    fn ativo(borrow self):bool{return self.estado_atual==RODANDO;}
+    fn parar(borrow mut self):void{
+        if(self.pagina!=null){self.pagina.close();}
+        self.estado_atual=SEM_SCRIPT;self.detalhe_atual=0;self.total=0;self.lidos=0;
+    }
+    /// Marca que a página tem script que não vai rodar (`estado` = SEM_COMPILADOR...).
+    fn sem_execucao(borrow mut self,estado:int,detalhe:int):void{self.parar();self.estado_atual=estado;self.detalhe_atual=detalhe;}
+
+    /// Carrega o bytecode para o documento e roda o main (evento Load).
+    /// `origem` identifica o site (instância da página no host).
+    fn carregar(borrow mut self,borrow documento:documents::Document,borrow codigo:slice<byte>,origem:int):int{
+        self.parar();
+        own pagina:webpage::Page=try_new webpage::Page(1,origem);
+        own nos:*doctree::NodeId=try_alloc<doctree::NodeId>(webpage::max_nodes());own originais:*int=try_alloc<int>(webpage::max_nodes());
+        if(pagina==null || !pagina.is_open() || nos==null || originais==null){self.estado_atual=INVALIDO;self.detalhe_atual= -4;return self.estado_atual;}
+        val r:int=pagina.load(documento,codigo,16,200000,2000);
+        if(r!=0){self.estado_atual=INVALIDO;self.detalhe_atual=r;return self.estado_atual;}
+        // O índice do webpage é a ordem de htdl::query sobre os elementos (como em load).
+        let n:int=0;let at:doctree::NodeId=new doctree::NodeId();
+        while(n<pagina.node_count()){
+            at=htdl::query(documento.nodes(),0,utf8(""),at);if(doctree::absent(at)){break;}
+            nos[n]=at;let bits:int=0;
+            if(pagina.is_hidden(n)){bits|=flowpage::SCRIPT_HIDDEN;}if(pagina.is_disabled(n)){bits|=flowpage::SCRIPT_DISABLED;}
+            if(pagina.is_checked(n)){bits|=flowpage::SCRIPT_CHECKED;}
+            originais[n]=bits;n++;
+        }
+        self.pagina=move(pagina);self.nos=move(nos);self.originais=move(originais);self.total=n;self.lidos=0;
+        self.estado_atual=RODANDO;self.detalhe_atual=0;
+        self.rodar();return self.estado_atual;
+    }
+    /// Índice do nó no script, ou -1.
+    private fn indice(borrow self,no:doctree::NodeId):int{
+        for(let i:int=0;i<self.total;i++){
+            val a:doctree::NodeId=self.nos[i];
+            if(a.instance==no.instance && a.slot==no.slot && a.generation==no.generation){return i;}
+        }return -1;
+    }
+    /// Clique (mouse, Enter ou Espaço) no nó. true se o script rodou um evento.
+    fn clicar(borrow mut self,no:doctree::NodeId):bool{
+        if(!self.ativo()){return false;}val i:int=self.indice(no);if(i<0){return false;}
+        val r:int=self.pagina.click(i);if(r!=0){return false;}
+        self.rodar();return true;
+    }
+    /// Roda os eventos na fila, com limite de passos.
+    fn rodar(borrow mut self):void{
+        if(!self.ativo()){return;}
+        for(let k:int=0;k<PASSOS;k++){
+            val r:int=self.pagina.tick(TRABALHO);
+            if(r<0){self.estado_atual=PARADO;self.detalhe_atual=self.pagina.failure();if(self.detalhe_atual==0){self.detalhe_atual=r;}return;}
+            if(r==0){return;}
+        }
+    }
+    /// Põe no flowpage o que o script mudou. false sem memória.
+    fn aplicar(borrow self,borrow mut estilos:flowpage::Page):bool{
+        estilos.script_clear();if(self.pagina==null || self.total==0){return true;}
+        own texto:binary::Buffer=new binary::Buffer();
+        for(let i:int=0;i<self.total;i++){
+            let bits:int=0;
+            if(self.pagina.is_hidden(i)){bits|=flowpage::SCRIPT_HIDDEN;}if(self.pagina.is_disabled(i)){bits|=flowpage::SCRIPT_DISABLED;}
+            if(self.pagina.is_checked(i)){bits|=flowpage::SCRIPT_CHECKED;}
+            val tamanho:int=self.pagina.text_size(i);
+            if(bits==self.originais[i] && tamanho<0){continue;}
+            texto.clear();
+            if(tamanho>=0){bits|=flowpage::SCRIPT_TEXT;for(let b:int=0;b<tamanho;b++){texto.push(self.pagina.text_byte(i,b));}}
+            if(!estilos.script_set(self.nos[i],bits,texto.as_slice())){return false;}
+        }
+        return true;
+    }
+    /// Linhas novas do console desde a última chamada, "nível: texto" por linha.
+    fn console(borrow mut self,borrow mut saida:binary::Buffer):int{
+        if(self.pagina==null){return 0;}let novas:int=0;
+        while(self.lidos<self.pagina.console_count()){
+            val e:int=self.lidos;
+            val nivel:int=self.pagina.console_level(e);
+            if(nivel==0){saida.append("log: ");}else if(nivel==1){saida.append("aviso: ");}else{saida.append("erro: ");}
+            for(let b:int=0;b<self.pagina.console_size(e);b++){saida.push(self.pagina.console_byte(e,b));}
+            saida.push(byte(10));self.lidos++;novas++;
+        }
+        return novas;
+    }
+}
