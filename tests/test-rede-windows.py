@@ -60,7 +60,7 @@ def main():
     assert 'HTTP local · recursos de outra origem bloqueados: 1' in r.stdout
     assert [c for c, _ in PEDIDOS] == ['/vai', '/p.htdl', '/p.fs'], PEDIDOS
     for _, cab in PEDIDOS:
-        assert cab.get('user-agent') == 'AssisBrowser/0.8.0', cab
+        assert cab.get('user-agent') == 'AssisBrowser/0.8.1', cab
         assert cab.get('sec-gpc') == '1', cab
         for proibido in ('cookie', 'referer', 'accept-language'):
             assert proibido not in cab, (proibido, cab)

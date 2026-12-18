@@ -94,7 +94,7 @@ libcurl no Linux, o WinHTTP no Windows. Sem ele, só a rede falha.
 - Só HTTPS, com os certificados do sistema. `http://` vira `https://`; HTTP
   puro só para este computador (`localhost`, `127.0.0.1`, `[::1]`). Outros
   esquemas são recusados sem conexão.
-- Cada pedido leva GET, `User-Agent: AssisBrowser/0.8.0` (igual para todos),
+- Cada pedido leva GET, `User-Agent: AssisBrowser/0.8.1` (igual para todos),
   `Accept` de HTDL e `Sec-GPC: 1`. Nada de cookie, `Referer`, idioma, cache ou
   proxy implícito.
 - Até 5 redirecionamentos, cada um conferido de novo; a barra mostra o
@@ -103,6 +103,23 @@ libcurl no Linux, o WinHTTP no Windows. Sem ele, só a rede falha.
   são pedidos; o selo da barra mostra `https` e quantos foram bloqueados.
 - Páginas HTML são recusadas por enquanto (o conversor entra na próxima
   entrega). Não há downloads.
+
+### Perfis (0.8.1)
+
+Cada perfil é uma pasta com as decisões de permissão por site (`sites.tsv`) e
+o armazenamento das páginas separado por origem (cota de 5 MiB por site):
+`~/.local/share/assisbrowser/perfis/<nome>` no Linux, `%APPDATA%\AssisBrowser\perfis\<nome>`
+no Windows. Pastas 0700 e arquivos 0600; cada gravação é atômica. Nada é
+criado até haver o que guardar.
+
+```sh
+assisbrowser pagina.htdl --perfil trabalho   # perfil "trabalho" (padrão: padrao)
+assisbrowser pagina.htdl --privado           # só na memória, nada lido nem gravado
+assisbrowser --perfil trabalho --sites       # decisões e sites com dados
+assisbrowser --limpar-site exemplo.org       # apaga decisões e dados do site
+```
+
+`ASSISBROWSER_PERFIS` troca a pasta base (testes, instalação portátil).
 
 O motor de página (`std/page*`, `frame*`, `viewer`, `reader`, `window`)
 mora em `std/` deste repositório. HTDL, FluxStyle e SansSCript vêm dos

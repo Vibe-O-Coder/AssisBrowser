@@ -27,6 +27,7 @@ import "motor/navegacao.assis";
 import "motor/busca.assis";
 import "motor/rede.assis";
 import "motor/politica.assis";
+import "motor/perfil.assis";
 import "plataforma/janela.assis";
 import "plataforma/atspi.assis";
 import "std/time.assis";
@@ -37,10 +38,11 @@ value struct Opcoes{
     let largura:int;let altura:int;let rolagem:int;let zoom:int;let texto:bool;let ajuda:bool;
     let janela:bool;let fechar_apos:int;let reduzir:bool;let avancar:int;let tema:int;
     let busca:int;let webassis:int;let processo_rede:int;let vetorial:bool;let arvore:bool;
+    let perfil:int;let privado:bool;let limpar_site:int;let listar_sites:bool;
 }
 
 safe fn ajuda():void{
-    print("AssisBrowser 0.8.0");
+    print("AssisBrowser 0.8.1");
     print("");
     print("Uso: assisbrowser <arquivo.htdl | https://... | busca> [opções]");
     print("");
@@ -62,6 +64,10 @@ safe fn ajuda():void{
     print("  --webassis <pasta>      corpus da WebAssis para buscar (rode antes: webassis servir <pasta>)");
     print("  --busca <mecanismo>     webassis (padrão, neste computador), google ou duckduckgo");
     print("  --fonte <tipo>          vetorial (padrão: Atkinson Hyperlegible, antisserrilhada) ou bitmap");
+    print("  --perfil <nome>         perfil (padrão: padrao); cada um tem decisões e dados próprios");
+    print("  --privado               perfil só na memória: nada é lido nem gravado no disco");
+    print("  --sites                 lista as decisões e os sites com dados guardados no perfil");
+    print("  --limpar-site <origem>  apaga as decisões e os dados de um site no perfil");
     print("");
     print("Na janela: rolar com roda, setas, Page Up/Down, Espaço, Home, End;");
     print("Ctrl+roda, Ctrl++ e Ctrl+- dão zoom, Ctrl+0 volta a 100%; F5 ou Ctrl+R recarrega;");
@@ -78,6 +84,8 @@ safe fn ajuda():void{
     print("Cada pedido leva só GET, User-Agent fixo, Accept e Sec-GPC: 1; nada de cookie, Referer ou idioma.");
     print("Recursos de outra origem não são buscados; o selo mostra quantos foram bloqueados.");
     print("A rede roda no processo assisbrowser-rede, ao lado do navegador (Linux: precisa da libcurl).");
+    print("Perfis: ~/.local/share/assisbrowser/perfis/<nome> (Windows: %APPDATA%\\AssisBrowser\\perfis),");
+    print("só o dono lê; nada é criado até o navegador ter o que guardar. ASSISBROWSER_PERFIS troca a pasta.");
 }
 
 safe fn igual(borrow a:cli::Argument,borrow b:slice<byte>):bool{return a.ok && str::equals(slice_of(a.data,0,a.size),b);}
@@ -93,12 +101,15 @@ safe fn ler_opcoes():Opcoes{
     let largura:int=1024;let altura:int=768;let rolagem:int=0;let zoom:int=100;let texto:bool=false;
     let em_janela:bool=false;let fechar_apos:int=0;let reduzir:bool=false;let com_movimento:bool=false;let avancar:int=0;let t:int=tema::CLARO;
     let mecanismo:int=busca::WEBASSIS;let webassis:int=0;let processo_rede:int=0;let vetorial:bool=true;let arvore:bool=false;
+    let perfil_nome:int=0;let privado:bool=false;let limpar_site:int=0;let listar_sites:bool=false;
     let i:int=1;
     while(i<arg_count()){
         own a:cli::Argument=cli::argument(i);
-        if(igual(a,utf8("--ajuda")) || igual(a,utf8("--help")) || igual(a,utf8("-h"))){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0,0,false,false);}
+        if(igual(a,utf8("--ajuda")) || igual(a,utf8("--help")) || igual(a,utf8("-h"))){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0,0,false,false,0,false,0,false);}
         if(igual(a,utf8("--texto"))){texto=true;i++;continue;}
         if(igual(a,utf8("--arvore"))){arvore=true;i++;continue;}
+        if(igual(a,utf8("--privado"))){privado=true;i++;continue;}
+        if(igual(a,utf8("--sites"))){listar_sites=true;i++;continue;}
         if(igual(a,utf8("--janela"))){em_janela=true;i++;continue;}
         if(igual(a,utf8("--reduzir-movimento"))){reduzir=true;i++;continue;}
         if(igual(a,utf8("--com-movimento"))){com_movimento=true;i++;continue;}
@@ -130,6 +141,12 @@ safe fn ler_opcoes():Opcoes{
         }
         if(igual(a,utf8("--webassis"))){webassis=i+1;i+=2;continue;}
         if(igual(a,utf8("--processo-rede"))){processo_rede=i+1;i+=2;continue;}
+        if(igual(a,utf8("--perfil"))){
+            own nome:cli::Argument=cli::argument(i+1);
+            if(!nome.ok || !perfil::nome_valido(slice_of(nome.data,0,nome.size))){print("assisbrowser: --perfil com 1 a 32 de a-z, 0-9, _ e -");return new Opcoes();}
+            perfil_nome=i+1;i+=2;continue;
+        }
+        if(igual(a,utf8("--limpar-site"))){limpar_site=i+1;i+=2;continue;}
         if(igual(a,utf8("--fonte"))){
             own nome:cli::Argument=cli::argument(i+1);i+=2;
             if(igual(nome,utf8("vetorial"))){vetorial=true;}
@@ -141,11 +158,12 @@ safe fn ler_opcoes():Opcoes{
         if(a.ok && a.size>0 && a.data[0]!='-' && endereco==0){endereco=i;i++;continue;}
         print("assisbrowser: opção desconhecida (use --ajuda)");return new Opcoes();
     }
-    if(endereco==0){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0,0,false,false);}
+    if(perfil_nome!=0 && privado){print("assisbrowser: use --perfil ou --privado, não os dois");return new Opcoes();}
+    if(endereco==0 && limpar_site==0 && !listar_sites){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0,0,false,false,0,false,0,false);}
     if(saida==0 && !em_janela && !arvore){texto=true;}
     // Preferência do sistema (GTK/KDE no Linux, "Mostrar animações" no Windows).
     if(!reduzir && !com_movimento){reduzir=preferencias::movimento_reduzido();}
-    return new Opcoes(true,endereco,estilo,saida,formato,largura,altura,rolagem,zoom,texto,false,em_janela,fechar_apos,reduzir,avancar,t,mecanismo,webassis,processo_rede,vetorial,arvore);
+    return new Opcoes(true,endereco,estilo,saida,formato,largura,altura,rolagem,zoom,texto,false,em_janela,fechar_apos,reduzir,avancar,t,mecanismo,webassis,processo_rede,vetorial,arvore,perfil_nome,privado,limpar_site,listar_sites);
 }
 
 /// Explica o erro da aba no terminal e, se houver tela, numa página de erro.
@@ -633,6 +651,30 @@ safe fn main():int{
     val o:Opcoes=ler_opcoes();
     if(!o.valido){return 2;}
     if(o.ajuda){ajuda();return 0;}
+    own conta:perfil::Perfil=new perfil::Perfil();
+    {
+        own nome:cli::Argument=cli::argument(o.perfil);
+        let c:int=perfil::OK;
+        if(o.perfil!=0 && nome.ok){c=conta.abrir(slice_of(nome.data,0,nome.size),o.privado);}
+        else{c=conta.abrir(utf8("padrao"),o.privado);}
+        if(c==perfil::SEM_PASTA && (o.limpar_site!=0 || o.listar_sites)){print("assisbrowser: sem pasta para o perfil (HOME ou APPDATA vazio)");return 2;}
+    }
+    if(o.limpar_site!=0){
+        own alvo_site:cli::Argument=cli::argument(o.limpar_site);
+        own origem:binary::Buffer=new binary::Buffer();
+        if(!alvo_site.ok || !politica::origem(slice_of(alvo_site.data,0,alvo_site.size),origem)){print("assisbrowser: --limpar-site precisa de uma origem como https://exemplo.org");return 2;}
+        val c:int=conta.limpar_site(origem.as_slice());
+        if(c!=perfil::OK){print("assisbrowser: não consegui apagar os dados de",origem.as_slice());return 1;}
+        print("assisbrowser: decisões e dados de",origem.as_slice(),"apagados do perfil",conta.nome());
+        if(o.endereco==0 && !o.listar_sites){return 0;}
+    }
+    if(o.listar_sites){
+        own lista:binary::Buffer=new binary::Buffer();
+        conta.listar(lista);
+        if(lista.size()>0 && lista.get(lista.size()-1)==byte(10)){lista.truncate(lista.size()-1);}
+        print(lista.as_slice());
+        if(o.endereco==0){return 0;}
+    }
     own endereco:cli::Argument=cli::argument(o.endereco);
     own estilo:cli::Argument=cli::argument(o.estilo);
     let estilo_bytes:int=estilo.size;if(o.estilo==0 || !estilo.ok){estilo_bytes=0;}

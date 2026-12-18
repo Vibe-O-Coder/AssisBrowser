@@ -44,6 +44,8 @@ jobs:
         run: python3 tests/test-navegador.py
       - name: Busca pela barra (serviço local da WebAssis)
         run: python3 tests/test-busca.py
+      - name: Perfis (decisões por site, armazenamento, --privado)
+        run: python3 tests/test-perfil.py
       - name: Rede (política, processo de rede, HTTP local e HTTPS com autoridade de teste)
         run: |
           # Autoridade de teste só para esta máquina da CI: o HTTPS confiável usa os
@@ -98,3 +100,5 @@ jobs:
         run: python tests/test-busca-windows.py assisbrowser.exe
       - name: Rede no Windows (processo de rede e WinHTTP)
         run: python tests/test-rede-windows.py assisbrowser.exe
+      - name: Perfis no Windows (APPDATA, troca atômica)
+        run: python tests/test-perfil-windows.py assisbrowser.exe
