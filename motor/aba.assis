@@ -12,6 +12,7 @@ import "padrao.assis";
 import "navegacao.assis";
 import "bibliotecas.assis";
 import "scripts.assis";
+import "glb.assis";
 import "motor/perfil.assis";
 import "motor/politica.assis";
 
@@ -101,11 +102,14 @@ public final class Aba{
     private own fonte_script:binary::Buffer;private let fonte_tipo:int;
     // Relógio do script (ms desde que carregou): temporizadores.
     private let tempo_script:int;
+    // HTDL 0.7: malhas dos model com src .glb desta página.
+    private own malhas:glb::Modelos;
 
     fn init(borrow mut self):void{
         self.url=new binary::Buffer();self.estilo_usado=new binary::Buffer();self.ancora= -1;self.ponta= -1;self.convertida= -1;
         self.script=new scripts::Script();self.compilado=new binary::Buffer();
         self.dados=new perfil::Armazenamento();self.origem_dados=new binary::Buffer();self.fonte_script=new binary::Buffer();
+        self.malhas=new glb::Modelos();
     }
     /// Usa o bytecode ASV3 do arquivo `caminho` no lugar de compilar o script
     /// da página (desenvolvimento, até o navegador compilar sozinho).
@@ -199,9 +203,37 @@ public final class Aba{
         own campos:pageedit::Fields=try_new pageedit::Fields(loja.active_document().nodes());
         if(campos==null){self.codigo=SEM_MEMORIA;return self.codigo;}
         self.loja=move(loja);self.pagina=move(pagina);self.entradas=move(entradas);self.campos=move(campos);
-        self.ligar_script();
+        self.ligar_script();self.ligar_modelos();
         return self.diagramar(largura,altura,rolagem,escala);
     }
+    /// HTDL 0.7: lê o .glb de cada model com src (vizinho da página local; da rede ainda não).
+    /// Um arquivo ausente ou recusado deixa só aquele model vazio: a página abre do mesmo jeito.
+    private fn ligar_modelos(borrow mut self):void{
+        self.malhas.limpar();
+        borrow arvore:doctree::Tree=self.loja.active_document().nodes();
+        let no:doctree::NodeId=htdl::query(arvore,0,utf8(""),new doctree::NodeId());
+        while(!doctree::absent(no)){
+            val src:doctree::NodeId=htdl::attribute(arvore,no,13);
+            if(htdl::kind(arvore,no)==71 && !doctree::absent(src)){
+                val n:int=htdl::value_size(arvore,src);let estado:int=glb::AUSENTE;
+                if(n>0 && n<=navegacao::LIMITE_ENDERECO){
+                    own href:binary::Buffer=new binary::Buffer();for(let i:int=0;i<n;i++){href.push(htdl::value_byte(arvore,src,i));}
+                    own alvo:binary::Buffer=new binary::Buffer();own fragmento:binary::Buffer=new binary::Buffer();
+                    val r:int=navegacao::resolver(self.url.as_slice(),href.as_slice(),alvo,fragmento);
+                    if(r==navegacao::PAGINA && !politica::remoto(self.url.as_slice()) && fs::is_file(alvo.as_slice())){
+                        if(fs::size(alvo.as_slice())>glb::MAX_ARQUIVO){estado=glb::GRANDE_DEMAIS;}
+                        else{own dados:binary::Buffer=new binary::Buffer();
+                            if(fs::read_binary(alvo.as_slice(),dados)){self.malhas.carregar(no,dados.as_slice());estado=glb::OK;}}}
+                }
+                if(estado!=glb::OK){self.malhas.falhou(no,estado);}
+            }
+            no=htdl::query(arvore,0,utf8(""),no);
+        }
+    }
+    /// Malhas .glb da página aberta (vazio sem model com src).
+    fn modelos(borrow self):borrow(self) glb::Modelos{return self.malhas;}
+    /// Estado do .glb do model `no` (glb::OK ou o motivo), ou -1 se o model não tem src.
+    fn estado_do_modelo(borrow self,no:doctree::NodeId):int{val i:int=self.malhas.achar(no);if(i<0){return -1;}return self.malhas.estado(i);}
     /// Script da página: roda o main e põe as mudanças no flowpage. Uma falha
     /// do script não impede a página de abrir.
     private fn ligar_script(borrow mut self):void{

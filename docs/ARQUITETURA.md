@@ -329,14 +329,51 @@ tempo real"). Tudo é inteiro e igual em toda máquina, então a CI confere pixe
   (posição e giro dela; sem escala); sem câmera, fica em z = 4 olhando para −z,
   campo de visão de 50 graus. Z-buffer por pixel, cobertura com subpixel de 1/16.
 - **Limites:** 256 itens por página, 65536 triângulos por cena, 2048x2048 px por cena.
-  Triângulos que passam atrás da câmera ou muito para fora da tela ainda são
-  descartados inteiros (recorte pelo plano perto fica para depois).
-- **Falta:** `.glb` (etapa 3, com material, cor e campo de visão pelo FS 0.6),
-  `controls` (girar a câmera com mouse e teclado), clique e hover em `model`,
-  mundos 3D do SSC 0.5, os `model` na árvore acessível e voltar ao conteúdo
-  alternativo quando o 3D estiver desligado.
 
 Exemplo em `exemplos/cena-3d.htdl` (com `cena-3d.fs`).
+
+## Luzes, materiais e modelos .glb (0.10.0)
+
+Etapa 3 do plano 3D: o compositor lê a aparência do FluxStyle 0.6 e desenha
+arquivos glTF binários.
+
+- **Itens:** o `pageframe` guarda mais dez valores por item (`SceneLook`, por
+  `scene_item_look`): `material.emissive/roughness`, `light.color/intensity/
+  range/angle`, `camera.fov/near/far/active`. `material.color` vence
+  `paint.background` na cor do item; `scene.background` vence o fundo da caixa.
+  O alfa dessas cores ainda não conta (desenho opaco).
+- **Luz:** por canal (R, G, B), Lambert mais brilho Blinn-Phong (`roughness` 1 =
+  fosco; expoente até 64). A luz é calculada nos três vértices de cada face com a
+  normal da face e a cor é interpolada: a face continua plana, mas spot,
+  alcance (`range`, queda suave até zero) e luz pontual variam sobre ela. O
+  `plane` virou uma grade 16x16 para a luz ter onde variar. `directional` e
+  `spot` iluminam para o −z local. Padrões: ambiente 0.35 e as outras 1; com luzes
+  mas sem ambiente, ambiente branca 0.15.
+- **Câmera:** a primeira com `camera.active` verdadeiro, senão a primeira.
+  `fov` vertical, `near` (padrão 0.05) e `far` (padrão 1000; um triângulo todo
+  além de `far` some).
+- **Recorte:** cada triângulo é cortado no espaço da câmera pelo plano perto e
+  pelas quatro bordas da área visível antes da projeção (polígono de até 8
+  vértices, em leque). A ponta de fora da aresta é sempre a origem da
+  interpolação, para dois triângulos vizinhos darem o mesmo ponto. O z-buffer
+  guarda 2^44 / profundidade, que é linear na tela e por isso correto em
+  perspectiva.
+- **.glb (`motor/glb.assis`):** a aba lê o `src` de cada `model` (só arquivo
+  vizinho de página local por enquanto; da rede, depois) até 16 MiB e entrega a
+  `glb::Modelos`, que guarda vértices já no espaço do model e triângulos com a cor
+  do material. Lê: cabeçalho e blocos JSON/BIN, cena padrão (ou os nós sem pai),
+  nós com `matrix` ou `translation/rotation/scale` (quatérnio para matriz em
+  Q24), malhas `mode` 4 com `POSITION` float32 e índices u8/u16/u32 (ou sem
+  índices), `baseColorFactor` e `doubleSided`. Números do JSON viram ponto fixo
+  direto do texto e os float32 são decodificados bit a bit: nada de ponto
+  flutuante. Recusa o arquivo inteiro com `extensionsRequired`, `sparse`, buffer
+  com `uri`, dado fora do BIN, ciclo de nós ou limites (64 modelos, 196608
+  vértices, 65536 triângulos por página): o model fica vazio e a página abre.
+  `tools/gerar-glb.py` gera o exemplo `exemplos/cena-3d-modelo/casa.glb`.
+- **Falta:** texturas, normais e cores por vértice do glTF, animação e skin;
+  `.glb` pela rede; `controls`, clique e hover em `model`, mundos 3D do SSC 0.5,
+  os `model` na árvore acessível, voltar ao conteúdo alternativo com o 3D
+  desligado e contar os triângulos por página (hoje é por cena).
 
 ## AT-SPI no Linux (0.7.5)
 

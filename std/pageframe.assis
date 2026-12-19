@@ -102,8 +102,15 @@ public value struct SceneItem{
     let scene:int;let parent:int;let role:int;let shape:int;let color:int;let node:doctree::NodeId;
     let x:int;let y:int;let z:int;let rotate_x:int;let rotate_y:int;let rotate_z:int;let scale_x:int;let scale_y:int;let scale_z:int;
 }
+/// Aparência de um item de cena (FS 0.6). Model: emissive, roughness. Light: light_color, intensity
+/// (-1 = sem valor: o compositor usa o padrão do tipo de luz), range (0 = sem limite), angle. Camera: fov, near,
+/// far, active (-1 sem valor, 0 ou 1). Ângulos em graus Q16, distâncias em unidades de cena Q16.
+public value struct SceneLook{
+    let emissive:int;let roughness:int;let light_color:int;let intensity:int;let range:int;let angle:int;
+    let fov:int;let near:int;let far:int;let active:int;
+}
 /// Itens de cena por página e palavras por item.
-public const SCENE_ITEMS:int=256;const ITEM:int=20;
+public const SCENE_ITEMS:int=256;const ITEM:int=30;
 /// Cor padrão de um model sem paint.background e fundo padrão da scene.
 public const MODEL_COLOR:int=0x7c9cbfff;public const SCENE_BACKGROUND:int=0xe9eef2ff;
 /// Controle de um input (kind 21): caixa de marcar, botão de opção ou faixa (range).
@@ -391,9 +398,12 @@ public final class Frame{
                     if(kind==DIALOG || editable(kind)){background=0xffffffff;}
                     let foreground:int=TEXT_COLOR;if(kind==17){foreground=LINK_COLOR;}if(kind==VIDEO){foreground=0xf5f7faff;}
                     if(kind==CAPTION){foreground=CAPTION_COLOR;}if(kind==QUOTE){foreground=QUOTE_COLOR;}
-                    self.data[p+15]=self.property(page,document,node,7,background);self.data[p+16]=self.property(page,document,node,8,foreground);
+                    self.data[p+15]=self.property(page,document,node,7,background);
+                    // FS 0.6: scene.background (desenhado opaco).
+                    if(kind==SCENE && page.has(document,node,50)){self.data[p+15]=page.value(document,node,50).value|255;}
+                    self.data[p+16]=self.property(page,document,node,8,foreground);
                     // Quem escolheu as cores: o navegador troca as próprias num tema, as do autor ficam.
-                    if(page.has(document,node,7)){self.data[p+5]|=AUTHOR_BACKGROUND<<1;}
+                    if(page.has(document,node,7) || (kind==SCENE && page.has(document,node,50))){self.data[p+5]|=AUTHOR_BACKGROUND<<1;}
                     if(page.has(document,node,8)){self.data[p+5]|=AUTHOR_FOREGROUND<<1;}
                     // FluxStyle 0.2/0.3: cantos, borda, limites, margem, grow, linha, justify,
                     // wrap e os destinos de apresentação (escala, rotação, opacidade).
@@ -975,10 +985,18 @@ public final class Frame{
         }
         val p:int=self.item_total*ITEM;
         self.items[p]=box;self.items[p+1]=parent;self.items[p+2]=element;self.items[p+3]=shape;
-        self.items[p+4]=self.property(page,document,node,7,MODEL_COLOR);
+        // FS 0.6: material.color vence paint.background; o alfa ainda não conta (desenho opaco).
+        let cor:int=MODEL_COLOR;if(shape==6){cor=0xffffffff;}
+        self.items[p+4]=self.property(page,document,node,39,self.property(page,document,node,7,cor))|255;
         self.items[p+5]=node.instance;self.items[p+6]=node.slot;self.items[p+7]=node.generation;
         for(let k:int=30;k<=38;k++){let fallback:int=0;if(k>=36){fallback=65536;}self.items[p+k-22]=self.property(page,document,node,k,fallback);}
         self.items[p+17]=self.property(page,document,node,27,65536);
+        // FS 0.6 (40..49) em p+18..p+27.
+        self.items[p+18]=self.property(page,document,node,40,0);self.items[p+19]=self.property(page,document,node,41,65536);
+        self.items[p+20]=self.property(page,document,node,42,0xffffffff);self.items[p+21]=self.property(page,document,node,43,-1);
+        self.items[p+22]=self.property(page,document,node,44,0);self.items[p+23]=self.property(page,document,node,45,45*65536);
+        self.items[p+24]=self.property(page,document,node,46,50*65536);self.items[p+25]=self.property(page,document,node,47,3277);
+        self.items[p+26]=self.property(page,document,node,48,1000*65536);self.items[p+27]=self.property(page,document,node,49,-1);
         self.item_total++;return true;
     }
     fn scene_item_count(borrow self):int{if(!self.active){return 0;}return self.item_total;}
@@ -989,6 +1007,12 @@ public final class Frame{
             new doctree::NodeId(self.items[p+5],self.items[p+6],self.items[p+7]),
             self.items[p+8],self.items[p+9],self.items[p+10],self.items[p+11],self.items[p+12],self.items[p+13],
             (self.items[p+14]*s+32768)>>16,(self.items[p+15]*s+32768)>>16,(self.items[p+16]*s+32768)>>16);
+    }
+    /// Aparência (FS 0.6) do item `index`.
+    fn scene_item_look(borrow self,index:int):SceneLook{
+        assert(self.active && index>=0 && index<self.item_total);val p:int=index*ITEM;
+        return new SceneLook(self.items[p+18],self.items[p+19],self.items[p+20],self.items[p+21],self.items[p+22],
+            self.items[p+23],self.items[p+24],self.items[p+25],self.items[p+26],self.items[p+27]);
     }
     fn seal(borrow mut self):void{self.sealed=true;}
     fn motion_version(borrow self):int{return self.motion_revision;}

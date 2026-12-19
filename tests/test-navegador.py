@@ -115,12 +115,12 @@ class Navegador(unittest.TestCase):
         self.assertIn('      grupo "Vitrine 3D do tênis"', linhas)
         self.assertEqual(len(linhas), 11, r.stdout)       # nenhum nó para model, camera, light ou alternativo
 
-    def cena(self, nome, corpo, folha, movimento=None, largura=400, altura=300):
+    def cena(self, nome, corpo, folha, movimento=None, largura=400, altura=300, versao='0.5'):
         pasta = TMP / ('cena-' + nome); pasta.mkdir(exist_ok=True)
         (pasta / 'p.htdl').write_text('<div type="document" version="0.7" lang="pt-BR"><div type="head"><div type="title">Cena</div></div>'
                                       '<div type="body"><div type="main"><div type="scene" a11y-label="Cena" width="320" height="240">'
                                       + corpo + '</div></div></div></div>', encoding='utf-8')
-        (pasta / 'p.fs').write_text('fluxstyle 0.5;\nstyle scene { background: #ffffff; }\n' + folha, encoding='utf-8')
+        (pasta / 'p.fs').write_text('fluxstyle %s;\nstyle scene { background: #ffffff; }\n' % versao + folha, encoding='utf-8')
         if movimento:
             (pasta / 'p.sscr').write_text(movimento, encoding='utf-8')
         saida = pasta / 'p.png'
@@ -143,6 +143,102 @@ class Navegador(unittest.TestCase):
         # Girado 45 graus em Y, duas faces aparecem com tons diferentes.
         girado = self.cena('girado', cubo, 'style #perto { rotateY: 45deg; background: #808080; }')
         self.assertNotEqual(girado(150, 216), girado(202, 216))
+
+    def test_cena_3d_aparencia_fs_06(self):
+        # FS 0.6: material, luz, câmera e fundo. O centro da cena fica em (176, 216) na janela de 400x300.
+        cubo = '<div type="model" shape="box" id="perto" alt="perto"></div>'
+        canais = lambda c: ((c >> 16) & 255, (c >> 8) & 255, c & 255)
+        fs6 = lambda nome, corpo, folha: self.cena(nome, corpo, folha, versao='0.6')
+        # scene.background vence paint.background; material.color vence paint.background no model.
+        pixel = fs6('material', cubo, 'style scene { scene.background: #102030; } style #perto { background: #0000ff; material.color: #ff0000; }')
+        self.assertEqual(pixel(30, 120), 0x102030)
+        r, g, b = canais(pixel(176, 216)); self.assertTrue(r > 100 and b < 40, hex(pixel(176, 216)))
+        # Sem luz nenhuma iluminando (intensidade 0), só a emissão aparece.
+        luz0 = '<div type="light" kind="ambient" id="a"></div>'
+        pixel = fs6('emissao', luz0 + cubo, 'style #a { light.intensity: 0; } style #perto { material.color: #ffffff; material.emissive: #00c000; }')
+        self.assertEqual(pixel(176, 216), 0x00c000)
+        # Cor da luz: luz ambiente vermelha num cubo branco.
+        pixel = fs6('cor-da-luz', luz0 + cubo, 'style #a { light.color: #ff0000; light.intensity: 1; } style #perto { material.color: #ffffff; }')
+        self.assertEqual(pixel(176, 216), 0xff0000)
+        # Brilho: de frente, com a luz vindo de quem olha, roughness 0 deixa a face mais clara que roughness 1.
+        sol = '<div type="light" kind="directional" id="s"></div>'
+        fosco = fs6('fosco', sol + cubo, 'style #s { light.intensity: 0.5; } style #perto { material.color: #404040; }')
+        liso = fs6('liso', sol + cubo, 'style #s { light.intensity: 0.5; } style #perto { material.color: #404040; material.roughness: 0; }')
+        self.assertGreater(liso(176, 216) & 255, (fosco(176, 216) & 255) + 30)
+        # camera.fov menor aproxima: a borda do cubo passa do ponto (230, 216).
+        largo = fs6('fov-largo', cubo, 'style #perto { material.color: #000000; }')
+        estreito = fs6('fov-estreito', '<div type="camera" kind="perspective" id="c"></div>' + cubo,
+                       'style #c { z: 4; camera.fov: 20deg; } style #perto { material.color: #000000; }')
+        self.assertEqual(largo(230, 216), 0xffffff)
+        self.assertEqual(estreito(230, 216), 0x000000)
+        # camera.active escolhe a segunda câmera (a primeira olha para o lado e não veria o cubo).
+        duas = '<div type="camera" kind="perspective" id="c1"></div><div type="camera" kind="perspective" id="c2"></div>'
+        pixel = fs6('ativa', duas + cubo, 'style #c1 { z: 4; rotateY: 90deg; } style #c2 { z: 4; camera.active: true; } style #perto { material.color: #000000; }')
+        self.assertEqual(pixel(176, 216), 0x000000)
+        pixel = fs6('primeira', duas + cubo, 'style #c1 { z: 4; rotateY: 90deg; } style #c2 { z: 4; } style #perto { material.color: #000000; }')
+        self.assertEqual(pixel(176, 216), 0xffffff)
+        # camera.far corta o que fica longe.
+        pixel = fs6('longe', '<div type="camera" kind="perspective" id="c"></div>' + cubo, 'style #c { z: 4; camera.far: 2; } style #perto { material.color: #000000; }')
+        self.assertEqual(pixel(176, 216), 0xffffff)
+        # Spot apontando para baixo num chão grande: claro embaixo dela, escuro longe; range apaga o resto.
+        chao = '<div type="model" shape="plane" id="chao" alt=""></div>'
+        spot = '<div type="light" kind="ambient" id="a"></div><div type="light" kind="spot" id="s"></div>'
+        pixel = fs6('spot', spot + chao, 'style #a { light.intensity: 0; } style #s { x: -1; y: 1; rotateX: -90deg; light.angle: 40deg; light.range: 3; } '
+                    'style #chao { y: -0.5; scaleX: 16; scaleZ: 16; material.color: #ffffff; }')
+        claro = pixel(130, 250) & 255; escuro = pixel(300, 250) & 255
+        self.assertGreater(claro, 80, hex(pixel(130, 250)))
+        self.assertEqual(escuro, 0, hex(pixel(300, 250)))
+
+    def test_cena_3d_chao_atras_da_camera(self):
+        # Triângulos que passam atrás da câmera são recortados pelo plano perto (antes sumiam inteiros).
+        chao = '<div type="model" shape="plane" id="chao" alt=""></div>'
+        pixel = self.cena('chao-grande', chao, 'style #chao { y: -1; scaleX: 16; scaleZ: 16; material.color: #000000; }', versao='0.6')
+        self.assertEqual(pixel(176, 275), 0x000000)       # chão bem perto, embaixo da câmera
+        self.assertEqual(pixel(30, 120), 0xffffff)
+
+    def test_cena_3d_modelo_glb(self):
+        # Modelos .glb: o exemplo usa o mesmo arquivo duas vezes (uma tingida pelo FS).
+        saida = TMP / 'casa.png'
+        r = rodar('exemplos/cena-3d-modelo/casa.htdl', '--png', saida, '--largura', 700, '--altura', 520)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        _, _, pixel = ler_png(saida)
+        canais = lambda c: ((c >> 16) & 255, (c >> 8) & 255, c & 255)
+        r_, g, b = canais(pixel(260, 290)); self.assertTrue(r_ > 150 and g < 80 and b < 80, hex(pixel(260, 290)))   # telhado (cor do material)
+        r_, g, b = canais(pixel(320, 380)); self.assertTrue(r_ > 200 and g > 180 and b > 140, hex(pixel(320, 380)))  # parede iluminada
+        r_, g, b = canais(pixel(237, 415)); self.assertTrue(r_ < 70 and g < 50, hex(pixel(237, 415)))                 # porta (nó com matrix)
+        r_, g, b = canais(pixel(440, 350)); self.assertTrue(b > r_ + 10, hex(pixel(440, 350)))                         # vizinha: material.color azulado
+        self.assertEqual(pixel(100, 200), 0xbfe3f5)                                                                    # céu: scene.background
+        # Arquivos ruins deixam só aquele model vazio; a página abre.
+        spec = importlib.util.spec_from_file_location('gerar_glb', REPO / 'tools' / 'gerar-glb.py')
+        gerar = importlib.util.module_from_spec(spec); spec.loader.exec_module(gerar)
+        boa = gerar.casa()
+        pasta = TMP / 'glb-ruins'; pasta.mkdir(exist_ok=True)
+        import json as json_, struct as struct_
+        def trocar_json(dados, mudar):
+            n = struct_.unpack_from('<I', dados, 12)[0]
+            doc = json_.loads(dados[20:20 + n]); mudar(doc)
+            texto = json_.dumps(doc).encode(); texto += b' ' * (-len(texto) % 4)
+            resto = dados[20 + n:]
+            corpo = struct_.pack('<II', len(texto), 0x4E4F534A) + texto + resto
+            return struct_.pack('<III', 0x46546C67, 2, 12 + len(corpo)) + corpo
+        def indice_fora(doc):
+            doc['accessors'][1]['count'] += 1000
+        ruins = {'lixo.glb': b'nao sou um glb' * 10, 'draco.glb': trocar_json(boa, lambda d: d.update(extensionsRequired=['KHR_draco_mesh_compression'])),
+                 'fora.glb': trocar_json(boa, indice_fora), 'cortado.glb': boa[:len(boa) // 2], 'boa.glb': boa}
+        for nome, dados in ruins.items():
+            (pasta / nome).write_bytes(dados)
+        for nome in [*ruins, 'ausente.glb']:
+            (pasta / 'p.htdl').write_text('<div type="document" version="0.7" lang="pt-BR"><div type="head"><div type="title">G</div></div>'
+                                          '<div type="body"><div type="main"><div type="scene" a11y-label="Cena" width="320" height="240">'
+                                          '<div type="model" src="%s" alt="casa"></div></div></div></div></div>' % nome, encoding='utf-8')
+            (pasta / 'p.fs').write_text('fluxstyle 0.6;\nstyle scene { scene.background: #ffffff; }\n', encoding='utf-8')
+            r = rodar(pasta / 'p.htdl', '--png', pasta / 'p.png', '--largura', 400, '--altura', 300)
+            self.assertEqual(r.returncode, 0, (nome, r.stdout + r.stderr))
+            centro = ler_png(pasta / 'p.png')[2](176, 216)
+            if nome == 'boa.glb':
+                self.assertNotEqual(centro, 0xffffff)
+            else:
+                self.assertEqual(centro, 0xffffff, nome)
 
     def test_cena_3d_com_molas_do_sanscript_04(self):
         cubo = '<div type="model" shape="box" id="perto" alt="perto"></div>'

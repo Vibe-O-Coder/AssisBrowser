@@ -129,6 +129,17 @@ FluxStyle 0.5 e animadas por molas do SansSCript 0.4, num compositor por
 software próprio. Veja `exemplos/cena-3d.htdl` e a seção "Cenas 3D" de
 [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
 
+### Luzes, materiais e modelos .glb (0.10.0)
+
+Com o FluxStyle 0.6 a cena ganha aparência: `material.color`, `material.emissive`
+e `material.roughness` nos `model`; `light.color`, `light.intensity`,
+`light.range` e `light.angle` nas luzes; `camera.fov`, `camera.near`,
+`camera.far` e `camera.active` nas câmeras; `scene.background` no fundo.
+Um `model src="casa.glb"` desenha o arquivo glTF binário vizinho da página
+(malhas de triângulos, nós, cor e dupla face do material). Triângulos que passam
+atrás da câmera agora são recortados. Exemplos: `exemplos/cena-3d-luzes.htdl` e
+`exemplos/cena-3d-modelo/casa.htdl`; detalhes em [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
+
 ### Páginas HTML (0.9.1)
 
 Uma resposta `text/html` passa pelo conversor do AssisScript

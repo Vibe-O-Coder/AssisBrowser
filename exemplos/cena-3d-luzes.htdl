@@ -1,0 +1,22 @@
+<div type="document" version="0.7" lang="pt-BR">
+  <div type="head">
+    <div type="title">Luzes e materiais</div>
+  </div>
+  <div type="body">
+    <div type="main">
+      <div type="heading" level="1">Luzes e materiais (FluxStyle 0.6)</div>
+      <div type="scene" a11y-label="Mesa com cubo brilhante, esfera que emite luz e um holofote azul" width="800" height="450">
+        <div type="camera" kind="perspective" id="geral"></div>
+        <div type="camera" kind="perspective" id="detalhe"></div>
+        <div type="light" kind="ambient" id="ceu"></div>
+        <div type="light" kind="directional" id="sol"></div>
+        <div type="light" kind="spot" id="holofote"></div>
+        <div type="model" shape="plane" id="mesa" alt=""></div>
+        <div type="model" shape="box" id="cubo" alt="Cubo vermelho brilhante"></div>
+        <div type="model" shape="sphere" id="lampada" alt="Esfera amarela acesa"></div>
+        <div type="model" shape="cone" id="cone" alt="Cone fosco"></div>
+        <div type="paragraph">Seu navegador não mostra 3D.</div>
+      </div>
+    </div>
+  </div>
+</div>
