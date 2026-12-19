@@ -1,0 +1,56 @@
+<div type="document" version="0.3" lang="pt-BR">
+  <div type="head"><div type="title">Páginas de teste — AssisBrowser</div></div>
+  <div type="body">
+    <div type="main" id="pagina">
+      <div type="heading" level="1" class="marca">Páginas de teste</div>
+      <div type="paragraph" class="lema">Tudo aqui abre sem internet: as páginas vêm na pasta paginas-de-teste, ao lado do navegador. Clique num link para abrir; Alt e a seta para a esquerda voltam para esta página.</div>
+
+      <div type="section" class="bloco">
+        <div type="heading" level="2" class="titulo">Páginas e estilo</div>
+        <div type="link" href="../exemplos/inicio.htdl">Início com cartões (FluxStyle)</div>
+        <div type="link" href="../exemplos/htdl-03.htdl">Elementos da HTDL 0.3</div>
+        <div type="link" href="../exemplos/layout-fs02.htdl">Layout do FluxStyle 0.2</div>
+        <div type="link" href="../exemplos/apresentacao-fs03.htdl">Apresentação com FluxStyle 0.3</div>
+        <div type="link" href="../exemplos/grade/grade.htdl">Grade</div>
+        <div type="link" href="../exemplos/componentes-0.6/loja.htdl">Componentes da HTDL 0.6 (loja)</div>
+        <div type="link" href="../exemplos/html-parecido.htdl">Página parecida com HTML</div>
+        <div type="link" href="../exemplos/longo.htdl">Página longa (rolagem e zoom)</div>
+      </div>
+
+      <div type="section" class="bloco">
+        <div type="heading" level="2" class="titulo">Formulários e navegação</div>
+        <div type="link" href="../exemplos/formularios.htdl">Formulários: digitar, Tab, caixas e controles deslizantes</div>
+        <div type="link" href="../exemplos/navegacao/inicio.htdl">Links entre páginas e para um #id</div>
+      </div>
+
+      <div type="section" class="bloco">
+        <div type="heading" level="2" class="titulo">Scripts AssisWeb</div>
+        <div type="link" href="../exemplos/assisweb/lampadas.htdl">Lâmpadas: botões que mudam a página</div>
+        <div type="link" href="../exemplos/assisweb/contador.htdl">Contador</div>
+        <div type="link" href="../exemplos/assisweb/visitas.htdl">Visitas: armazenamento do site</div>
+      </div>
+
+      <div type="section" class="bloco">
+        <div type="heading" level="2" class="titulo">Movimento e 3D</div>
+        <div type="link" href="../exemplos/movimento/cartoes.htdl">Cartões com molas do SansSCript (passe o mouse)</div>
+        <div type="link" href="../exemplos/movimento/bancada.htdl">Bancada: arraste e arremesse os corpos</div>
+        <div type="link" href="../exemplos/cena-3d.htdl">Cena 3D</div>
+        <div type="link" href="../exemplos/cena-3d-luzes.htdl">Cena 3D com luzes e materiais</div>
+        <div type="link" href="../exemplos/cena-3d-modelo/casa.htdl">Modelo .glb (casa)</div>
+        <div type="link" href="../exemplos/cena-3d-mundo.htdl">Mundo físico 3D</div>
+      </div>
+
+      <div type="section" class="bloco">
+        <div type="heading" level="2" class="titulo">Rede</div>
+        <div type="paragraph">Este link baixa uma página de teste pela internet, por HTTPS, do repositório do AssisBrowser no GitHub. Sem conexão, a aba mostra o erro e lembra destas páginas.</div>
+        <div type="link" href="https://raw.githubusercontent.com/Vibe-O-Coder/AssisBrowser/main/paginas-de-teste/rede/ola.htdl">Baixar a página de teste pela rede</div>
+        <div type="link" href="rede/ola.htdl">A mesma página, aberta daqui sem rede</div>
+      </div>
+
+      <div type="section" class="bloco">
+        <div type="heading" level="2" class="titulo">Atalhos para testar</div>
+        <div type="paragraph">Ctrl+T abre uma aba, Ctrl+W fecha, Ctrl+Tab troca. Ctrl+L edita o endereço. Ctrl++ e Ctrl+- mudam o zoom, Ctrl+0 volta a 100%. F7 troca o tema (claro, escuro, alto contraste). F5 recarrega. Arraste sobre o texto e use Ctrl+C para copiar.</div>
+      </div>
+    </div>
+  </div>
+</div>

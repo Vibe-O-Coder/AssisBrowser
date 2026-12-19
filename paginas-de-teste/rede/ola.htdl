@@ -1,0 +1,15 @@
+<div type="document" version="0.3" lang="pt-BR">
+  <div type="head"><div type="title">Olá pela rede — AssisBrowser</div></div>
+  <div type="body">
+    <div type="main" id="pagina">
+      <div type="heading" level="1" class="marca">Olá!</div>
+      <div type="paragraph" class="lema">Se a barra mostra https e raw.githubusercontent.com, esta página veio pela internet, pelo processo de rede do navegador. A folha de estilo ola.fs veio do mesmo lugar.</div>
+      <div type="section" class="bloco">
+        <div type="heading" level="2" class="titulo">O que conferir</div>
+        <div type="paragraph">O selo da barra diz https. O link abaixo abre outra página do mesmo site. Alt e a seta para a esquerda voltam.</div>
+        <div type="link" href="segunda.htdl">Segunda página pela rede</div>
+        <div type="link" href="segunda.htdl#fim">Fim da segunda página</div>
+      </div>
+    </div>
+  </div>
+</div>
