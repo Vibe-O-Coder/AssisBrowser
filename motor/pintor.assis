@@ -5,6 +5,7 @@ import "raster.assis";
 import "tema.assis";
 import "vetorial.assis";
 import "cena3d.assis";
+import "glb.assis";
 import "std/math.assis";
 
 // Pinta o quadro (pageframe::Frame) já diagramado numa raster::Tela.
@@ -37,8 +38,8 @@ pure fn area(r:pageframe::Rect,dx:int,dy:int):raster::Area{return new raster::Ar
 /// tema::paleta(tema_da_pagina(frame,t)).pagina. Devolve quantos comandos de
 /// desenho foram emitidos.
 public safe fn pintar(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:doctree::NodeId,t:int,
-        borrow mut tela:raster::Tela,dx:int,dy:int,janela:raster::Area):int{
-    return faixa(frame,campos,foco,tema_da_pagina(frame,t),tela,dx,dy,janela,0,frame.size(),-1);
+        borrow mut tela:raster::Tela,dx:int,dy:int,janela:raster::Area,borrow modelos:glb::Modelos):int{
+    return faixa(frame,campos,foco,tema_da_pagina(frame,t),tela,dx,dy,janela,0,frame.size(),-1,modelos);
 }
 
 /// Tema em que a página é desenhada. No escuro, uma página que escolhe as
@@ -60,17 +61,17 @@ pure fn transformada(v:pageframe::Look):bool{return v.scale!=65536 || v.rotate!=
 /// Pinta as caixas [inicio,fim). Uma caixa transformada (que não seja `raiz`)
 /// vai com a subárvore inteira para uma camada, composta depois com escala e
 /// rotação em torno do centro da caixa e com a opacidade. Nada muda de layout.
-safe fn faixa(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:doctree::NodeId,t:int,borrow mut tela:raster::Tela,dx:int,dy:int,janela:raster::Area,inicio:int,fim:int,raiz:int):int{
+safe fn faixa(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:doctree::NodeId,t:int,borrow mut tela:raster::Tela,dx:int,dy:int,janela:raster::Area,inicio:int,fim:int,raiz:int,borrow modelos:glb::Modelos):int{
     let comandos:int=0;let i:int=inicio;
     while(i<fim){
-        if(i!=raiz && transformada(frame.look(i))){comandos+=camada(frame,campos,foco,t,tela,dx,dy,janela,i);i=frame.subtree_end(i);continue;}
-        comandos+=caixa(frame,campos,foco,t,tela,dx,dy,janela,i);i++;
+        if(i!=raiz && transformada(frame.look(i))){comandos+=camada(frame,campos,foco,t,tela,dx,dy,janela,i,modelos);i=frame.subtree_end(i);continue;}
+        comandos+=caixa(frame,campos,foco,t,tela,dx,dy,janela,i,modelos);i++;
     }
     return comandos;
 }
 
 /// Desenha a subárvore de `i` numa camada e a compõe transformada em `tela`.
-safe fn camada(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:doctree::NodeId,t:int,borrow mut tela:raster::Tela,dx:int,dy:int,janela:raster::Area,i:int):int{
+safe fn camada(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:doctree::NodeId,t:int,borrow mut tela:raster::Tela,dx:int,dy:int,janela:raster::Area,i:int,borrow modelos:glb::Modelos):int{
     val v:pageframe::Look=frame.look(i);if(v.scale==0 || v.opacity==0){return 0;}
     val b:pageframe::Box=frame.box(i);val fim:int=frame.subtree_end(i);
     // A camada cobre a caixa e os descendentes visíveis (limitados ao recorte de cada um).
@@ -84,7 +85,7 @@ safe fn camada(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco
     preto.limpar(0x000000ff);branco.limpar(0xffffffff);
     preto.usar_vetorial(tela.em_vetorial());branco.usar_vetorial(tela.em_vetorial());
     val inteira:raster::Area=new raster::Area(0,0,largura,altura);
-    let comandos:int=faixa(frame,campos,foco,t,preto,-x0,-y0,inteira,i,fim,i);faixa(frame,campos,foco,t,branco,-x0,-y0,inteira,i,fim,i);
+    let comandos:int=faixa(frame,campos,foco,t,preto,-x0,-y0,inteira,i,fim,i,modelos);faixa(frame,campos,foco,t,branco,-x0,-y0,inteira,i,fim,i,modelos);
     val graus:f64=f64(v.rotate)/65536.0;val rad:f64=graus*PI/180.0;
     val seno:int=int(round(sin(rad)*65536.0));val cosseno:int=int(round(cos(rad)*65536.0));
     val cx:int=(b.bounds.x+dx)*65536+b.bounds.width*32768;val cy:int=(b.bounds.y+dy)*65536+b.bounds.height*32768;
@@ -94,7 +95,7 @@ safe fn camada(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco
 }
 
 /// Desenha uma caixa: fundo (com cantos), borda, marcador e as linhas de texto.
-safe fn caixa(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:doctree::NodeId,t:int,borrow mut tela:raster::Tela,dx:int,dy:int,janela:raster::Area,i:int):int{
+safe fn caixa(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:doctree::NodeId,t:int,borrow mut tela:raster::Tela,dx:int,dy:int,janela:raster::Area,i:int,borrow modelos:glb::Modelos):int{
         let comandos:int=0;
         val b:pageframe::Box=frame.box(i);val v:pageframe::Look=frame.look(i);
         val recorte:raster::Area=raster::cortar(area(pageframe::intersect(b.bounds,b.clip),dx,dy),janela);
@@ -132,7 +133,7 @@ safe fn caixa(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:
         if(b.kind==pageframe::DIALOG){tela.contorno(caixa,recorte,tema::padrao(t,tema::BORDA_FORTE),2);comandos++;}
         if(b.kind==pageframe::VIDEO || b.kind==pageframe::AUDIO){comandos+=midia(frame,i,b,tela,caixa,recorte,tinta);}
         // HTDL 0.7: a scene é desenhada pelo compositor 3D, sobre o fundo da caixa.
-        if(b.kind==pageframe::SCENE){val r:cena3d::Resultado=cena3d::desenhar(frame,i,tela,caixa,recorte,0);comandos+=r.triangulos;}
+        if(b.kind==pageframe::SCENE){val r:cena3d::Resultado=cena3d::desenhar(frame,i,tela,caixa,recorte,0,modelos);comandos+=r.triangulos;}
         if(b.kind==pageframe::PROGRESS || b.kind==pageframe::METER){comandos+=medidor(frame,i,b,t,tela,dx,dy,recorte);}
         if(b.kind==21){comandos+=controle(frame,i,b,t,tela,dx,dy,recorte);}
         if(pageframe::editable(b.kind)){comandos+=campo(frame,campos,foco,t,i,b,tela,dx,dy,recorte,tinta);}

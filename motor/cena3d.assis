@@ -2,6 +2,7 @@ namespace cena3d;
 import "std/pageframe.assis";
 import "std/fluxspace.assis";
 import "raster.assis";
+import "glb.assis";
 
 // Compositor 3D por software (etapa 2 do FS/SSC 1.0): desenha uma scene do HTDL 0.7
 // com os destinos do FluxStyle 0.5 (ou a apresentação das molas do SansSCript 0.4).
@@ -11,6 +12,9 @@ import "raster.assis";
 // cilindro e cone de diâmetro 1 e altura 1), centradas na origem do model.
 // Sem camera, a câmera padrão fica em z = 4 olhando para -z, com campo de visão de 50 graus.
 // Sem light, luz ambiente 0.35 e uma direcional vinda de cima, da esquerda e da frente.
+// FS 0.6 (etapa 3): material.color/emissive/roughness, light.color/intensity/range/angle,
+// camera.fov/near/far/active; triângulos recortados pela pirâmide visível (plano perto e bordas)
+// e profundidade pelo inverso da distância (correta em perspectiva).
 
 /// Triângulos por página (regra da HTDL 0.7) e área máxima de uma scene em pixels.
 public const MAX_TRIANGULOS:int=65536;public const MAX_PIXELS:int=4194304;
@@ -78,9 +82,12 @@ public final class Malha{
             for(let i:int=0;i<8;i++){let x:int= -h;let y:int= -h;let z:int= -h;if((i&1)!=0){x=h;}if((i&2)!=0){y=h;}if((i&4)!=0){z=h;}self.add(x,y,z);}
             self.quad(0,1,3,2);self.quad(4,5,7,6);self.quad(0,1,5,4);self.quad(2,3,7,6);self.quad(0,2,6,4);self.quad(1,3,7,5);
         }else if(forma==3){
-            self.add(-h,0,-h);self.add(h,0,-h);self.add(h,0,h);self.add(-h,0,h);
-            // Plano: os dois lados aparecem (o desenho não descarta as costas dele); normal para +y.
-            val p:int=0;self.t[p]=0;self.t[p+1]=2;self.t[p+2]=1;self.t[p+3]=0;self.t[p+4]=3;self.t[p+5]=2;self.nt=2;
+            // Plano em grade 16x16: a luz é calculada por face, e faces menores deixam spot e alcance aparecerem.
+            // Os dois lados aparecem (o desenho não descarta as costas dele); normal para +y.
+            val g:int=16;
+            for(let a:int=0;a<=g;a++){for(let b:int=0;b<=g;b++){self.add(-h+b*UM/g,0,-h+a*UM/g);}}
+            for(let a:int=0;a<g;a++){for(let b:int=0;b<g;b++){val i:int=a*(g+1)+b;val p:int=self.nt*3;
+                self.t[p]=i;self.t[p+1]=i+g+2;self.t[p+2]=i+1;self.t[p+3]=i;self.t[p+4]=i+g+1;self.t[p+5]=i+g+2;self.nt+=2;}}
         }else if(forma==2){
             val anel:int=16;val faixas:int=10;
             for(let a:int=0;a<=faixas;a++){
@@ -103,109 +110,253 @@ public final class Malha{
     }
 }
 
-/// Luzes de uma scene: ambiente e até 8 luzes (direção para a luz, ou posição de luz pontual).
+/// Luz recebida por uma face, por canal (Q16): difusa e brilho especular.
+value struct Luz{let dr:int;let dg:int;let db:int;let sr:int;let sg:int;let sb:int;}
+
+/// Comprimento de um vetor Q16.
+pure fn comprimento(v:V3):int{
+    let a:V3=v;let k:int=0;
+    while(a.x>1073741824 || a.x< -1073741824 || a.y>1073741824 || a.y< -1073741824 || a.z>1073741824 || a.z< -1073741824){a=new V3(a.x/2,a.y/2,a.z/2);k++;}
+    return raiz(a.x*a.x+a.y*a.y+a.z*a.z)<<k;
+}
+/// x^e para x Q16 em 0..1 e e >= 1 (quadrados sucessivos).
+pure fn potencia(x:int,e:int):int{
+    let r:int=UM;let b:int=x;let n:int=e;
+    while(n>0){if((n&1)!=0){r=(r*b)>>16;}b=(b*b)>>16;n=n>>1;}return r;
+}
+pure fn canal(cor:int,deslocamento:int,intensidade:int):int{return (((cor>>deslocamento)&255)*intensidade)/255;}
+
+/// Luzes de uma scene (FS 0.6): ambiente colorida e até 8 luzes. Registro de 13 ints: tipo (1 directional,
+/// 2 point, 3 spot), vetor (direção para a luz ou posição), direção da spot, cor * intensidade por canal (Q16),
+/// alcance, cossenos de borda do cone (fora e dentro).
 final class Luzes{
-    let ambiente:int;let n:int;private own d:*int;
-    fn init(borrow mut self):void{self.d=try_alloc<int>(8*5);}
+    let ar:int;let ag:int;let ab:int;let n:int;private own d:*int;
+    fn init(borrow mut self):void{self.d=try_alloc<int>(8*13);}
     fn is_open(borrow self):bool{return self.d!=null;}
-    fn add(borrow mut self,pontual:bool,v:V3,intensidade:int):void{
-        if(self.n==8){return;}val p:int=self.n*5;self.d[p]=int(pontual);self.d[p+1]=v.x;self.d[p+2]=v.y;self.d[p+3]=v.z;self.d[p+4]=intensidade;self.n++;
+    fn ambiente(borrow mut self,cor:int,intensidade:int):void{
+        val i:int=(intensidade*(cor&255))/255;
+        self.ar+=canal(cor,24,i);self.ag+=canal(cor,16,i);self.ab+=canal(cor,8,i);
     }
-    /// Brilho (Q16) de uma face com normal unitária `n` e centro `c`.
-    fn brilho(borrow self,n:V3,c:V3):int{
-        let b:int=self.ambiente;
-        for(let i:int=0;i<self.n;i++){val p:int=i*5;let l:V3=new V3(self.d[p+1],self.d[p+2],self.d[p+3]);
-            if(self.d[p]!=0){l=unitario(sub(l,c));}
-            val k:int=escalar(n,l);if(k>0){b+=(k*self.d[p+4])>>16;}}
-        if(b>UM){return UM;}return b;
+    fn add(borrow mut self,tipo:int,v:V3,direcao:V3,cor:int,intensidade:int,alcance:int,angulo:int):void{
+        if(self.n==8){return;}val p:int=self.n*13;val i:int=(intensidade*(cor&255))/255;
+        self.d[p]=tipo;self.d[p+1]=v.x;self.d[p+2]=v.y;self.d[p+3]=v.z;self.d[p+4]=direcao.x;self.d[p+5]=direcao.y;self.d[p+6]=direcao.z;
+        self.d[p+7]=canal(cor,24,i);self.d[p+8]=canal(cor,16,i);self.d[p+9]=canal(cor,8,i);self.d[p+10]=alcance;
+        // Cone: borda suave nos últimos 10% do meio ângulo.
+        self.d[p+11]=fluxspace::cos_deg(angulo/2)>>14;self.d[p+12]=fluxspace::cos_deg(angulo/2*9/10)>>14;self.n++;
+    }
+    /// Luz numa face de normal unitária `n`, centro `c`, vista de `olho`, com `aspereza` (roughness Q16).
+    fn receber(borrow self,n:V3,c:V3,olho:V3,aspereza:int):Luz{
+        let dr:int=self.ar;let dg:int=self.ag;let db:int=self.ab;let sr:int=0;let sg:int=0;let sb:int=0;
+        let v:V3=new V3(0,0,0);let expoente:int=0;val forca:int=UM-aspereza;
+        if(forca>0){v=unitario(sub(olho,c));val liso:int=(forca*forca)>>16;expoente=2+((liso*62)>>16);}
+        for(let i:int=0;i<self.n;i++){val p:int=i*13;let l:V3=new V3(self.d[p+1],self.d[p+2],self.d[p+3]);let fator:int=UM;let parcial:bool=false;
+            if(self.d[p]!=1){val para:V3=sub(l,c);l=unitario(para);
+                if(self.d[p+10]>0){val dist:int=comprimento(para);if(dist>=self.d[p+10]){continue;}
+                    val q:int=dist*UM/self.d[p+10];val t:int=UM-((q*q)>>16);fator=(t*t)>>16;parcial=true;}
+                if(self.d[p]==3){val cosseno:int= -escalar(l,new V3(self.d[p+4],self.d[p+5],self.d[p+6]));
+                    if(cosseno<=self.d[p+11]){continue;}
+                    if(cosseno<self.d[p+12]){val largura:int=self.d[p+12]-self.d[p+11];
+                        fator=(fator*((cosseno-self.d[p+11])*UM/raster::maior(1,largura)))>>16;parcial=true;}}}
+            val k:int=escalar(n,l);if(k<=0){continue;}
+            let kf:int=k;if(parcial){kf=(k*fator)>>16;}
+            dr+=(kf*self.d[p+7])>>16;dg+=(kf*self.d[p+8])>>16;db+=(kf*self.d[p+9])>>16;
+            if(expoente>0){val h:V3=unitario(new V3(l.x+v.x,l.y+v.y,l.z+v.z));val nh:int=escalar(n,h);
+                if(nh>0){let e:int=(potencia(raster::menor(nh,UM),expoente)*forca)>>16;if(parcial){e=(e*fator)>>16;}
+                    sr+=(e*self.d[p+7])>>16;sg+=(e*self.d[p+8])>>16;sb+=(e*self.d[p+9])>>16;}}
+        }
+        return new Luz(dr,dg,db,sr,sg,sb);
     }
 }
 
-pure fn tingir(cor:int,brilho:int):int{
-    val r:int=(((cor>>24)&255)*brilho)>>16;val g:int=(((cor>>16)&255)*brilho)>>16;val b:int=(((cor>>8)&255)*brilho)>>16;
+pure fn um_canal(base:int,difusa:int,brilho:int,emite:int):int{
+    val c:int=((base*raster::menor(difusa,UM))>>16)+((255*raster::menor(brilho,UM))>>16)+emite;
+    if(c>255){return 255;}return c;
+}
+/// Cor final de uma face: base * difusa + brilho + emissão, por canal; o alfa da base fica.
+pure fn tingir(cor:int,luz:Luz,emite:int):int{
+    val r:int=um_canal((cor>>24)&255,luz.dr,luz.sr,(emite>>24)&255);val g:int=um_canal((cor>>16)&255,luz.dg,luz.sg,(emite>>16)&255);
+    val b:int=um_canal((cor>>8)&255,luz.db,luz.sb,(emite>>8)&255);
     return (r<<24)|(g<<16)|(b<<8)|(cor&255);
+}
+
+/// Matriz de mundo guardada em 12 ints a partir de `q`.
+safe fn matriz(borrow mundo:*int,q:int):fluxspace::Matrix{
+    return new fluxspace::Matrix(mundo[q],mundo[q+1],mundo[q+2],mundo[q+3],mundo[q+4],mundo[q+5],mundo[q+6],mundo[q+7],mundo[q+8],mundo[q+9],mundo[q+10],mundo[q+11]);
+}
+/// Ponto em `a + (b - a) * t`, t em Q16.
+pure fn entre(a:V3,b:V3,t:int):V3{return new V3(a.x+(((b.x-a.x)*t)>>16),a.y+(((b.y-a.y)*t)>>16),a.z+(((b.z-a.z)*t)>>16));}
+
+/// Desenho de uma scene em andamento: projeção, retângulo visível (Q16) e polígonos de recorte.
+final class Quadro{
+    let focal:int;let cx:int;let cy:int;let perto:int;let longe:int;let x0:int;let x1:int;let y0:int;let y1:int;
+    private own a:*int;private own b:*int;let n:int;
+    fn init(borrow mut self,focal:int,cx:int,cy:int,perto:int,longe:int,area:raster::Area):void{
+        self.focal=focal;self.cx=cx;self.cy=cy;self.perto=perto;self.longe=longe;
+        self.x0=area.x*UM;self.x1=(area.x+area.largura)*UM;self.y0=area.y*UM;self.y1=(area.y+area.altura)*UM;
+        self.a=try_alloc<int>(16*4);self.b=try_alloc<int>(16*4);
+    }
+    fn is_open(borrow self):bool{return self.a!=null && self.b!=null;}
+    fn vertice(borrow self,i:int):V3{return new V3(self.a[i*4],self.a[i*4+1],self.a[i*4+2]);}
+    fn cor(borrow self,i:int):int{return self.a[i*4+3];}
+    /// Distância com sinal (>= 0 dentro) de um ponto da câmera ao plano `k`: 0 perto, 1..4 lados da área.
+    fn lado(borrow self,k:int,v:V3):int{
+        val prof:int= -v.z;val f:int=self.focal>>8;
+        if(k==0){return prof-self.perto;}
+        if(k==1){return f*v.x+((self.cx-self.x0)>>8)*prof;}
+        if(k==2){return ((self.x1-self.cx)>>8)*prof-f*v.x;}
+        if(k==3){return ((self.cy-self.y0)>>8)*prof-f*v.y;}
+        return ((self.y1-self.cy)>>8)*prof+f*v.y;
+    }
+    /// Recorta o triângulo (espaço da câmera) pela pirâmide visível; o polígono fica em `a`, com `n` vértices.
+    fn recortar(borrow mut self,p:V3,q:V3,r:V3,cp:int,cq:int,cr:int):void{
+        self.a[0]=p.x;self.a[1]=p.y;self.a[2]=p.z;self.a[3]=cp;self.a[4]=q.x;self.a[5]=q.y;self.a[6]=q.z;self.a[7]=cq;
+        self.a[8]=r.x;self.a[9]=r.y;self.a[10]=r.z;self.a[11]=cr;self.n=3;
+        for(let k:int=0;k<5 && self.n>0;k++){let m:int=0;
+            for(let i:int=0;i<self.n;i++){val j:int=(i+self.n-1)%self.n;val c:V3=self.vertice(i);val d:V3=self.vertice(j);
+                val lc:int=self.lado(k,c);val ld:int=self.lado(k,d);
+                if((lc>=0)!=(ld>=0)){
+                    // Interpola sempre a partir da mesma ponta da aresta (a de fora), para a aresta comum de dois
+                    // triângulos dar o mesmo ponto e não abrir fresta. t = lo / (lo - li), reduzido para 64 bits.
+                    let fora:V3=d;let dentro:V3=c;let lo:int=ld;let li:int=lc;let cf:int=self.cor(j);let cd:int=self.cor(i);
+                    if(ld>=0){fora=c;dentro=d;lo=lc;li=ld;cf=self.cor(i);cd=self.cor(j);}
+                    let num:int=lo;let den:int=lo-li;while(den>1099511627776 || den< -1099511627776){num=num/2;den=den/2;}
+                    let t:int=0;if(den!=0){t=num*UM/den;}
+                    val e:V3=entre(fora,dentro,t);self.b[m*4]=e.x;self.b[m*4+1]=e.y;self.b[m*4+2]=e.z;self.b[m*4+3]=misturar(cf,cd,t);m++;}
+                if(lc>=0){self.b[m*4]=c.x;self.b[m*4+1]=c.y;self.b[m*4+2]=c.z;self.b[m*4+3]=self.cor(i);m++;}}
+            for(let i:int=0;i<m*4;i++){self.a[i]=self.b[i];}self.n=m;}
+    }
+    /// Projeção de um vértice já recortado: x, y em Q16 da tela e o inverso da profundidade.
+    fn tela(borrow self,i:int):P2{
+        val v:V3=self.vertice(i);val prof:int=raster::maior(1,-v.z);
+        return new P2(self.cx+fluxspace::div_round(self.focal*v.x,prof),self.cy-fluxspace::div_round(self.focal*v.y,prof),17592186044416/prof,self.cor(i));
+    }
+}
+/// Vértice na tela: posição Q16, 2^44 / profundidade (maior = mais perto, linear na tela) e cor.
+value struct P2{let x:int;let y:int;let inv:int;let cor:int;}
+/// Cor entre `a` e `b` (t Q16), canal a canal; o alfa vem de `a`.
+pure fn misturar(a:int,b:int,t:int):int{
+    if(a==b){return a;}let r:int=a&255;
+    for(let d:int=8;d<=24;d+=8){val x:int=(a>>d)&255;val y:int=(b>>d)&255;r|=(x+(((y-x)*t+32768)>>16))<<d;}return r;
+}
+
+/// Recorta pela pirâmide visível e desenha o triângulo da câmera. Devolve quantos triângulos foram para a tela.
+safe fn recortado(borrow mut tela:raster::Tela,borrow mut z:*int,area:raster::Area,borrow mut q:Quadro,a:V3,b:V3,c:V3,ca:int,cb:int,cc:int):int{
+    if(a.z< -q.longe && b.z< -q.longe && c.z< -q.longe){return 0;}
+    q.recortar(a,b,c,ca,cb,cc);if(q.n<3){return 0;}
+    val p0:P2=q.tela(0);let feitos:int=0;
+    for(let i:int=1;i+1<q.n;i++){triangulo(tela,z,area,p0,q.tela(i),q.tela(i+1));feitos++;}
+    return feitos;
+}
+
+/// Cor do arquivo vezes a cor do FS, canal a canal (alfa incluído).
+pure fn multiplicar(a:int,b:int):int{
+    let r:int=0;for(let d:int=0;d<=24;d+=8){r|=(((((a>>d)&255)*((b>>d)&255))+127)/255)<<d;}return r;
+}
+/// Uma face no mundo: descarta as costas (a não ser com `dupla`), ilumina nos três vértices e desenha.
+safe fn face(borrow mut tela:raster::Tela,borrow mut z:*int,area:raster::Area,borrow mut q:Quadro,borrow luzes:Luzes,cam:fluxspace::Matrix,olho:V3,
+             a:V3,b:V3,c:V3,cor:int,look:pageframe::SceneLook,dupla:bool):int{
+    let n:V3=unitario(vetorial_de(sub(b,a),sub(c,a)));
+    val centro:V3=new V3((a.x+b.x+c.x)/3,(a.y+b.y+c.y)/3,(a.z+b.z+c.z)/3);
+    val vista:int=escalar(n,unitario(sub(olho,centro)));
+    if(vista<=0){if(!dupla){return 0;}n=new V3(-n.x,-n.y,-n.z);}
+    // Luz calculada nos três vértices com a normal da face: a face continua plana, mas spot, alcance e
+    // luz pontual variam suavemente sobre ela (cor interpolada).
+    val ca:int=tingir(cor,luzes.receber(n,a,olho,look.roughness),look.emissive);
+    val cb:int=tingir(cor,luzes.receber(n,b,olho,look.roughness),look.emissive);
+    val cc:int=tingir(cor,luzes.receber(n,c,olho,look.roughness),look.emissive);
+    return recortado(tela,z,area,q,na_camera(cam,a),na_camera(cam,b),na_camera(cam,c),ca,cb,cc);
 }
 
 /// Desenha a scene da caixa `caixa_i` do quadro na área `alvo` da tela, limitada a `recorte`.
 /// `usados` são os triângulos já desenhados nesta página.
-public safe fn desenhar(borrow frame:pageframe::Frame,caixa_i:int,borrow mut tela:raster::Tela,alvo:raster::Area,recorte:raster::Area,usados:int):Resultado{
+/// `modelos` traz as malhas dos model com src .glb (vazio quando a página não tem nenhum).
+public safe fn desenhar(borrow frame:pageframe::Frame,caixa_i:int,borrow mut tela:raster::Tela,alvo:raster::Area,recorte:raster::Area,usados:int,borrow modelos:glb::Modelos):Resultado{
     val area:raster::Area=raster::cortar(raster::cortar(alvo,recorte),tela.inteira());
     if(area.largura<1 || area.altura<1 || area.largura*area.altura>MAX_PIXELS || alvo.altura<1){return new Resultado(0,false);}
     val total:int=frame.scene_item_count();if(total==0){return new Resultado(0,false);}
     own mundo:*int=try_alloc<int>(total*12);own z:*int=try_alloc<int>(area.largura*area.altura);
     own malha:Malha=try_new Malha();own luzes:Luzes=try_new Luzes();
     if(mundo==null || z==null || malha==null || !malha.is_open() || luzes==null || !luzes.is_open()){return new Resultado(0,false);}
-    for(let i:int=0;i<area.largura*area.altura;i++){z[i]=9223372036854775807;}
+    for(let i:int=0;i<area.largura*area.altura;i++){z[i]=0;}
     // Transformação de cada item no mundo (o pai vem antes do filho na ordem do documento).
-    let camera:int= -1;let tem_luz:bool=false;
+    let camera:int= -1;let ativa:bool=false;let tem_luz:bool=false;let tem_ambiente:bool=false;
     for(let i:int=0;i<total;i++){val it:pageframe::SceneItem=frame.scene_item_at(i);if(it.scene!=caixa_i){continue;}
         let sx:int=it.scale_x;let sy:int=it.scale_y;let sz:int=it.scale_z;if(it.role!=71){sx=UM;sy=UM;sz=UM;}
         let m:fluxspace::Matrix=fluxspace::build(it.x,it.y,it.z,it.rotate_x,it.rotate_y,it.rotate_z,sx,sy,sz);
-        if(it.parent>=0){val q:int=it.parent*12;
-            m=fluxspace::compose(new fluxspace::Matrix(mundo[q],mundo[q+1],mundo[q+2],mundo[q+3],mundo[q+4],mundo[q+5],mundo[q+6],mundo[q+7],mundo[q+8],mundo[q+9],mundo[q+10],mundo[q+11]),m);}
+        if(it.parent>=0){m=fluxspace::compose(matriz(mundo,it.parent*12),m);}
         val p:int=i*12;mundo[p]=m.m0;mundo[p+1]=m.m1;mundo[p+2]=m.m2;mundo[p+3]=m.m3;mundo[p+4]=m.m4;mundo[p+5]=m.m5;
         mundo[p+6]=m.m6;mundo[p+7]=m.m7;mundo[p+8]=m.m8;mundo[p+9]=m.x;mundo[p+10]=m.y;mundo[p+11]=m.z;
-        if(it.role==72 && camera<0){camera=i;}
-        if(it.role==73){tem_luz=true;
-            if(it.shape==1){luzes.ambiente+=AMBIENTE;}
-            else if(it.shape==2){luzes.add(false,unitario(new V3(m.m2,m.m5,m.m8)),DIRECIONAL);}
-            else{luzes.add(true,new V3(m.x,m.y,m.z),DIRECIONAL);}}
+        val look:pageframe::SceneLook=frame.scene_item_look(i);
+        // FS 0.6: a câmera ativa é a primeira com camera.active verdadeiro; sem nenhuma, a primeira.
+        if(it.role==72 && !ativa && (camera<0 || look.active==1)){camera=i;ativa=look.active==1;}
+        if(it.role==73){tem_luz=true;let intensidade:int=look.intensity;
+            if(it.shape==1){tem_ambiente=true;if(intensidade<0){intensidade=AMBIENTE;}luzes.ambiente(look.light_color,intensidade);}
+            else{if(intensidade<0){intensidade=UM;}
+                // directional e spot iluminam para o -z local; o vetor guardado aponta para a luz (+z).
+                val eixo:V3=unitario(new V3(m.m2,m.m5,m.m8));
+                if(it.shape==2){luzes.add(1,eixo,eixo,look.light_color,intensidade,0,0);}
+                else{luzes.add(it.shape-1,new V3(m.x,m.y,m.z),new V3(-eixo.x,-eixo.y,-eixo.z),look.light_color,intensidade,look.range,look.angle);}}}
     }
-    if(!tem_luz){luzes.ambiente=AMBIENTE;luzes.add(false,unitario(new V3(-22938,36045,49152)),DIRECIONAL);}
-    else if(luzes.ambiente==0){luzes.ambiente=9830;}
-    let cam:fluxspace::Matrix=fluxspace::build(0,0,DISTANCIA,0,0,0,UM,UM,UM);
-    if(camera>=0){val q:int=camera*12;cam=new fluxspace::Matrix(mundo[q],mundo[q+1],mundo[q+2],mundo[q+3],mundo[q+4],mundo[q+5],mundo[q+6],mundo[q+7],mundo[q+8],mundo[q+9],mundo[q+10],mundo[q+11]);}
+    if(!tem_luz){luzes.ambiente(0xffffffff,AMBIENTE);val sol:V3=unitario(new V3(-22938,36045,49152));luzes.add(1,sol,sol,0xffffffff,DIRECIONAL,0,0);}
+    else if(!tem_ambiente){luzes.ambiente(0xffffffff,9830);}
+    let cam:fluxspace::Matrix=fluxspace::build(0,0,DISTANCIA,0,0,0,UM,UM,UM);let campo:int=CAMPO;let perto:int=PERTO;let longe:int=1000*UM;
+    if(camera>=0){cam=matriz(mundo,camera*12);val look:pageframe::SceneLook=frame.scene_item_look(camera);
+        campo=look.fov;perto=look.near;longe=look.far;if(longe<=perto){longe=perto*2;}}
     val olho:V3=new V3(cam.x,cam.y,cam.z);
     // Distância focal em pixels (Q16) para o campo de visão vertical.
-    val focal:int=fluxspace::div_round((alvo.altura*32768)*(fluxspace::cos_deg(CAMPO/2)>>8),fluxspace::sin_deg(CAMPO/2)>>8);
-    val cx:int=alvo.x*UM+alvo.largura*32768;val cy:int=alvo.y*UM+alvo.altura*32768;
+    val focal:int=fluxspace::div_round((alvo.altura*32768)*(fluxspace::cos_deg(campo/2)>>8),fluxspace::sin_deg(campo/2)>>8);
+    own quadro:Quadro=try_new Quadro(focal,alvo.x*UM+alvo.largura*32768,alvo.y*UM+alvo.altura*32768,perto,longe,area);
+    if(quadro==null || !quadro.is_open()){return new Resultado(0,false);}
     let desenhados:int=0;
     for(let i:int=0;i<total;i++){val it:pageframe::SceneItem=frame.scene_item_at(i);
-        if(it.scene!=caixa_i || it.role!=71 || it.shape<1 || it.shape>5){continue;}
-        malha.montar(it.shape);val q:int=i*12;
-        val m:fluxspace::Matrix=new fluxspace::Matrix(mundo[q],mundo[q+1],mundo[q+2],mundo[q+3],mundo[q+4],mundo[q+5],mundo[q+6],mundo[q+7],mundo[q+8],mundo[q+9],mundo[q+10],mundo[q+11]);
+        if(it.scene!=caixa_i || it.role!=71 || it.shape<1 || it.shape>6){continue;}
+        val m:fluxspace::Matrix=matriz(mundo,i*12);val look:pageframe::SceneLook=frame.scene_item_look(i);
+        if(it.shape==6){
+            // Modelo .glb: triângulos já no espaço do model; cor do material do arquivo vezes material.color.
+            val k:int=modelos.achar(it.node);if(k<0){continue;}
+            for(let t:int=modelos.primeiro(k);t<modelos.primeiro(k)+modelos.triangulos(k);t++){
+                if(usados+desenhados>=MAX_TRIANGULOS){return new Resultado(desenhados,true);}
+                val a:V3=ponto(m,new V3(modelos.x(t,0),modelos.y(t,0),modelos.z(t,0)));
+                val b:V3=ponto(m,new V3(modelos.x(t,1),modelos.y(t,1),modelos.z(t,1)));
+                val c:V3=ponto(m,new V3(modelos.x(t,2),modelos.y(t,2),modelos.z(t,2)));
+                desenhados+=face(tela,z,area,quadro,luzes,cam,olho,a,b,c,multiplicar(modelos.cor(t),it.color),look,modelos.dupla_face(t));
+            }
+            continue;
+        }
+        malha.montar(it.shape);
         for(let t:int=0;t<malha.triangulos();t++){
             if(usados+desenhados>=MAX_TRIANGULOS){return new Resultado(desenhados,true);}
             val a:V3=ponto(m,malha.vertice(malha.indice(t,0)));val b:V3=ponto(m,malha.vertice(malha.indice(t,1)));val c:V3=ponto(m,malha.vertice(malha.indice(t,2)));
-            let n:V3=unitario(vetorial_de(sub(b,a),sub(c,a)));
-            val centro:V3=new V3((a.x+b.x+c.x)/3,(a.y+b.y+c.y)/3,(a.z+b.z+c.z)/3);
-            val vista:int=escalar(n,unitario(sub(olho,centro)));
-            if(vista<=0){if(it.shape!=3){continue;}n=new V3(-n.x,-n.y,-n.z);}
-            val cor:int=tingir(it.color,luzes.brilho(n,centro));
-            val ca:V3=na_camera(cam,a);val cb:V3=na_camera(cam,b);val cc:V3=na_camera(cam,c);
-            val ra:fluxspace::Projected=fluxspace::project(new fluxspace::Vec3(ca.x,ca.y,ca.z),focal,cx,cy,PERTO);
-            val rb:fluxspace::Projected=fluxspace::project(new fluxspace::Vec3(cb.x,cb.y,cb.z),focal,cx,cy,PERTO);
-            val rc:fluxspace::Projected=fluxspace::project(new fluxspace::Vec3(cc.x,cc.y,cc.z),focal,cx,cy,PERTO);
-            // Sem recorte pelo plano perto ainda: um triângulo que passa atrás da câmera não aparece.
-            if(!ra.visible || !rb.visible || !rc.visible){continue;}
-            triangulo(tela,z,area,ra,rb,rc,cor);desenhados++;
+            desenhados+=face(tela,z,area,quadro,luzes,cam,olho,a,b,c,it.color,look,it.shape==3);
         }
     }
     return new Resultado(desenhados,false);
 }
 
-/// Preenche um triângulo projetado (coordenadas Q16 da tela) com teste de profundidade.
-safe fn triangulo(borrow mut tela:raster::Tela,borrow mut z:*int,area:raster::Area,a:fluxspace::Projected,b0:fluxspace::Projected,c0:fluxspace::Projected,cor:int):void{
+/// Preenche um triângulo já recortado (coordenadas Q16 da tela) com teste de profundidade pelo inverso da distância.
+safe fn triangulo(borrow mut tela:raster::Tela,borrow mut z:*int,area:raster::Area,a:P2,b0:P2,c0:P2):void{
+    val lisa:bool=a.cor==b0.cor && a.cor==c0.cor;
     // Subpixel de 1/16: coordenadas Q4.
-    let b:fluxspace::Projected=b0;let c:fluxspace::Projected=c0;
+    let b:P2=b0;let c:P2=c0;
     let ax:int=a.x>>12;let ay:int=a.y>>12;let bx:int=b.x>>12;let by:int=b.y>>12;let cx:int=c.x>>12;let cy:int=c.y>>12;
-    // Até 8192 px fora da origem da tela, para as contas de cobertura e profundidade caberem em 64 bits.
-    if(ax< -131072 || ax>131072 || ay< -131072 || ay>131072 || bx< -131072 || bx>131072 || by< -131072 || by>131072 ||
-       cx< -131072 || cx>131072 || cy< -131072 || cy>131072){return;}
     let dupla:int=(bx-ax)*(cy-ay)-(by-ay)*(cx-ax);if(dupla==0){return;}
-    if(dupla<0){val t:fluxspace::Projected=b;b=c;c=t;bx=b.x>>12;by=b.y>>12;cx=c.x>>12;cy=c.y>>12;dupla= -dupla;}
+    if(dupla<0){val t:P2=b;b=c;c=t;bx=b.x>>12;by=b.y>>12;cx=c.x>>12;cy=c.y>>12;dupla= -dupla;}
     val x0:int=raster::maior(area.x,raster::menor(ax,raster::menor(bx,cx))>>4);val x1:int=raster::menor(area.x+area.largura-1,(raster::maior(ax,raster::maior(bx,cx))+15)>>4);
     val y0:int=raster::maior(area.y,raster::menor(ay,raster::menor(by,cy))>>4);val y1:int=raster::menor(area.y+area.altura-1,(raster::maior(ay,raster::maior(by,cy))+15)>>4);
-    val za:int=a.depth>>8;val zb:int=b.depth>>8;val zc:int=c.depth>>8;
     for(let y:int=y0;y<=y1;y++){val py:int=y*16+8;
         for(let x:int=x0;x<=x1;x++){val px:int=x*16+8;
             // Regra de cobertura: arestas com peso >= 0 contam (pode repetir o pixel de uma aresta comum).
             val w0:int=(cx-bx)*(py-by)-(cy-by)*(px-bx);if(w0<0){continue;}
             val w1:int=(ax-cx)*(py-cy)-(ay-cy)*(px-cx);if(w1<0){continue;}
             val w2:int=(bx-ax)*(py-ay)-(by-ay)*(px-ax);if(w2<0){continue;}
-            val profundidade:int=(w0*za+w1*zb+w2*zc)/dupla;
+            val l0:int=w0*UM/dupla;val l1:int=w1*UM/dupla;val l2:int=UM-l0-l1;
+            val perto:int=(l0*a.inv+l1*b.inv+l2*c.inv)>>16;
             val k:int=(y-area.y)*area.largura+(x-area.x);
-            if(profundidade<z[k]){z[k]=profundidade;tela.ponto(x,y,cor);}
+            if(perto>z[k]){z[k]=perto;
+                if(lisa){tela.ponto(x,y,a.cor);}
+                else{let cor:int=a.cor&255;
+                    for(let d:int=8;d<=24;d+=8){cor|=((l0*((a.cor>>d)&255)+l1*((b.cor>>d)&255)+l2*((c.cor>>d)&255)+32768)>>16)<<d;}
+                    tela.ponto(x,y,cor);}}
         }
     }
 }

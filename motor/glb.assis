@@ -1,0 +1,256 @@
+namespace glb;
+// Modelos .glb (glTF 2.0 binário) para as scenes do HTDL 0.7 (etapa 3 do FS/SSC 1.0).
+// A aba lê o arquivo do src de cada model e entrega os bytes aqui; o compositor 3D desenha os
+// triângulos já no espaço do model. Tudo inteiro: números do JSON viram ponto fixo sem passar por
+// ponto flutuante, e os float32 das posições são decodificados bit a bit.
+//
+// Aceito: um .glb com o JSON e o bloco BIN; malhas de triângulos (mode 4) com POSITION float32 VEC3
+// e índices u8/u16/u32 (ou sem índices); nós com matrix ou translation/rotation/scale; a cena
+// padrão (scene, ou a 0, ou os nós sem pai); cor de material (baseColorFactor) e doubleSided.
+// Fora por enquanto: texturas, normais e cores por vértice (o desenho é por face), animação, skin,
+// morph targets e extensões obrigatórias (Draco, quantização). Um arquivo com algo obrigatório que
+// o navegador não sabe ler é recusado inteiro; o model fica vazio.
+import "std/json.assis";
+import "std/binary.assis";
+import "std/doctree.assis";
+
+public const MAX_ARQUIVO:int=16777216;
+public const MAX_MODELOS:int=64;
+/// Somados por página (os triângulos são a regra do HTDL 0.7).
+public const MAX_VERTICES:int=196608;public const MAX_TRIANGULOS:int=65536;
+const MAX_NOS:int=1024;
+const UM:int=65536;const UM24:int=16777216;
+const LIMITE_M:int=1073741824;   // entradas da matriz em Q24: escala composta até 64
+const LIMITE_P:int=2147483648;   // posições em Q16: até 32768 unidades
+
+/// Estados de um model: OK desenha; os outros deixam o model vazio.
+public const OK:int=0;public const NAO_GLB:int=1;public const JSON_RUIM:int=2;public const SEM_SUPORTE:int=3;
+public const GRANDE_DEMAIS:int=4;public const FORA_DO_BUFFER:int=5;public const AUSENTE:int=6;
+
+pure fn limitar(v:int,l:int):int{if(v>l){return l;}if(v< -l){return -l;}return v;}
+
+/// Número JSON (texto cru) em ponto fixo com `bits` de fração, arredondado, sem ponto flutuante.
+/// Guarda até 9 algarismos significativos (o bastante para Q24).
+public pure fn fixo(borrow t:slice<byte>,bits:int):int{
+    let i:int=0;let negativo:bool=false;if(i<len(t) && t[i]==45){negativo=true;i++;}
+    let m:int=0;let digitos:int=0;let e10:int=0;
+    while(i<len(t) && t[i]>=48 && t[i]<=57){if(digitos<9){m=m*10+int(t[i])-48;if(m>0){digitos++;}}else{e10++;}i++;}
+    if(i<len(t) && t[i]==46){i++;while(i<len(t) && t[i]>=48 && t[i]<=57){if(digitos<9){m=m*10+int(t[i])-48;e10--;if(m>0){digitos++;}}i++;}}
+    if(i<len(t) && (t[i]==101 || t[i]==69)){i++;let neg:bool=false;if(i<len(t) && (t[i]==43 || t[i]==45)){neg=t[i]==45;i++;}
+        let x:int=0;while(i<len(t) && t[i]>=48 && t[i]<=57){if(x<1000){x=x*10+int(t[i])-48;}i++;}if(neg){x= -x;}e10+=x;}
+    let v:int=m<<bits;
+    if(e10>0){while(e10>0 && v<4611686018427387904/10){v=v*10;e10--;}if(e10>0){v=4611686018427387904;}}
+    else if(e10<0){if(e10< -18){v=0;}else{let d:int=1;for(let k:int=0;k< -e10;k++){d=d*10;}v=(v+d/2)/d;}}
+    if(negativo){return -v;}return v;
+}
+/// float32 (bits) em Q16, arredondado; false em infinito ou NaN.
+public value struct Leitura{let ok:bool;let valor:int;}
+public pure fn float32_q16(b:int):Leitura{
+    val e:int=(b>>23)&255;val f:int=b&8388607;
+    if(e==255){return new Leitura(false,0);}if(e==0){return new Leitura(true,0);}
+    val m:int=f|8388608;val s:int=e-134;let v:int=0;
+    if(s>=0){if(s>24){v=LIMITE_P*4;}else{v=m<<s;}}else{if(s< -40){v=0;}else{v=(m+(1<<(-s-1)))>>(-s);}}
+    if((b&2147483648)!=0){v= -v;}return new Leitura(true,v);
+}
+
+/// Transformação de nó: 3x3 por linhas em Q24 e translação em Q16 (como fluxspace::Matrix, sem saturar a escala em 64 ao compor só em memória).
+value struct M{let m0:int;let m1:int;let m2:int;let m3:int;let m4:int;let m5:int;let m6:int;let m7:int;let m8:int;let x:int;let y:int;let z:int;}
+pure fn identidade():M{return new M(UM24,0,0,0,UM24,0,0,0,UM24,0,0,0);}
+pure fn q24(a:int,b:int):int{return (a*b+8388608)>>24;}
+pure fn compor(p:M,l:M):M{
+    return new M(limitar(q24(p.m0,l.m0)+q24(p.m1,l.m3)+q24(p.m2,l.m6),LIMITE_M),limitar(q24(p.m0,l.m1)+q24(p.m1,l.m4)+q24(p.m2,l.m7),LIMITE_M),limitar(q24(p.m0,l.m2)+q24(p.m1,l.m5)+q24(p.m2,l.m8),LIMITE_M),
+                 limitar(q24(p.m3,l.m0)+q24(p.m4,l.m3)+q24(p.m5,l.m6),LIMITE_M),limitar(q24(p.m3,l.m1)+q24(p.m4,l.m4)+q24(p.m5,l.m7),LIMITE_M),limitar(q24(p.m3,l.m2)+q24(p.m4,l.m5)+q24(p.m5,l.m8),LIMITE_M),
+                 limitar(q24(p.m6,l.m0)+q24(p.m7,l.m3)+q24(p.m8,l.m6),LIMITE_M),limitar(q24(p.m6,l.m1)+q24(p.m7,l.m4)+q24(p.m8,l.m7),LIMITE_M),limitar(q24(p.m6,l.m2)+q24(p.m7,l.m5)+q24(p.m8,l.m8),LIMITE_M),
+                 limitar(q24(p.m0,l.x)+q24(p.m1,l.y)+q24(p.m2,l.z)+p.x,LIMITE_P),limitar(q24(p.m3,l.x)+q24(p.m4,l.y)+q24(p.m5,l.z)+p.y,LIMITE_P),
+                 limitar(q24(p.m6,l.x)+q24(p.m7,l.y)+q24(p.m8,l.z)+p.z,LIMITE_P));
+}
+
+/// Modelos carregados de uma página: vértices (3 ints, Q16, já no espaço do model), triângulos
+/// (3 índices globais, cor RGBA do material, 1 se doubleSided) e um registro por model (nó e faixa).
+public final class Modelos{
+    private own v:*int;private own t:*int;private own m:*int;private let nv:int;private let nt:int;private let nm:int;
+    // Vértices e triângulos só são reservados quando a página tem o primeiro .glb.
+    fn init(borrow mut self):void{self.m=try_alloc<int>(MAX_MODELOS*6);}
+    fn is_open(borrow self):bool{return self.m!=null;}
+    private fn reservar(borrow mut self):bool{
+        if(self.v==null){self.v=try_alloc<int>(MAX_VERTICES*3);}if(self.t==null){self.t=try_alloc<int>(MAX_TRIANGULOS*5);}
+        return self.v!=null && self.t!=null;
+    }
+    fn limpar(borrow mut self):void{self.nv=0;self.nt=0;self.nm=0;}
+    fn quantos(borrow self):int{return self.nm;}
+    fn triangulos_ao_todo(borrow self):int{return self.nt;}
+    /// Índice do model do nó `no`, ou -1.
+    fn achar(borrow self,no:doctree::NodeId):int{
+        for(let i:int=0;i<self.nm;i++){val p:int=i*6;if(self.m[p]==no.instance && self.m[p+1]==no.slot && self.m[p+2]==no.generation){return i;}}return -1;
+    }
+    fn estado(borrow self,i:int):int{return self.m[i*6+5];}
+    fn primeiro(borrow self,i:int):int{return self.m[i*6+3];}
+    fn triangulos(borrow self,i:int):int{return self.m[i*6+4];}
+    /// Vértice `k` (0..2) do triângulo global `t`: x, y, z em Q16.
+    fn x(borrow self,t:int,k:int):int{return self.v[self.t[t*5+k]*3];}
+    fn y(borrow self,t:int,k:int):int{return self.v[self.t[t*5+k]*3+1];}
+    fn z(borrow self,t:int,k:int):int{return self.v[self.t[t*5+k]*3+2];}
+    fn cor(borrow self,t:int):int{return self.t[t*5+3];}
+    fn dupla_face(borrow self,t:int):bool{return self.t[t*5+4]!=0;}
+    /// Registra um model sem malha (arquivo ausente, recusado ou fora dos limites).
+    fn falhou(borrow mut self,no:doctree::NodeId,estado:int):int{return self.registrar(no,self.nt,0,estado);}
+    private fn registrar(borrow mut self,no:doctree::NodeId,primeiro:int,n:int,estado:int):int{
+        if(self.m==null || self.nm==MAX_MODELOS){return GRANDE_DEMAIS;}val p:int=self.nm*6;
+        self.m[p]=no.instance;self.m[p+1]=no.slot;self.m[p+2]=no.generation;self.m[p+3]=primeiro;self.m[p+4]=n;self.m[p+5]=estado;self.nm++;return estado;
+    }
+    /// Lê o .glb `dados` para o model do nó `no`. Devolve o estado (OK ou o motivo da recusa).
+    fn carregar(borrow mut self,no:doctree::NodeId,borrow dados:slice<byte>):int{
+        if(!self.is_open() || self.nm==MAX_MODELOS){return GRANDE_DEMAIS;}
+        if(!self.reservar()){return self.registrar(no,self.nt,0,GRANDE_DEMAIS);}
+        val nv0:int=self.nv;val nt0:int=self.nt;
+        val r:int=self.ler(dados);
+        if(r!=OK){self.nv=nv0;self.nt=nt0;return self.registrar(no,nt0,0,r);}
+        return self.registrar(no,nt0,self.nt-nt0,OK);
+    }
+    private fn ler(borrow mut self,borrow dados:slice<byte>):int{
+        val n:int=len(dados);
+        if(n<20 || n>MAX_ARQUIVO || binary::u32_le(dados,0)!=1179937895){return NAO_GLB;}
+        if(binary::u32_le(dados,4)!=2 || binary::u32_le(dados,8)>n){return NAO_GLB;}
+        val tj:int=binary::u32_le(dados,12);if(binary::u32_le(dados,16)!=1313821514 || 20+tj>n){return NAO_GLB;}
+        let bin0:int=0;let bin_n:int=0;val b:int=20+tj;
+        if(b+8<=n && binary::u32_le(dados,b+4)==5130562){bin0=b+8;bin_n=binary::u32_le(dados,b);if(bin0+bin_n>n){return FORA_DO_BUFFER;}}
+        own doc:json::Document=json::parse(slice_of(dados,20,tj));
+        if(doc==null || !doc.ok()){return JSON_RUIM;}
+        val raiz:int=doc.root();if(doc.kind(raiz)!=json::OBJECT){return JSON_RUIM;}
+        if(doc.size(doc.get(raiz,utf8("extensionsRequired")))>0){return SEM_SUPORTE;}
+        val nos:int=doc.get(raiz,utf8("nodes"));val total:int=doc.size(nos);if(total>MAX_NOS){return GRANDE_DEMAIS;}
+        // Pilha de nós a visitar: índice e matriz do pai (13 ints), sem recursão.
+        own pilha:*int=try_alloc<int>((MAX_NOS+1)*13);own visto:*int=try_alloc<int>(MAX_NOS+1);
+        if(pilha==null || visto==null){return GRANDE_DEMAIS;}
+        for(let i:int=0;i<total;i++){visto[i]=0;}
+        let topo:int=0;val id:M=identidade();
+        val cenas:int=doc.get(raiz,utf8("scenes"));
+        if(doc.size(cenas)>0){val cena:int=doc.at(cenas,doc.int_or(doc.get(raiz,utf8("scene")),0));
+            if(doc.kind(cena)!=json::OBJECT){return JSON_RUIM;}val lista:int=doc.get(cena,utf8("nodes"));
+            for(let i:int=0;i<doc.size(lista);i++){if(topo>MAX_NOS){return GRANDE_DEMAIS;}empilhar(pilha,topo,doc.int_or(doc.at(lista,i),-1),id);topo++;}}
+        else{
+            // Sem cenas: os nós que não são filhos de ninguém.
+            for(let i:int=0;i<total;i++){val filhos:int=doc.get(doc.at(nos,i),utf8("children"));
+                for(let k:int=0;k<doc.size(filhos);k++){val f:int=doc.int_or(doc.at(filhos,k),-1);if(f>=0 && f<total){visto[f]=1;}}}
+            for(let i:int=0;i<total;i++){if(visto[i]==0){empilhar(pilha,topo,i,id);topo++;}visto[i]=0;}}
+        while(topo>0){topo--;val p:int=topo*13;val i:int=pilha[p];
+            if(i<0 || i>=total){return JSON_RUIM;}
+            // Um nó visitado duas vezes é um ciclo ou nó compartilhado (proibidos no glTF).
+            if(visto[i]!=0){return JSON_RUIM;}visto[i]=1;
+            val no:int=doc.at(nos,i);
+            val mundo:M=compor(new M(pilha[p+1],pilha[p+2],pilha[p+3],pilha[p+4],pilha[p+5],pilha[p+6],pilha[p+7],pilha[p+8],pilha[p+9],pilha[p+10],pilha[p+11],pilha[p+12]),local(doc,no));
+            val malha:int=doc.get(no,utf8("mesh"));
+            if(malha>=0){val r:int=self.malha(doc,doc.int_or(malha,-1),mundo,dados,bin0,bin_n);if(r!=OK){return r;}}
+            val filhos:int=doc.get(no,utf8("children"));
+            for(let k:int=0;k<doc.size(filhos);k++){if(topo>MAX_NOS){return GRANDE_DEMAIS;}empilhar(pilha,topo,doc.int_or(doc.at(filhos,k),-1),mundo);topo++;}
+        }
+        return OK;
+    }
+    private fn malha(borrow mut self,borrow doc:json::Document,indice:int,w:M,borrow dados:slice<byte>,bin0:int,bin_n:int):int{
+        val malhas:int=doc.get(doc.root(),utf8("meshes"));val mesh:int=doc.at(malhas,indice);
+        if(doc.kind(mesh)!=json::OBJECT){return JSON_RUIM;}
+        val prims:int=doc.get(mesh,utf8("primitives"));
+        for(let k:int=0;k<doc.size(prims);k++){val pr:int=doc.at(prims,k);
+            if(doc.int_or(doc.get(pr,utf8("mode")),4)!=4){continue;}
+            val atributos:int=doc.get(pr,utf8("attributes"));val posicao:int=doc.get(atributos,utf8("POSITION"));
+            if(posicao<0){continue;}
+            // POSITION: float32 VEC3.
+            val ap:Acesso=acesso(doc,doc.int_or(posicao,-1),bin_n);if(ap.erro!=OK){return ap.erro;}
+            if(ap.tipo!=5126 || ap.componentes!=3){return SEM_SUPORTE;}
+            if(self.nv+ap.n>MAX_VERTICES){return GRANDE_DEMAIS;}
+            val base:int=self.nv;
+            for(let i:int=0;i<ap.n;i++){val o:int=bin0+ap.inicio+i*ap.passo;
+                val fx:Leitura=float32_q16(binary::u32_le(dados,o));val fy:Leitura=float32_q16(binary::u32_le(dados,o+4));val fz:Leitura=float32_q16(binary::u32_le(dados,o+8));
+                if(!fx.ok || !fy.ok || !fz.ok){return SEM_SUPORTE;}
+                val x:int=limitar(fx.valor,LIMITE_P);val y:int=limitar(fy.valor,LIMITE_P);val z:int=limitar(fz.valor,LIMITE_P);
+                val q:int=self.nv*3;
+                self.v[q]=limitar(q24(w.m0,x)+q24(w.m1,y)+q24(w.m2,z)+w.x,LIMITE_P);
+                self.v[q+1]=limitar(q24(w.m3,x)+q24(w.m4,y)+q24(w.m5,z)+w.y,LIMITE_P);
+                self.v[q+2]=limitar(q24(w.m6,x)+q24(w.m7,y)+q24(w.m8,z)+w.z,LIMITE_P);self.nv++;}
+            // Material: cor base e dupla face.
+            let cor:int=0xffffffff;let dupla:int=0;
+            val mat:int=doc.get(pr,utf8("material"));
+            if(mat>=0){val material:int=doc.at(doc.get(doc.root(),utf8("materials")),doc.int_or(mat,-1));
+                if(doc.kind(material)!=json::OBJECT){return JSON_RUIM;}
+                if(doc.bool_or(doc.get(material,utf8("doubleSided")),false)){dupla=1;}
+                val fator:int=doc.get(doc.get(material,utf8("pbrMetallicRoughness")),utf8("baseColorFactor"));
+                if(doc.size(fator)==4){cor=0;for(let c:int=0;c<4;c++){val f:int=limitar(fixo(doc.raw(doc.at(fator,c)),16),UM);
+                    cor=cor*256+(raster_canal(f));}}}
+            // Índices (ou a ordem dos vértices).
+            val idx:int=doc.get(pr,utf8("indices"));let n:int=ap.n;let ai:Acesso=new Acesso(OK,0,0,0,0,0);
+            if(idx>=0){ai=acesso(doc,doc.int_or(idx,-1),bin_n);if(ai.erro!=OK){return ai.erro;}
+                if(ai.componentes!=1 || (ai.tipo!=5121 && ai.tipo!=5123 && ai.tipo!=5125)){return SEM_SUPORTE;}n=ai.n;}
+            if(self.nt+n/3>MAX_TRIANGULOS){return GRANDE_DEMAIS;}
+            for(let i:int=0;i+2<n;i+=3){val q:int=self.nt*5;
+                for(let c:int=0;c<3;c++){let j:int=i+c;
+                    if(idx>=0){val o:int=bin0+ai.inicio+(i+c)*ai.passo;
+                        if(ai.tipo==5121){j=int(dados[o]);}else if(ai.tipo==5123){j=binary::u16_le(dados,o);}else{j=binary::u32_le(dados,o);}}
+                    if(j<0 || j>=ap.n){return FORA_DO_BUFFER;}self.t[q+c]=base+j;}
+                self.t[q+3]=cor;self.t[q+4]=dupla;self.nt++;}
+        }
+        return OK;
+    }
+}
+
+pure fn raster_canal(f:int):int{val c:int=(f*255+32768)>>16;if(c<0){return 0;}if(c>255){return 255;}return c;}
+
+safe fn empilhar(borrow mut pilha:*int,topo:int,no:int,m:M):void{
+    val p:int=topo*13;pilha[p]=no;pilha[p+1]=m.m0;pilha[p+2]=m.m1;pilha[p+3]=m.m2;pilha[p+4]=m.m3;pilha[p+5]=m.m4;pilha[p+6]=m.m5;
+    pilha[p+7]=m.m6;pilha[p+8]=m.m7;pilha[p+9]=m.m8;pilha[p+10]=m.x;pilha[p+11]=m.y;pilha[p+12]=m.z;
+}
+
+/// Transformação local de um nó: matrix (16 números por colunas) ou translation, rotation (quatérnio) e scale.
+safe fn local(borrow doc:json::Document,no:int):M{
+    val matriz:int=doc.get(no,utf8("matrix"));
+    if(doc.size(matriz)==16){
+        val a0:int=numero(doc,matriz,0,24);val a1:int=numero(doc,matriz,1,24);val a2:int=numero(doc,matriz,2,24);
+        val a4:int=numero(doc,matriz,4,24);val a5:int=numero(doc,matriz,5,24);val a6:int=numero(doc,matriz,6,24);
+        val a8:int=numero(doc,matriz,8,24);val a9:int=numero(doc,matriz,9,24);val a10:int=numero(doc,matriz,10,24);
+        return new M(limitar(a0,LIMITE_M),limitar(a4,LIMITE_M),limitar(a8,LIMITE_M),limitar(a1,LIMITE_M),limitar(a5,LIMITE_M),limitar(a9,LIMITE_M),
+                     limitar(a2,LIMITE_M),limitar(a6,LIMITE_M),limitar(a10,LIMITE_M),
+                     limitar(numero(doc,matriz,12,16),LIMITE_P),limitar(numero(doc,matriz,13,16),LIMITE_P),limitar(numero(doc,matriz,14,16),LIMITE_P));
+    }
+    let tx:int=0;let ty:int=0;let tz:int=0;val t:int=doc.get(no,utf8("translation"));
+    if(doc.size(t)==3){tx=limitar(numero(doc,t,0,16),LIMITE_P);ty=limitar(numero(doc,t,1,16),LIMITE_P);tz=limitar(numero(doc,t,2,16),LIMITE_P);}
+    let sx:int=UM24;let sy:int=UM24;let sz:int=UM24;val s:int=doc.get(no,utf8("scale"));
+    if(doc.size(s)==3){sx=limitar(numero(doc,s,0,24),LIMITE_M);sy=limitar(numero(doc,s,1,24),LIMITE_M);sz=limitar(numero(doc,s,2,24),LIMITE_M);}
+    let qx:int=0;let qy:int=0;let qz:int=0;let qw:int=UM24;val r:int=doc.get(no,utf8("rotation"));
+    if(doc.size(r)==4){qx=limitar(numero(doc,r,0,24),UM24);qy=limitar(numero(doc,r,1,24),UM24);qz=limitar(numero(doc,r,2,24),UM24);qw=limitar(numero(doc,r,3,24),UM24);}
+    val xx:int=q24(qx,qx);val yy:int=q24(qy,qy);val zz:int=q24(qz,qz);val xy:int=q24(qx,qy);val xz:int=q24(qx,qz);val yz:int=q24(qy,qz);
+    val wx:int=q24(qw,qx);val wy:int=q24(qw,qy);val wz:int=q24(qw,qz);
+    // R * S: cada coluna da rotação vezes a escala do seu eixo.
+    return new M(q24(UM24-2*(yy+zz),sx),q24(2*(xy-wz),sy),q24(2*(xz+wy),sz),
+                 q24(2*(xy+wz),sx),q24(UM24-2*(xx+zz),sy),q24(2*(yz-wx),sz),
+                 q24(2*(xz-wy),sx),q24(2*(yz+wx),sy),q24(UM24-2*(xx+yy),sz),tx,ty,tz);
+}
+safe fn numero(borrow doc:json::Document,lista:int,i:int,bits:int):int{
+    val n:int=doc.at(lista,i);if(doc.kind(n)!=json::NUMBER){return 0;}return fixo(doc.raw(n),bits);
+}
+
+/// Um accessor resolvido: tipo do componente, componentes por elemento, quantidade, início no BIN e passo.
+value struct Acesso{let erro:int;let tipo:int;let componentes:int;let n:int;let inicio:int;let passo:int;}
+safe fn acesso(borrow doc:json::Document,i:int,bin_n:int):Acesso{
+    val raiz:int=doc.root();val a:int=doc.at(doc.get(raiz,utf8("accessors")),i);
+    if(doc.kind(a)!=json::OBJECT){return new Acesso(JSON_RUIM,0,0,0,0,0);}
+    if(doc.get(a,utf8("sparse"))>=0){return new Acesso(SEM_SUPORTE,0,0,0,0,0);}
+    val tipo:int=doc.int_or(doc.get(a,utf8("componentType")),0);val n:int=doc.int_or(doc.get(a,utf8("count")),-1);
+    borrow nome:slice<byte>=doc.raw(doc.get(a,utf8("type")));let c:int=0;
+    if(iguais(nome,utf8("\"SCALAR\""))){c=1;}else if(iguais(nome,utf8("\"VEC3\""))){c=3;}
+    if(c==0 || n<0){return new Acesso(SEM_SUPORTE,0,0,0,0,0);}
+    let tamanho:int=4;if(tipo==5121){tamanho=1;}else if(tipo==5123){tamanho=2;}
+    val vb:int=doc.get(a,utf8("bufferView"));if(vb<0){return new Acesso(SEM_SUPORTE,0,0,0,0,0);}
+    val view:int=doc.at(doc.get(raiz,utf8("bufferViews")),doc.int_or(vb,-1));
+    if(doc.kind(view)!=json::OBJECT){return new Acesso(JSON_RUIM,0,0,0,0,0);}
+    // Só o bloco BIN do próprio .glb (buffer 0 sem uri).
+    val buffer:int=doc.at(doc.get(raiz,utf8("buffers")),doc.int_or(doc.get(view,utf8("buffer")),-1));
+    if(doc.int_or(doc.get(view,utf8("buffer")),-1)!=0 || doc.get(buffer,utf8("uri"))>=0){return new Acesso(SEM_SUPORTE,0,0,0,0,0);}
+    val vo:int=doc.int_or(doc.get(view,utf8("byteOffset")),0);val vn:int=doc.int_or(doc.get(view,utf8("byteLength")),-1);
+    let passo:int=doc.int_or(doc.get(view,utf8("byteStride")),0);if(passo==0){passo=tamanho*c;}
+    val ao:int=doc.int_or(doc.get(a,utf8("byteOffset")),0);
+    if(vo<0 || vn<0 || ao<0 || passo<tamanho*c || passo>252 || vo+vn>bin_n){return new Acesso(FORA_DO_BUFFER,0,0,0,0,0);}
+    if(n>0 && ao+(n-1)*passo+tamanho*c>vn){return new Acesso(FORA_DO_BUFFER,0,0,0,0,0);}
+    return new Acesso(OK,tipo,c,n,vo+ao,passo);
+}
+pure fn iguais(borrow a:slice<byte>,borrow b:slice<byte>):bool{
+    if(len(a)!=len(b)){return false;}for(let i:int=0;i<len(a);i++){if(a[i]!=b[i]){return false;}}return true;
+}

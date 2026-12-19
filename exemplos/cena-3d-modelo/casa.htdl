@@ -1,0 +1,19 @@
+<div type="document" version="0.7" lang="pt-BR">
+  <div type="head">
+    <div type="title">Modelo .glb</div>
+  </div>
+  <div type="body">
+    <div type="main">
+      <div type="heading" level="1">Uma casa em .glb</div>
+      <div type="scene" a11y-label="Casinha de paredes claras e telhado vermelho sobre a grama" width="640" height="360">
+        <div type="camera" kind="perspective" id="olhar"></div>
+        <div type="light" kind="ambient" id="ceu"></div>
+        <div type="light" kind="directional" id="sol"></div>
+        <div type="model" shape="plane" id="grama" alt=""></div>
+        <div type="model" src="casa.glb" id="casa" alt="Casa com porta de madeira"></div>
+        <div type="model" src="casa.glb" id="vizinha" alt="Outra casa, menor"></div>
+        <div type="paragraph">Seu navegador não mostra 3D.</div>
+      </div>
+    </div>
+  </div>
+</div>

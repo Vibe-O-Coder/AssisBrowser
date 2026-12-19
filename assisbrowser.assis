@@ -46,7 +46,7 @@ value struct Opcoes{
 }
 
 safe fn ajuda():void{
-    print("AssisBrowser 0.9.2");
+    print("AssisBrowser 0.10.0");
     print("");
     print("Uso: assisbrowser <arquivo.htdl | https://... | busca> [opções]");
     print("");
@@ -447,7 +447,7 @@ safe fn desenhar(borrow guia:aba::Aba,borrow mut tela:raster::Tela,t:int,borrow 
         interface::desenhar_barra(tela,p,guia.titulo(),barra,aba::local(url),false,editando,voltar,avancar);
         if(politica::remoto(guia.endereco())){interface::selo_rede(tela,p,!str::starts_with(guia.endereco(),utf8("http:")),guia.recursos_bloqueados(),guia.convertida_de_html());}
         tela.usar_vetorial(guia.vetorial_ligado());
-        pintor::pintar(guia.quadro(),guia.valores(),guia.em_foco(),t,tela,area.x+m,area.y+m,area);
+        pintor::pintar(guia.quadro(),guia.valores(),guia.em_foco(),t,tela,area.x+m,area.y+m,area,guia.modelos());
         selecao::pintar(guia.quadro(),guia.selecao_de(),guia.selecao_ate(),t,tela,area.x+m,area.y+m,area,guia.metrica());
         tela.usar_vetorial(false);
     }else{
@@ -833,7 +833,7 @@ safe fn main():int{
             interface::desenhar(tela,p,guia.titulo(),url,aba::local(url),false);
             if(politica::remoto(guia.endereco())){interface::selo_rede(tela,p,!str::starts_with(guia.endereco(),utf8("http:")),guia.recursos_bloqueados(),guia.convertida_de_html());}
             tela.usar_vetorial(guia.vetorial_ligado());
-            pintor::pintar(guia.quadro(),guia.valores(),guia.em_foco(),o.tema,tela,area.x+m,area.y+m,area);
+            pintor::pintar(guia.quadro(),guia.valores(),guia.em_foco(),o.tema,tela,area.x+m,area.y+m,area,guia.modelos());
             tela.usar_vetorial(false);
         }
     }else{

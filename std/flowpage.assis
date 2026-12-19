@@ -8,11 +8,11 @@ public pure fn reservation(source_bytes:int,nodes:int,inputs:int):int{
     return 401000+source_bytes+2*nodes*(INPUT_BASE+4*inputs)*8;
 }
 
-/// Propriedades guardadas por nó: 1..15 (FS 0.1), 16..26 (FS 0.2), 27..29 (FS 0.3), 30..38 (FS 0.5, 3D).
+/// Propriedades guardadas por nó: 1..15 (FS 0.1), 16..26 (FS 0.2), 27..29 (FS 0.3), 30..38 (FS 0.5, 3D), 39..50 (FS 0.6, aparência 3D).
 /// Com um FluxStyle mais antigo, as que ele não conhece só ficam ausentes.
-public const PROPERTIES:int=38;
+public const PROPERTIES:int=50;
 /// Registro de um nó: 3 palavras de identidade, a máscara, PROPERTIES valores, a marca de pronto e as entradas.
-const DONE:int=42;const INPUT_BASE:int=43;
+const DONE:int=54;const INPUT_BASE:int=55;
 
 /// One immutable FS program and two preallocated page output/context banks.
 /// This is a trusted local host API, not a page capability or geometry engine.
