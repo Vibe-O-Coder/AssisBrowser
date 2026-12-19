@@ -140,6 +140,14 @@ Um `model src="casa.glb"` desenha o arquivo glTF binário vizinho da página
 atrás da câmera agora são recortados. Exemplos: `exemplos/cena-3d-luzes.htdl` e
 `exemplos/cena-3d-modelo/casa.htdl`; detalhes em [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
 
+### Mundos físicos nas cenas (0.11.0)
+
+Com o SansSCript 0.5, um `world { space: scene; }` ligado a uma `scene` faz os
+`model` que casam com um `body` cair, quicar, empilhar e repousar: esferas,
+caixas e planos fixos, com a página abrindo já assentada. As posições do
+FluxStyle são onde as peças começam. Exemplo: `exemplos/cena-3d-mundo.htdl`
+(com `.fs` e `.sscr` vizinhos).
+
 ### Páginas HTML (0.9.1)
 
 Uma resposta `text/html` passa pelo conversor do AssisScript

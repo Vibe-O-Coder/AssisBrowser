@@ -1,0 +1,13 @@
+ssc 0.5;
+
+// Mundo físico dentro da cena: gravidade em y, paredes em volta da mesa e o tampo fixo.
+world Mesa {
+    space: scene;
+    gravity: 0, -9.8, 0;
+    bounds: 4, 4, 3;
+
+    body .peca { restitution: 0.25; friction: 0.6; draggable: true; }
+    body .tampo { fixed: true; }
+}
+
+bind #mesa to Mesa;
