@@ -30,6 +30,22 @@ python3 tools/construir.py --windows                      # gera assisbrowser.ex
 ./assisbrowser --ajuda
 ```
 
+### Testar no Windows (pasta pronta)
+
+Cada execução da CI publica o artefato **AssisBrowser-windows-testavel**: uma
+pasta com `assisbrowser.exe`, os auxiliares de rede e de scripts, o
+compilador `assis.exe`, a biblioteca do sandbox, as páginas de teste e os
+exemplos. Baixe na página da execução (aba Actions, seção Artifacts),
+extraia e dê dois cliques em `assisbrowser.exe`. O `LEIA-ME.txt` da pasta
+explica o resto.
+
+Sem argumentos, o navegador abre `paginas-de-teste/inicio.htdl` (se a pasta
+estiver ao lado do executável), uma página com links para todos os
+recursos que funciona sem internet. O link de rede dela baixa
+`paginas-de-teste/rede/ola.htdl` deste repositório pelo GitHub, por HTTPS.
+Quando a rede falha, a página de erro lembra das páginas de teste. Para
+montar a pasta à mão: `python3 tools/empacotar-windows.py --help`.
+
 ### Buscar pela barra
 
 Texto que não parece endereço (sem `/`, sem `.htdl`, sem esquema e que não é
@@ -193,7 +209,9 @@ python3 tests/test-navegador.py          # ponta a ponta, janela no Xvfb, unidad
 python3 tests/test-busca.py              # busca pela barra com um serviço WebAssis falso
 assis test tests/teste-raster.assis      # unidades do rasterizador
 assis test tests/teste-controle.assis    # unidades de teclado, roda e zoom
+python3 tests/test-paginas-de-teste.py  # páginas de teste e abrir sem argumentos
 python tests/test-janela-windows.py assisbrowser.exe   # janela Win32 (no Windows)
+python tests/test-pacote-windows.py AssisBrowser-windows   # pasta de teste (no Windows)
 ```
 
 `tests/harness.py` acha o AssisScript (`ASSISSCRIPT_ROOT`, `.assisscript` ou
@@ -233,6 +251,7 @@ teclado e o mouse falsos vêm de `tests/ferramentas/x11-entrada.assis`.
 | `std/` | motor de página trazido do AssisScript (layout, FluxStyle, leitura) |
 | `tools/` | construir, gerar fonte e folha padrão |
 | `exemplos/` | páginas de exemplo |
+| `paginas-de-teste/` | página inicial de testes (abre sem argumentos) e páginas para baixar pela rede |
 | `docs/` | arquitetura, lacunas encontradas no AssisScript |
 
 Licença: CC BY-NC-SA 4.0 (ver `LICENSE`). Fonte de terceiros: ver

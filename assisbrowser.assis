@@ -34,6 +34,7 @@ import "compilacao/protocolo.assis";
 import "rede/protocolo.assis";
 import "plataforma/janela.assis";
 import "plataforma/atspi.assis";
+import "plataforma/processo.assis";
 import "std/time.assis";
 import "std/pageframe.assis";
 
@@ -49,6 +50,7 @@ safe fn ajuda():void{
     print("AssisBrowser 0.11.0");
     print("");
     print("Uso: assisbrowser <arquivo.htdl | https://... | busca> [opções]");
+    print("Sem nada: abre a janela em paginas-de-teste/inicio.htdl, se a pasta estiver ao lado do navegador.");
     print("");
     print("  --estilo <arquivo.fs>   folha FluxStyle (padrão: <arquivo>.fs ao lado, se existir)");
     print("  --png <saida.png>       desenha a janela do navegador num PNG");
@@ -257,6 +259,12 @@ safe fn preparar_aba(borrow mut guia:aba::Aba,o:Opcoes):void{
     if(o.compilado!=0){own c:cli::Argument=cli::argument(o.compilado);if(c.ok){guia.usar_compilado(slice_of(c.data,0,c.size));}}
 }
 
+/// Rede fora: lembra as páginas de teste, que abrem sem conexão.
+safe fn sem_internet(borrow mut tela:raster::Tela,p:tema::Paleta,com_tela:bool):void{
+    print("Sem internet? As páginas de teste abrem sem rede: paginas-de-teste/inicio.htdl, ao lado do navegador.");
+    if(com_tela){interface::dica(tela,p,utf8("Sem internet? Abra paginas-de-teste/inicio.htdl, ao lado do navegador (Ctrl+L), ou volte com Alt+←."));}
+}
+
 /// Explica o erro da aba no terminal e, se houver tela, numa página de erro.
 safe fn explicar(borrow guia:aba::Aba,borrow mut tela:raster::Tela,p:tema::Paleta,com_tela:bool):void{
     val c:int=guia.erro();
@@ -287,15 +295,18 @@ safe fn explicar(borrow guia:aba::Aba,borrow mut tela:raster::Tela,p:tema::Palet
     }else if(c==rede::SEM_PROCESSO){
         print("assisbrowser: o processo de rede (assisbrowser-rede) não abriu. Ele fica ao lado do navegador; no Linux precisa da libcurl (libcurl4).");
         if(com_tela){interface::erro(tela,p,utf8("Rede indisponível"),utf8("O processo assisbrowser-rede não abriu. No Linux, instale a libcurl (libcurl4). Páginas locais continuam abrindo."));}
+        sem_internet(tela,p,com_tela);
     }else if(c==rede::CERTIFICADO){
         print("assisbrowser: conexão segura recusada: o certificado do site não confere (TLS). Nada da página foi usado.");
         if(com_tela){interface::erro(tela,p,utf8("Conexão não é segura"),utf8("O certificado do site não confere com o endereço ou não é de uma autoridade confiável."));}
     }else if(c==rede::PRAZO){
         print("assisbrowser: o site não respondeu a tempo.");
         if(com_tela){interface::erro(tela,p,utf8("Sem resposta"),utf8("O site demorou demais para responder. Tente de novo com F5."));}
+        sem_internet(tela,p,com_tela);
     }else if(c==rede::CONEXAO){
         print("assisbrowser: não consegui conectar ao site (nome não encontrado, conexão recusada ou sem internet).");
         if(com_tela){interface::erro(tela,p,utf8("Não consegui conectar"),utf8("Confira o endereço e a conexão com a internet."));}
+        sem_internet(tela,p,com_tela);
     }else if(c==rede::STATUS){
         print("assisbrowser: o site respondeu com erro, status HTTP",guia.erro_detalhe());
         if(com_tela){interface::erro(tela,p,utf8("O site respondeu com erro"),utf8("A página não existe ou o servidor recusou o pedido. Veja o status no terminal."));}
@@ -748,8 +759,33 @@ safe fn navegar(o:Opcoes,borrow mut b:busca::Busca,borrow mut conta:perfil::Perf
     return 0;
 }
 
+/// Sem argumentos (duplo clique no .exe): paginas-de-teste/inicio.htdl ao
+/// lado do executável, se existir. As barras invertidas do Windows viram "/"
+/// para os links relativos resolverem como no Linux.
+safe fn paginas_de_teste(borrow mut saida:binary::Buffer):bool{
+    saida.clear();
+    own exe:binary::Buffer=new binary::Buffer();
+    if(!processo::executavel(exe)){return false;}
+    let fim:int=exe.size();
+    while(fim>0 && exe.get(fim-1)!='/' && exe.get(fim-1)!=92){fim--;}
+    for(let i:int=0;i<fim;i++){val c:byte=exe.get(i);if(c==byte(92)){saida.push(byte('/'));}else{saida.push(c);}}
+    saida.append(utf8("paginas-de-teste/inicio.htdl"));
+    if(!fs::exists(saida.as_slice())){saida.clear();return false;}
+    return true;
+}
+
+/// Opções da janela aberta sem argumentos: tamanho, zoom e tema padrão.
+safe fn opcoes_de_janela():Opcoes{
+    return new Opcoes(true,0,0,0,0,1024,768,0,100,false,false,true,0,preferencias::movimento_reduzido(),0,tema::CLARO,busca::WEBASSIS,0,0,true,false,0,0,false,0,false,0);
+}
+
 safe fn main():int{
-    val o:Opcoes=ler_opcoes();
+    own inicial:binary::Buffer=new binary::Buffer();
+    let o:Opcoes=ler_opcoes();
+    if(arg_count()==1 && paginas_de_teste(inicial)){
+        o=opcoes_de_janela();
+        print("assisbrowser: sem argumentos, abrindo as páginas de teste:",inicial.as_slice());
+    }
     if(!o.valido){return 2;}
     if(o.ajuda){ajuda();return 0;}
     own conta:perfil::Perfil=new perfil::Perfil();
@@ -786,7 +822,8 @@ safe fn main():int{
     if(o.auxiliar_scripts!=0){own exe:cli::Argument=cli::argument(o.auxiliar_scripts);if(exe.ok){b.usar_auxiliar_de_scripts(slice_of(exe.data,0,exe.size));}}
     // Texto que não parece endereço vira busca, como na barra.
     own alvo:binary::Buffer=new binary::Buffer();
-    busca::destino(slice_of(endereco.data,0,endereco.size),b.mecanismo(),alvo);
+    if(inicial.size()>0){alvo.append(inicial.as_slice());}
+    else{busca::destino(slice_of(endereco.data,0,endereco.size),b.mecanismo(),alvo);}
     borrow url:slice<byte>=alvo.as_slice();
     if(o.janela){return navegar(o,b,conta,url,slice_of(estilo.data,0,estilo_bytes));}
     val area:raster::Area=interface::conteudo(o.largura,o.altura);
