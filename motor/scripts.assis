@@ -53,18 +53,37 @@ public final class Script{
         for(let k:int=0;k<dados.quantos();k++){pagina.storage_put(dados.chave(k),dados.valor(k));}
         val r:int=pagina.load(documento,codigo,16,200000,2000);
         if(r!=0){self.estado_atual=INVALIDO;self.detalhe_atual=r;return self.estado_atual;}
-        // O índice do webpage é a ordem de htdl::query sobre os elementos (como em load).
-        let n:int=0;let at:doctree::NodeId=new doctree::NodeId();
-        while(n<pagina.node_count()){
-            at=htdl::query(documento.nodes(),0,utf8(""),at);if(doctree::absent(at)){break;}
-            nos[n]=at;let bits:int=0;
-            if(pagina.is_hidden(n)){bits|=flowpage::SCRIPT_HIDDEN;}if(pagina.is_disabled(n)){bits|=flowpage::SCRIPT_DISABLED;}
-            if(pagina.is_checked(n)){bits|=flowpage::SCRIPT_CHECKED;}
-            originais[n]=bits;marcas[n]=0;n++;
-        }
-        self.pagina=move(pagina);self.nos=move(nos);self.originais=move(originais);self.marcas=move(marcas);self.total=n;self.lidos=0;
+        self.pagina=move(pagina);self.nos=move(nos);self.originais=move(originais);self.marcas=move(marcas);self.lidos=0;
+        self.numerar(documento,false);
         self.estado_atual=RODANDO;self.detalhe_atual=0;
         self.rodar();return self.estado_atual;
+    }
+    /// O índice do webpage é a posição do elemento no documento (ordem de
+    /// htdl::query, como em load). Depois de mudar a estrutura, todo nó
+    /// passa de novo ao flowpage (os índices andaram).
+    private fn numerar(borrow mut self,borrow documento:documents::Document,mudou:bool):void{
+        let n:int=0;let at:doctree::NodeId=new doctree::NodeId();
+        while(n<self.pagina.node_count() && n<webpage::max_nodes()){
+            at=htdl::query(documento.nodes(),0,utf8(""),at);if(doctree::absent(at)){break;}
+            self.nos[n]=at;let bits:int=0;
+            if(self.pagina.is_hidden(n)){bits|=flowpage::SCRIPT_HIDDEN;}if(self.pagina.is_disabled(n)){bits|=flowpage::SCRIPT_DISABLED;}
+            if(self.pagina.is_checked(n)){bits|=flowpage::SCRIPT_CHECKED;}
+            if(mudou){self.originais[n]= -1;self.marcas[n]=3;}else{self.originais[n]=bits;self.marcas[n]=0;}
+            n++;
+        }
+        self.total=n;
+    }
+    /// Mudanças de estrutura pendentes (node.append de componente, node.remove).
+    fn mudancas(borrow mut self):int{if(!self.ativo()){return 0;}return self.pagina.change_count();}
+    /// O HTDL com a primeira mudança aplicada (não aberto se não há o que aplicar).
+    fn mudanca(borrow mut self,borrow documento:documents::Document):own htdl::Patch{return self.pagina.change_patch(documento);}
+    /// O HTDL da mudança não validou: o script recebe a falha.
+    fn recusar_mudanca(borrow mut self):void{self.pagina.change_rejected();}
+    /// A mudança entrou em `documento` (o novo ativo). false = documento não
+    /// confere com o script (a aba deve recarregar).
+    fn mudanca_aplicada(borrow mut self,borrow documento:documents::Document):bool{
+        if(self.pagina.change_applied(documento)!=0){return false;}
+        self.numerar(documento,true);return true;
     }
     /// Índice do nó no script, ou -1.
     private fn indice(borrow self,no:doctree::NodeId):int{

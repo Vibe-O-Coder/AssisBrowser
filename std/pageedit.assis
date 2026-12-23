@@ -134,6 +134,15 @@ public final class Fields {
             self.fields[i]=new Field(node,len(value),previous.selection(node));
         }
     }
+    /// Puts `value` in the field (caret at the end): carries what was typed
+    /// into a new document after the page script changed its structure.
+    fn set_value(borrow mut self,node:doctree::NodeId,borrow value:slice<byte>):int {
+        val index:int=self.find(node);
+        if(self.code!=0 || index<0){return 204;}
+        if(len(value)>byte_limit()){return 401;}
+        for(let j:int=0;j<len(value);j++){self.content[index*byte_limit()+j]=value[j];}
+        self.fields[index]=new Field(node,len(value),new Selection(len(value),len(value)));return 0;
+    }
     /// Command 1 inserts a Unicode scalar, 2/3 erase, 4/5 move, 6/7
     /// move to start/end, 8 selects all and 9 places the caret at a boundary.
     fn apply(borrow mut self,node:doctree::NodeId,edit:Edit):int {

@@ -305,6 +305,29 @@ A fase 6a da API web (`toggleClass`/`addClass`, `node.setState`,
 
 Exemplo em `exemplos/assisweb/lampadas.{htdl,aw,fs}`.
 
+### Acrescentar e remover nós (0.11.1)
+
+A fase 6b da API web deixa o script acrescentar uma cópia de um componente
+do head (`node.append("x-nome")`, HTDL 0.4) e remover nós (`node.remove()`).
+O documento HTDL não muda no lugar: cada mudança vira um documento novo.
+
+- Depois de cada evento, `Aba.estrutura_do_script` pega `change_patch` do
+  `webpage::Page` (o HTDL com a mudança), valida com `load_catalog` (ou
+  `load_catalog_with`, com as bibliotecas `.htdc` da página, que a aba
+  guarda) numa instância nova da loja e chama `change_applied`. Um HTDL que
+  não valida vai para `change_rejected`, e o script recebe a falha. Se
+  documento e script não conferem, o script para.
+- Os índices do script são posições no documento, então todos os nós passam
+  de novo ao flowpage depois de uma mudança.
+- O texto digitado nos campos passa para o documento novo pelo `id` do
+  campo, ou pela posição quando não há `id`. O foco segue a mesma regra;
+  ponteiro e seleção recomeçam.
+- Limite conhecido: o texto que o script põe num nó só aparece se o nó
+  desenha texto (parágrafo, título...). Num `article`, os filhos continuam
+  com o texto deles.
+
+Exemplo em `exemplos/assisweb/tarefas.{htdl,aw}`.
+
 ## Cenas 3D (0.9.0)
 
 A `scene` da HTDL 0.7 é desenhada por um compositor 3D próprio, por software,

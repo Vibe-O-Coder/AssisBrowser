@@ -1,0 +1,15 @@
+<div type="document" version="0.4" lang="pt-BR">
+  <div type="head">
+    <div type="title">Tarefas</div>
+    <div type="script" src="./tarefas.aw" format="source"></div>
+    <div type="component" name="x-tarefa" base="paragraph">Nova tarefa</div>
+  </div>
+  <div type="body">
+    <div type="heading" level="1">Tarefas</div>
+    <div type="label" for="nota">Nota</div>
+    <div type="input" id="nota" name="nota"></div>
+    <div type="button" id="nova" on:click="add">Nova tarefa</div>
+    <div type="button" id="limpar" on:click="clear">Limpar</div>
+    <div type="section" id="lista"></div>
+  </div>
+</div>
