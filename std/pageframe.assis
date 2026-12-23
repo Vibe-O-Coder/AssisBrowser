@@ -35,6 +35,11 @@ public const AUTHOR_BACKGROUND:int=1;public const AUTHOR_FOREGROUND:int=2;public
 /// Padrões do navegador para trechos em linha; a folha do autor substitui.
 public const LINK_COLOR:int=0x006d77ff;public const CODE_BACKGROUND:int=0xe8ecf0ff;
 public const MARK_BACKGROUND:int=0xfff1a8ff;public const SMALL_COLOR:int=0x5a6b7dff;
+/// Half of `scale_axis * size` (both Q16), clamped to the SSC body limits (0..30000 units).
+pure fn half_size(scale_axis:int,size:int):int{
+    let a:int=scale_axis;if(a<0){a= -a;}let b:int=size;if(b<0){b= -b;}
+    val h:int=(a/2)*b/65536;if(h>1966080000){return 1966080000;}return h;
+}
 /// Largura de uma coluna de grade com `columns` colunas e `gap` entre elas.
 pure fn grid_cell(inner:int,gap:int,columns:int):int{
     if(columns<1){return maximum(0,inner);}return maximum(0,(inner-gap*(columns-1))/columns);
@@ -895,6 +900,9 @@ public final class Frame{
                 signature=(signature*31+(self.data[q+6]-self.data[q+21]-self.data[p+6])%65536)%1000000007;
                 signature=(signature*31+(self.data[q+7]-self.data[q+22]-self.data[p+7])%65536)%1000000007;
                 signature=(signature*31+self.data[q+8]%65536+self.data[q+9]%65536*65536)%1000000007;}
+            // SSC 0.5: a scene world also depends on its models (where they start, their size and shape).
+            for(let j:int=0;j<self.item_total;j++){val q:int=j*ITEM;if(self.items[q]!=i){continue;}
+                for(let k:int=1;k<=17;k++){signature=(signature*31+self.items[q+k]%1000003)%1000000007;}}
         }
         if(regions==0){return 0;}
         val keep:bool=motion.worlds_match(signature);
@@ -904,6 +912,8 @@ public final class Frame{
             val index:int=motion.world_region(document,self.node(i));if(index<0){continue;}
             // Content box of the region (page px, as the pointer sees it).
             val x0:int=self.data[p+6]+self.data[p+10]+self.data[p+40];val y0:int=self.data[p+7]+self.data[p+10];
+            if(motion.world_space(index)==3){
+                if(keep){continue;}val r:int=self.scene_bodies(document,motion,i,index);if(r!=0){return r;}continue;}
             if(keep){motion.world_origin(slot,x0,y0);slot++;continue;}
             val w:int=maximum(1,self.data[p+8]-2*self.data[p+10]-self.data[p+36]-self.data[p+40]);val h:int=maximum(1,self.data[p+9]-2*self.data[p+10]);
             val opened:int=motion.world_open(index,x0,y0,w,h);if(opened<0){continue;}
@@ -914,6 +924,21 @@ public final class Frame{
                 if(r==301){return 301;}}
         }
         if(!keep){motion.worlds_settle();}return 0;
+    }
+    /// SSC 0.5: opens the world of scene box `box` and offers its direct models as bodies. The collider comes from the
+    /// HTDL shape (sphere, plane, else an axis-aligned box) with half sizes 0.5 * scaleX/Y/Z * scale (shapes have size 1).
+    private fn scene_bodies(borrow self,borrow document:documents::Document,borrow mut motion:motionpage::Page,box:int,index:int):int{
+        val opened:int=motion.space_open(index);if(opened<0){return 0;}
+        for(let j:int=0;j<self.item_total;j++){val q:int=j*ITEM;
+            if(self.items[q]!=box || self.items[q+1]!= -1 || self.items[q+2]!=71){continue;}
+            let shape:int=1;if(self.items[q+3]==2){shape=2;}else if(self.items[q+3]==3){shape=3;}
+            val size:int=self.items[q+17];
+            val hx:int=half_size(self.items[q+14],size);let hy:int=half_size(self.items[q+15],size);val hz:int=half_size(self.items[q+16],size);
+            if(shape==3){hy=0;}if(shape!=3 && (hx==0 || hy==0 || hz==0)){continue;}
+            val node:doctree::NodeId=new doctree::NodeId(self.items[q+5],self.items[q+6],self.items[q+7]);
+            val r:int=motion.space_body(opened,document,node,self.items[q+8],self.items[q+9],self.items[q+10],hx,hy,hz,shape);
+            if(r==301){return 301;}}
+        return 0;
     }
     /// Compose exactly once on an unpublished candidate. Packet seals the Frame.
     /// Deltas propagate down the tree; flow sizes/scroll extent never change.
@@ -955,6 +980,8 @@ public final class Frame{
             for(let axis:int=6;axis<=14;axis++){val v:fluxstyle::Number=motion.value(document,node,axis);
                 if(v.code==0){self.items[p+2+axis]=v.value;}}
             val s:fluxstyle::Number=motion.value(document,node,3);if(s.code==0){self.items[p+17]=maximum(0,minimum(16*65536,s.value));}
+            // SSC 0.5: a body of a scene world is placed by its world.
+            for(let axis:int=1;axis<=3;axis++){val b:fluxstyle::Number=motion.space_position(node,axis);if(b.code==0){self.items[p+7+axis]=b.value;}}
         }
         self.motion_revision=motion.candidate_version();self.composed=true;return 0;
     }

@@ -123,6 +123,11 @@ public safe fn erro(borrow mut tela:raster::Tela,p:tema::Paleta,borrow titulo:sl
     tela.texto(titulo,area.x+32,area.y+40,24,p.alerta,area,true);
     tela.texto(explicacao,area.x+32,area.y+80,16,p.texto,area,false);
 }
+/// Segunda linha da página de erro, abaixo da explicação (uma sugestão).
+public safe fn dica(borrow mut tela:raster::Tela,p:tema::Paleta,borrow texto:slice<byte>):void{
+    val area:raster::Area=conteudo(tela.largura(),tela.altura());
+    tela.texto(texto,area.x+32,area.y+112,16,p.texto,area,false);
+}
 
 // Várias abas: largura de cada uma e o que fica em cada ponto da faixa.
 public const MAXIMO_ABAS:int=8;

@@ -305,7 +305,7 @@ A fase 6a da API web (`toggleClass`/`addClass`, `node.setState`,
 
 Exemplo em `exemplos/assisweb/lampadas.{htdl,aw,fs}`.
 
-### Acrescentar e remover nós (0.10.1)
+### Acrescentar e remover nós (0.11.1)
 
 A fase 6b da API web deixa o script acrescentar uma cópia de um componente
 do head (`node.append("x-nome")`, HTDL 0.4) e remover nós (`node.remove()`).
@@ -522,3 +522,23 @@ Proposta e decisões: [AssisBrowser: rede, permissões e perfis](https://claude.
   https://claude.ai/artifact/YNmrGejBQLAJPCdjJnCPDy.
 - **Falta**: macOS (processo e conexão local), a barra de permissão, imagens,
   subir o limite de 256 caixas, rodar o JavaScript convertido.
+
+## Mundos físicos nas cenas (0.11.0)
+
+Etapa 4 do plano 3D: o SansSCript 0.5 (`sanscript::Space`) move os itens da cena.
+
+- **Ligação:** `pageframe.bind_worlds` trata uma `scene` ligada a um mundo com
+  `motion.world_space(index) == 3` à parte: `motionpage.space_open` abre o
+  `Space` e cada `model` filho direto da cena vira candidato a corpo
+  (`space_body`). O collider vem do `shape` (esfera, plano = laje fixa, o resto
+  caixa alinhada aos eixos) com meias-larguras 0.5 · scaleX/Y/Z · scale. Os
+  valores iniciais dos itens entram na assinatura: enquanto não mudam, o mundo
+  continua rodando; quando mudam, ele recomeça e é assentado (`settle`) de novo.
+- **Composição:** `compose` troca x/y/z do item pela posição do corpo
+  (`space_position`), depois das molas do SSC 0.4. Uma mola em x/y/z de um corpo
+  é conflito (código 301), como nos mundos de página.
+- **Relógio:** `worlds_advance`, `worlds_moving` e `worlds_settle` cobrem os
+  `Space` também; movimento reduzido e aba escondida valem igual.
+- **Falta:** agarrar com o ponteiro (precisa do raio da câmera: picking, etapa 5),
+  colliders girados e modelos dentro de grupos.
+

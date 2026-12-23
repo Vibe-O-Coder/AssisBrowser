@@ -118,7 +118,7 @@ class Navegador(unittest.TestCase):
     def cena(self, nome, corpo, folha, movimento=None, largura=400, altura=300, versao='0.5'):
         pasta = TMP / ('cena-' + nome); pasta.mkdir(exist_ok=True)
         (pasta / 'p.htdl').write_text('<div type="document" version="0.7" lang="pt-BR"><div type="head"><div type="title">Cena</div></div>'
-                                      '<div type="body"><div type="main"><div type="scene" a11y-label="Cena" width="320" height="240">'
+                                      '<div type="body"><div type="main"><div type="scene" id="cena" a11y-label="Cena" width="320" height="240">'
                                       + corpo + '</div></div></div></div>', encoding='utf-8')
         (pasta / 'p.fs').write_text('fluxstyle %s;\nstyle scene { background: #ffffff; }\n' % versao + folha, encoding='utf-8')
         if movimento:
@@ -229,7 +229,7 @@ class Navegador(unittest.TestCase):
             (pasta / nome).write_bytes(dados)
         for nome in [*ruins, 'ausente.glb']:
             (pasta / 'p.htdl').write_text('<div type="document" version="0.7" lang="pt-BR"><div type="head"><div type="title">G</div></div>'
-                                          '<div type="body"><div type="main"><div type="scene" a11y-label="Cena" width="320" height="240">'
+                                          '<div type="body"><div type="main"><div type="scene" id="cena" a11y-label="Cena" width="320" height="240">'
                                           '<div type="model" src="%s" alt="casa"></div></div></div></div></div>' % nome, encoding='utf-8')
             (pasta / 'p.fs').write_text('fluxstyle 0.6;\nstyle scene { scene.background: #ffffff; }\n', encoding='utf-8')
             r = rodar(pasta / 'p.htdl', '--png', pasta / 'p.png', '--largura', 400, '--altura', 300)
@@ -248,6 +248,27 @@ class Navegador(unittest.TestCase):
         # A mola começa no destino: o desenho é o mesmo, e a página com SSC 0.4 abre sem erro.
         for xy in [(150, 216), (202, 216), (176, 150)]:
             self.assertEqual(sem(*xy), com(*xy), xy)
+
+    def test_cena_3d_mundo_do_sanscript_05(self):
+        # SSC 0.5: a bola começa em y = 1.2 e cai até o chão fixo em y = -1; a página abre com a cena assentada.
+        corpo = ('<div type="model" shape="plane" id="chao" class="chao" alt="chão"></div>'
+                 '<div type="model" shape="sphere" id="bola" class="bola" alt="bola"></div>')
+        folha = 'style #chao { y: -1; scaleX: 6; scaleZ: 6; background: #00a000; } style #bola { y: 1.2; background: #ff0000; }'
+        mundo = ('ssc 0.5;\nworld Mesa { space: scene; gravity: 0, -9.8, 0; bounds: 3, 3, 3; '
+                 'body .bola { restitution: 0.2; draggable: true; } body .chao { fixed: true; } }\nbind #cena to Mesa;\n')
+        vermelho = lambda c: ((c >> 16) & 255) > 120 and ((c >> 8) & 255) < 80
+        parada = self.cena('sem-mundo', corpo, folha)
+        caiu = self.cena('mundo-05', corpo, folha, mundo)
+        # Sem o mundo a bola fica no alto (centro em y = 216 - 77); com o mundo ela repousa no chão (y = 216 + 32).
+        self.assertTrue(vermelho(parada(176, 139)), hex(parada(176, 139)))
+        self.assertFalse(vermelho(parada(176, 248)), hex(parada(176, 248)))
+        self.assertFalse(vermelho(caiu(176, 139)), hex(caiu(176, 139)))
+        self.assertTrue(vermelho(caiu(176, 248)), hex(caiu(176, 248)))
+        # Uma mola nos canais de posição de um corpo é conflito (S301), como nos mundos de página.
+        pasta = TMP / 'cena-mundo-05'
+        (pasta / 'p.sscr').write_text(mundo + 'motion M { spring(target: fs.target.y, preset: gentle) -> presentation.y; }\nbind #bola to M;\n', encoding='utf-8')
+        r = rodar(pasta / 'p.htdl', '--texto')
+        self.assertIn('código 301', r.stdout + r.stderr)
 
     def test_script_assisweb_roda_o_main_e_avisa_sem_compilador(self):
         pagina = 'exemplos/assisweb/contador.htdl'

@@ -1,0 +1,26 @@
+<div type="document" version="0.3" lang="pt-BR">
+  <div type="head"><div type="title">Segunda página — AssisBrowser</div></div>
+  <div type="body">
+    <div type="main">
+      <div type="heading" level="1">Segunda página</div>
+      <div type="paragraph">Este link relativo foi resolvido pelo endereço da página anterior. Pela rede, ele continua no mesmo site; abrindo do disco, continua na mesma pasta.</div>
+      <div type="paragraph">Role até o fim para ver o destino do link com #fim.</div>
+      <div type="paragraph">Linha para rolar.</div>
+      <div type="paragraph">Linha para rolar.</div>
+      <div type="paragraph">Linha para rolar.</div>
+      <div type="paragraph">Linha para rolar.</div>
+      <div type="paragraph">Linha para rolar.</div>
+      <div type="paragraph">Linha para rolar.</div>
+      <div type="paragraph">Linha para rolar.</div>
+      <div type="paragraph">Linha para rolar.</div>
+      <div type="paragraph">Linha para rolar.</div>
+      <div type="paragraph">Linha para rolar.</div>
+      <div type="paragraph">Linha para rolar.</div>
+      <div type="paragraph">Linha para rolar.</div>
+      <div type="paragraph">Linha para rolar.</div>
+      <div type="paragraph">Linha para rolar.</div>
+      <div type="heading" level="2" id="fim">Fim</div>
+      <div type="link" href="ola.htdl">Voltar para a página Olá</div>
+    </div>
+  </div>
+</div>

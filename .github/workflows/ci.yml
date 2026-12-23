@@ -58,6 +58,8 @@ jobs:
           sudo cp ca.pem /usr/local/share/ca-certificates/assisbrowser-teste.crt && sudo update-ca-certificates
           cd $GITHUB_WORKSPACE
           ASSISBROWSER_TESTE_TLS=$D python3 tests/test-rede.py
+      - name: Páginas de teste (abrem, links, rede fora, sem argumentos)
+        run: python3 tests/test-paginas-de-teste.py
       - name: Página inicial renderizada
         run: |
           export ASSIS_PATH=$PWD:$PWD/.htdl:$PWD/.fluxstyle:$PWD/.sanscript
@@ -75,6 +77,22 @@ jobs:
           path: |
             inicio.png
             html-parecido.png
+      - name: Pasta para testar no Windows (.exe, compilador, sandbox e páginas de teste)
+        run: |
+          # O compilador e a DLL do sandbox saem do mesmo AssisScript que compilou os
+          # .exe, com o MinGW e as opções de tools/build-windows.ps1 e build-page-worker.py.
+          sudo apt-get install -y -q gcc-mingw-w64-x86-64
+          mkdir -p build
+          x86_64-w64-mingw32-gcc -O2 -std=c11 -Wno-misleading-indentation -municode -static -static-libgcc -s \
+            -Wl,--no-insert-timestamp .assisscript/src/assisc.c -o build/assis.exe
+          x86_64-w64-mingw32-gcc -O2 -std=c11 -Wall -Wextra -Werror -Wno-misleading-indentation -shared -static-libgcc \
+            -Wl,--no-insert-timestamp .assisscript/providers/worker/worker.c -o build/assis_worker_v1.dll -ladvapi32 -luserenv -lbcrypt
+          python3 tools/empacotar-windows.py --exes . --assis build/assis.exe --dll build/assis_worker_v1.dll \
+            --saida AssisBrowser-windows --versao "${{ github.event.pull_request.head.sha || github.sha }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AssisBrowser-windows-testavel
+          path: AssisBrowser-windows
       - uses: actions/upload-artifact@v4
         with:
           name: assisbrowser-windows
@@ -104,3 +122,9 @@ jobs:
         run: python tests/test-rede-windows.py assisbrowser.exe
       - name: Perfis no Windows (APPDATA, troca atômica)
         run: python tests/test-perfil-windows.py assisbrowser.exe
+      - uses: actions/download-artifact@v4
+        with:
+          name: AssisBrowser-windows-testavel
+          path: AssisBrowser-windows
+      - name: Pasta de teste com dois cliques (janela, páginas de teste, scripts, rede fora)
+        run: python tests/test-pacote-windows.py AssisBrowser-windows

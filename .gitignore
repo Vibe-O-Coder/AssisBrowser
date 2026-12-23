@@ -8,3 +8,5 @@ assisbrowser.exe
 __pycache__/
 assisbrowser-rede
 assisbrowser-rede.exe
+AssisBrowser-windows/
+build/

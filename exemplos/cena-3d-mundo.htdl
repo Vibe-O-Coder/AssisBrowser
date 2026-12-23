@@ -1,0 +1,22 @@
+<div type="document" version="0.7" lang="pt-BR">
+  <div type="head">
+    <div type="title">Mundo físico 3D</div>
+  </div>
+  <div type="body">
+    <div type="main">
+      <div type="heading" level="1">Mundo físico 3D (SansSCript 0.5)</div>
+      <div type="scene" id="mesa" a11y-label="Caixas e bolas que caíram e se empilharam sobre uma mesa" width="800" height="450">
+        <div type="camera" kind="perspective" id="vista"></div>
+        <div type="light" kind="ambient" id="ceu"></div>
+        <div type="light" kind="directional" id="sol"></div>
+        <div type="model" shape="plane" id="tampo" class="tampo" alt=""></div>
+        <div type="model" shape="box" id="base" class="peca" alt="Caixa grande"></div>
+        <div type="model" shape="box" id="caixa" class="peca" alt="Caixa vermelha"></div>
+        <div type="model" shape="sphere" id="bola" class="peca" alt="Bola amarela"></div>
+        <div type="model" shape="sphere" id="bola2" class="peca" alt="Bola azul"></div>
+        <div type="model" shape="box" id="tijolo" class="peca" alt="Tijolo verde"></div>
+        <div type="paragraph">Seu navegador não mostra 3D.</div>
+      </div>
+    </div>
+  </div>
+</div>
