@@ -1041,6 +1041,48 @@ class JanelaX11(unittest.TestCase):
         self.assertTrue(fundo, 'cartão azul não está no fundo à direita')
         self.assertNotEqual(pixel(40, 259), self.AZUL)
 
+    def mesa_3d(self):
+        """Cena com uma bola vermelha repousando num chão fixo (SSC 0.5); a bola fica em (176, 248) na janela."""
+        pasta = TMP / 'janela-mesa-3d'; pasta.mkdir(exist_ok=True)
+        (pasta / 'p.htdl').write_text('<div type="document" version="0.7" lang="pt-BR"><div type="head"><div type="title">Cena</div></div>'
+                                      '<div type="body"><div type="main"><div type="scene" id="cena" a11y-label="Cena" width="320" height="240">'
+                                      '<div type="model" shape="plane" id="chao" class="chao" alt="chão"></div>'
+                                      '<div type="model" shape="sphere" id="bola" class="bola" alt="bola"></div>'
+                                      '</div></div></div></div>', encoding='utf-8')
+        (pasta / 'p.fs').write_text('fluxstyle 0.5;\nstyle scene { background: #ffffff; }\n'
+                                    'style #chao { y: -1; scaleX: 6; scaleZ: 6; background: #00a000; } style #bola { background: #ff0000; }\n',
+                                    encoding='utf-8')
+        (pasta / 'p.sscr').write_text('ssc 0.5;\nworld Mesa { space: scene; gravity: 0, -9.8, 0; bounds: 3, 3, 3; '
+                                      'body .bola { restitution: 0.2; draggable: true; } body .chao { fixed: true; } }\nbind #cena to Mesa;\n',
+                                      encoding='utf-8')
+        return pasta / 'p.htdl'
+
+    def test_cena_3d_agarrar_com_o_ponteiro(self):
+        # Etapa 5: o raio da câmera acha a bola; com movimento reduzido ela vai direto para o ponteiro e fica onde foi solta.
+        vermelho = lambda c: ((c >> 16) & 255) > 120 and ((c >> 8) & 255) < 80
+        passos = ['mover:%d,248' % x for x in range(186, 277, 10)]
+        codigo, _, final, texto = self.janela(self.mesa_3d(), ['esperar:150', 'segurar:176,248', *passos, 'esperar:100', 'soltar',
+                                                               'esperar:300'], '--reduzir-movimento')
+        self.assertEqual(codigo, 0, texto)
+        _, _, pixel = ler_png(final)
+        self.assertTrue(vermelho(pixel(276, 248)), hex(pixel(276, 248)))
+        self.assertFalse(vermelho(pixel(176, 248)), hex(pixel(176, 248)))
+        # Apertar fora de qualquer model não agarra nada: a bola continua no lugar.
+        codigo, _, final, texto = self.janela(self.mesa_3d(), ['esperar:150', 'segurar:60,120', *passos, 'soltar', 'esperar:300'],
+                                              '--reduzir-movimento')
+        _, _, pixel = ler_png(final)
+        self.assertTrue(vermelho(pixel(176, 248)), hex(pixel(176, 248)))
+
+    def test_cena_3d_arremesso(self):
+        # Com animação: a bola arrastada para a direita e solta continua andando e cai de volta no chão.
+        passos = [c for x in range(186, 277, 15) for c in ('mover:%d,200' % x, 'esperar:30')]
+        codigo, _, final, texto = self.janela(self.mesa_3d(), ['esperar:150', 'segurar:176,248', *passos, 'soltar'], fechar=3000)
+        self.assertEqual(codigo, 0, texto)
+        _, _, pixel = ler_png(final)
+        vermelhos = [x for x in range(16, 336, 2) for y in range(230, 270, 4) if ((pixel(x, y) >> 16) & 255) > 120 and ((pixel(x, y) >> 8) & 255) < 80]
+        self.assertTrue(vermelhos, 'bola sumiu')
+        self.assertGreater(min(vermelhos), 200)     # foi para a direita e repousa no chão (perto de y 248)
+
     def test_preferencia_do_sistema_reduz_movimento(self):
         # GTK com animações desligadas: igual a --reduzir-movimento; --com-movimento anima mesmo assim.
         config = TMP / 'config-sem-animacao'
