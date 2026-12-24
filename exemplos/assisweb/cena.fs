@@ -1,4 +1,4 @@
-fluxstyle 0.6;
+fluxstyle 1.0;
 // Sem prioridade entre seletores: cada model recebe material.color de uma regra só.
 style scene { scene.background: #ffffff; }
 style #caixa { x: -1; }

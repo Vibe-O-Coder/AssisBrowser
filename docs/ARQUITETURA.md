@@ -598,7 +598,7 @@ Primeiro passo da etapa 5 (FS/SSC 1.0).
   quadro novo. `--escala-3d` fixa a escala (e desliga o ajuste); `--png` e
   `--texto` usam 1.
 
-## Model clicável e onRest pelo AssisWeb (0.15.0)
+## Model clicável e onRest pelo AssisWeb (1.0.0)
 
 - **Ponteiro:** `Aba.clicar` tenta antes `clique_na_cena`: `pageframe.scene_at`
   acha a scene, `cena3d::escolher` o model sob o raio, e `clique_no_modelo` roda

@@ -156,7 +156,14 @@ Um `model src="casa.glb"` desenha o arquivo glTF binário vizinho da página
 atrás da câmera agora são recortados. Exemplos: `exemplos/cena-3d-luzes.htdl` e
 `exemplos/cena-3d-modelo/casa.htdl`; detalhes em [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
 
-### Peças 3D clicáveis e mundo em repouso pelo script (0.15.0)
+### FluxStyle 1.0 e SansSCript 1.0 (1.0.0)
+
+O navegador lê `fluxstyle 1.0;` e `ssc 1.0;`, as versões estáveis das duas linguagens: cenas 3D desenhadas em tempo
+real, com luz, material, câmera, `.glb`, física, picking, teclado e leitor de tela, culling, resolução dinâmica e
+scripts AssisWeb sobre a cena. Nada muda para os arquivos 0.x. Especificações: [FS 1.0](https://github.com/Vibe-O-Coder/FluxStyle-FS-/blob/main/docs/FS-1.0.md)
+e [SSC 1.0](https://github.com/Vibe-O-Coder/SansSCript-SSC-/blob/main/docs/SSC-1.0.md).
+
+### Peças 3D clicáveis e mundo em repouso pelo script (1.0.0)
 
 Um script AssisWeb pode pôr `onClick` num `model`
 (`document.requireById("caixa").onClick(trocar)`). Clicar na peça (escolhida pelo
