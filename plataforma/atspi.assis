@@ -5,8 +5,11 @@ namespace atspi;
 //
 // Objetos: a aplicação em /org/a11y/atspi/accessible/root e cada nó do
 // Espelho em /org/a11y/atspi/accessible/<índice+1>. Interfaces: Accessible,
-// Component, Application, Properties e Introspectable. Eventos: foco
-// (object:state-changed:focused) e documento carregado.
+// Component, Application, Properties, Introspectable e, conforme o papel,
+// Text (texto e cursor, em caracteres), Action (DoAction vira um clique no
+// centro da caixa, atendido pelo laço da janela) e Value (0 a 100). Eventos:
+// foco (object:state-changed:focused), cursor (object:text-caret-moved) e
+// documento carregado.
 //
 // Privacidade: a página não sabe se a ponte existe; a árvore só vai para o
 // barramento de acessibilidade da sessão do próprio usuário.
@@ -24,6 +27,58 @@ safe fn accessible_():borrow(static) slice<byte>{return "org.a11y.atspi.Accessib
 safe fn component_():borrow(static) slice<byte>{return "org.a11y.atspi.Component";}
 safe fn application_():borrow(static) slice<byte>{return "org.a11y.atspi.Application";}
 safe fn properties_():borrow(static) slice<byte>{return "org.freedesktop.DBus.Properties";}
+safe fn text_():borrow(static) slice<byte>{return "org.a11y.atspi.Text";}
+safe fn action_():borrow(static) slice<byte>{return "org.a11y.atspi.Action";}
+safe fn value_():borrow(static) slice<byte>{return "org.a11y.atspi.Value";}
+
+/// Papel com texto legível pela interface Text.
+public pure fn tem_texto(p:int):bool{
+    return editavel(p) || p==acessibilidade::TITULO || p==acessibilidade::PARAGRAFO || p==acessibilidade::LINK ||
+        p==acessibilidade::ROTULO || p==acessibilidade::ITEM || p==acessibilidade::CELULA || p==acessibilidade::CELULA_CABECALHO ||
+        p==acessibilidade::LEGENDA || p==acessibilidade::CITACAO || p==acessibilidade::PRE_FORMATADO || p==acessibilidade::TERMO ||
+        p==acessibilidade::DEFINICAO || p==acessibilidade::RESUMO || p==acessibilidade::LEGENDA_GRUPO;
+}
+/// Nome da ação do papel ("" = sem Action).
+public safe fn nome_da_acao(p:int):borrow(static) slice<byte>{
+    if(p==acessibilidade::LINK){return "jump";}
+    if(p==acessibilidade::BOTAO || p==acessibilidade::RESUMO){return "press";}
+    if(p==acessibilidade::CAIXA_MARCAR || p==acessibilidade::OPCAO){return "toggle";}
+    if(editavel(p) || p==acessibilidade::ESCOLHA || p==acessibilidade::FAIXA){return "activate";}
+    return "";
+}
+public pure fn tem_valor(p:int):bool{
+    return p==acessibilidade::FAIXA || p==acessibilidade::PROGRESSO || p==acessibilidade::MEDIDOR;
+}
+/// Bits IEEE 754 do double q/65536 (q >= 0), sem passar por f64.
+public pure fn duplo_q16(q:int):int{
+    if(q<=0){return 0;}
+    let e:int=0;while((q>>(e+1))!=0){e++;}
+    let mantissa:int=0;if(e<=52){mantissa=(q<<(52-e))&0xfffffffffffff;}else{mantissa=(q>>(e-52))&0xfffffffffffff;}
+    return ((1023+e-16)<<52)|mantissa;
+}
+/// Caracteres (pontos de código) de um texto UTF-8.
+public safe fn caracteres(borrow s:slice<byte>):int{
+    let n:int=0;for(let k:int=0;k<len(s);k++){if((int(s[k])&0xc0)!=0x80){n++;}}return n;
+}
+/// Byte onde começa o caractere `c` (o fim do texto se passar).
+public safe fn byte_do(borrow s:slice<byte>,c:int):int{
+    let n:int=0;for(let k:int=0;k<len(s);k++){if((int(s[k])&0xc0)!=0x80){if(n==c){return k;}n++;}}return len(s);
+}
+/// Ponto de código do primeiro caractere de `s` (UTF-8 já validado pelo motor).
+public safe fn ponto(borrow s:slice<byte>):int{
+    if(len(s)==0){return 0;}val b:int=int(s[0]);
+    if(b<128){return b;}
+    let n:int=1;let v:int=b&0x1f;if(b>=0xf0){n=3;v=b&7;}else if(b>=0xe0){n=2;v=b&15;}
+    for(let k:int=1;k<=n && k<len(s);k++){v=(v<<6)|(int(s[k])&0x3f);}
+    return v;
+}
+/// Caractere `c` separa palavras (espaço ou pontuação ASCII).
+safe fn separa(borrow s:slice<byte>,c:int):bool{
+    val k:int=byte_do(s,c);if(k>=len(s)){return true;}
+    val b:int=int(s[k]);if(b>=128){return false;}
+    if(b<=32){return true;}
+    return !((b>=48 && b<=57) || (b>=65 && b<=90) || (b>=97 && b<=122));
+}
 
 // Papéis AT-SPI (AtspiRole).
 public pure fn papel_atspi(p:int):int{
@@ -105,13 +160,22 @@ public final class Ponte{
     private own caminho:binary::Buffer;private own corpo:dbus::Escrita;private own leitura:dbus::Leitura;
     private own remetente:binary::Buffer;private own nome_app:binary::Buffer;
     private let id:int;private let foco:int;private let ligada:bool;
+    // DoAction pedido (índice do nó, -1 nenhum) e cursor já avisado do nó com foco.
+    private let pedido:int;private let cursor_avisado:int;
 
     fn init(borrow mut self):void{
         self.sessao=new dbus::Conexao();self.a11y=new dbus::Conexao();self.espelho=new acessibilidade::Espelho();
         self.registro_nome=new binary::Buffer();self.registro_caminho=new binary::Buffer();
         self.caminho=new binary::Buffer();self.corpo=new dbus::Escrita();self.leitura=new dbus::Leitura();
         self.remetente=new binary::Buffer();self.nome_app=new binary::Buffer();
-        self.foco= -1;self.ligada=false;
+        self.foco= -1;self.ligada=false;self.pedido= -1;self.cursor_avisado= -1;
+    }
+    /// Caixa (coordenadas da janela) do nó que um leitor de tela pediu para
+    /// acionar desde a última chamada; largura 0 quando não há pedido.
+    fn tirar_acao(borrow mut self):pageframe::Rect{
+        val i:int=self.pedido;self.pedido= -1;
+        if(i<0 || i>=self.espelho.tamanho()){return new pageframe::Rect();}
+        return self.espelho.limites(i);
     }
     fn ativa(borrow self):bool{return self.ligada && self.a11y.aberta();}
     /// Nome único no barramento de acessibilidade (para testes).
@@ -148,6 +212,7 @@ public final class Ponte{
         self.espelho.limpar();
         for(let i:int=0;i<novo.tamanho();i++){
             self.espelho.por(novo.papel(i),novo.estados(i),novo.valor(i),novo.nivel(i),novo.limites(i),novo.profundidade(i),novo.nome(i));
+            if(novo.texto_proprio(i)){self.espelho.texto_pronto(novo.texto(i),novo.cursor(i));}
         }
         if(!self.ativa()){return;}
         if(documento_novo){
@@ -162,7 +227,11 @@ public final class Ponte{
                 self.evento(f,"org.a11y.atspi.Event.Object","StateChanged","focused",1,0);
                 self.evento(f,"org.a11y.atspi.Event.Focus","Focus","",0,0);
             }
-            self.foco=f;
+            self.foco=f;self.cursor_avisado= -1;
+        }
+        if(f>=0 && editavel(self.espelho.papel(f)) && self.espelho.cursor(f)>=0 && self.espelho.cursor(f)!=self.cursor_avisado){
+            self.cursor_avisado=self.espelho.cursor(f);
+            self.evento(f,"org.a11y.atspi.Event.Object","TextCaretMoved","",self.cursor_avisado,0);
         }
     }
     private fn evento(borrow mut self,i:int,borrow interface:slice<byte>,borrow membro:slice<byte>,borrow tipo:slice<byte>,d1:int,d2:int):void{
@@ -229,12 +298,18 @@ public final class Ponte{
         own r:dbus::Escrita=new dbus::Escrita();
         if(igual(interface,"org.freedesktop.DBus.Peer") && igual(membro,"Ping")){self.responder(c.serial,"",r);return;}
         if(igual(interface,"org.freedesktop.DBus.Introspectable") && igual(membro,"Introspect")){
-            r.texto("<node><interface name=\"org.a11y.atspi.Accessible\"/><interface name=\"org.a11y.atspi.Component\"/></node>");
+            own x:binary::Buffer=new binary::Buffer();x.append("<node>");
+            for(let k:int=0;k<5;k++){
+                if(self.tem_interface(i,k)){x.append("<interface name=\"");x.append(self.interface_n(k));x.append("\"/>");}
+            }
+            x.append("</node>");r.texto(x.as_slice());
             self.responder(c.serial,"s",r);return;
         }
         if(igual(interface,properties_())){self.propriedades(m,c,i,membro);return;}
         if(igual(interface,accessible_())){self.accessible(m,c,i,membro);return;}
         if(igual(interface,component_())){self.component(m,c,i,membro);return;}
+        if(i>=0 && igual(interface,text_()) && self.tem_interface(i,2)){self.servir_texto(m,c,i,membro);return;}
+        if(i>=0 && igual(interface,action_()) && self.tem_interface(i,3)){self.servir_acao(m,c,i,membro);return;}
         if(igual(interface,application_()) && i== -1){
             if(igual(membro,"GetLocale")){r.texto("pt_BR");self.responder(c.serial,"s",r);return;}
         }
@@ -253,9 +328,28 @@ public final class Ponte{
             if(igual(nome,"AccessibleId")){r.variante("s");self.caminho_de(i);r.texto(self.caminho.as_slice());return true;}
             if(igual(nome,"HelpText")){r.variante("s");r.texto("");return true;}
         }
+        if(i>=0 && igual(interface,text_()) && self.tem_interface(i,2)){
+            if(igual(nome,"CharacterCount")){r.variante("i");r.i32_(caracteres(self.espelho.texto(i)));return true;}
+            if(igual(nome,"CaretOffset")){r.variante("i");r.i32_(self.espelho.cursor(i));return true;}
+        }
+        if(i>=0 && igual(interface,action_()) && self.tem_interface(i,3)){
+            if(igual(nome,"NActions")){r.variante("i");r.i32_(1);return true;}
+        }
+        if(i>=0 && igual(interface,value_()) && self.tem_interface(i,4)){
+            // Proporção do quadro (Q16) em 0..100; progresso sem valor fica em 0.
+            let atual:int=self.espelho.valor(i);if(atual<0){atual=0;}
+            if(igual(nome,"MinimumValue")){r.variante("d");r.u64_(u64(0));return true;}
+            if(igual(nome,"MaximumValue")){r.variante("d");r.u64_(u64(duplo_q16(100*65536)));return true;}
+            if(igual(nome,"MinimumIncrement")){r.variante("d");r.u64_(u64(duplo_q16(65536)));return true;}
+            if(igual(nome,"CurrentValue")){r.variante("d");r.u64_(u64(duplo_q16(atual*100)));return true;}
+            if(igual(nome,"Text")){
+                own v:binary::Buffer=new binary::Buffer();v.append_int((atual*100+32768)>>16);v.append("%");
+                r.variante("s");r.texto(v.as_slice());return true;
+            }
+        }
         if(igual(interface,application_()) && i== -1){
             if(igual(nome,"ToolkitName")){r.variante("s");r.texto("AssisBrowser");return true;}
-            if(igual(nome,"Version")){r.variante("s");r.texto("0.12.0");return true;}
+            if(igual(nome,"Version")){r.variante("s");r.texto("0.12.1");return true;}
             if(igual(nome,"AtspiVersion")){r.variante("s");r.texto("2.1");return true;}
             if(igual(nome,"Id")){r.variante("i");r.i32_(self.id);return true;}
         }
@@ -279,6 +373,20 @@ public final class Ponte{
                 r.abrir_struct();r.texto("Parent");self.propriedade(r,i,accessible_(),"Parent");
                 r.abrir_struct();r.texto("ChildCount");self.propriedade(r,i,accessible_(),"ChildCount");
                 r.abrir_struct();r.texto("Locale");self.propriedade(r,i,accessible_(),"Locale");
+            }
+            if(i>=0 && igual(interface.as_slice(),text_()) && self.tem_interface(i,2)){
+                r.abrir_struct();r.texto("CharacterCount");self.propriedade(r,i,text_(),"CharacterCount");
+                r.abrir_struct();r.texto("CaretOffset");self.propriedade(r,i,text_(),"CaretOffset");
+            }
+            if(i>=0 && igual(interface.as_slice(),action_()) && self.tem_interface(i,3)){
+                r.abrir_struct();r.texto("NActions");self.propriedade(r,i,action_(),"NActions");
+            }
+            if(i>=0 && igual(interface.as_slice(),value_()) && self.tem_interface(i,4)){
+                r.abrir_struct();r.texto("MinimumValue");self.propriedade(r,i,value_(),"MinimumValue");
+                r.abrir_struct();r.texto("MaximumValue");self.propriedade(r,i,value_(),"MaximumValue");
+                r.abrir_struct();r.texto("MinimumIncrement");self.propriedade(r,i,value_(),"MinimumIncrement");
+                r.abrir_struct();r.texto("CurrentValue");self.propriedade(r,i,value_(),"CurrentValue");
+                r.abrir_struct();r.texto("Text");self.propriedade(r,i,value_(),"Text");
             }
             if(igual(interface.as_slice(),application_()) && i== -1){
                 r.abrir_struct();r.texto("ToolkitName");self.propriedade(r,i,application_(),"ToolkitName");
@@ -339,8 +447,108 @@ public final class Ponte{
         }
         if(igual(membro,"GetApplication")){self.referencia(r,-1);self.responder(c.serial,"(so)",r);return;}
         if(igual(membro,"GetInterfaces")){
-            r.abrir_array(4);r.texto(accessible_());if(i>=0){r.texto(component_());}else{r.texto(application_());}r.fechar_array();
+            r.abrir_array(4);for(let k:int=0;k<6;k++){if(self.tem_interface(i,k)){r.texto(self.interface_n(k));}}r.fechar_array();
             self.responder(c.serial,"as",r);return;
+        }
+        self.erro(c.serial,"org.freedesktop.DBus.Error.UnknownMethod","método desconhecido");
+    }
+
+    /// Interfaces do nó `i`: 0 Accessible, 1 Component, 2 Text, 3 Action, 4 Value, 5 Application.
+    private fn tem_interface(borrow self,i:int,k:int):bool{
+        if(k==0){return true;}
+        if(i<0){return k==5;}
+        val p:int=self.espelho.papel(i);
+        if(k==1){return true;}
+        if(k==2){return tem_texto(p);}
+        if(k==3){return len(nome_da_acao(p))>0;}
+        if(k==4){return tem_valor(p);}
+        return false;
+    }
+    private fn interface_n(borrow self,k:int):borrow(static) slice<byte>{
+        if(k==1){return component_();}if(k==2){return text_();}if(k==3){return action_();}
+        if(k==4){return value_();}if(k==5){return application_();}return accessible_();
+    }
+
+    /// Texto entre os caracteres [de, ate) do nó (ate -1 = até o fim).
+    private fn trecho(borrow self,i:int,de:int,ate:int):borrow(self) slice<byte>{
+        borrow t:slice<byte>=self.espelho.texto(i);val n:int=caracteres(t);
+        let a:int=de;if(a<0){a=0;}if(a>n){a=n;}
+        let b:int=ate;if(b<0 || b>n){b=n;}if(b<a){b=a;}
+        return slice_of(t,byte_do(t,a),byte_do(t,b)-byte_do(t,a));
+    }
+    /// Limites [de, ate) do pedaço em `o`: 0 caractere, 1 palavra, outros = o texto todo.
+    private fn pedaco(borrow self,i:int,o:int,g:int):pageframe::Rect{
+        borrow t:slice<byte>=self.espelho.texto(i);val n:int=caracteres(t);
+        if(o<0 || o>=n){return new pageframe::Rect(n,n,0,0);}
+        if(g==0){return new pageframe::Rect(o,o+1,0,0);}
+        if(g==1){
+            if(separa(t,o)){return new pageframe::Rect(o,o+1,0,0);}
+            let a:int=o;while(a>0 && !separa(t,a-1)){a--;}
+            let b:int=o;while(b<n && !separa(t,b)){b++;}
+            return new pageframe::Rect(a,b,0,0);
+        }
+        return new pageframe::Rect(0,n,0,0);
+    }
+
+    private fn servir_texto(borrow mut self,borrow m:slice<byte>,c:dbus::Cabecalho,i:int,borrow membro:slice<byte>):void{
+        own r:dbus::Escrita=new dbus::Escrita();
+        val n:int=caracteres(self.espelho.texto(i));val b:pageframe::Rect=self.caixa(i);
+        if(igual(membro,"GetText")){
+            self.leitura.comecar(m,c.corpo);val de:int=self.leitura.i32_();val ate:int=self.leitura.i32_();
+            r.texto(self.trecho(i,de,ate));self.responder(c.serial,"s",r);return;
+        }
+        if(igual(membro,"GetCharacterAtOffset")){
+            self.leitura.comecar(m,c.corpo);val o:int=self.leitura.i32_();
+            let cp:int=0;
+            if(o>=0 && o<n){borrow um:slice<byte>=self.trecho(i,o,o+1);cp=ponto(um);}
+            r.i32_(cp);self.responder(c.serial,"i",r);return;
+        }
+        if(igual(membro,"GetStringAtOffset") || igual(membro,"GetTextAtOffset")){
+            self.leitura.comecar(m,c.corpo);val o:int=self.leitura.i32_();let g:int=self.leitura.u32_();
+            // GetTextAtOffset usa fronteiras: 0 caractere, 1-2 palavra, o resto linha/frase.
+            if(igual(membro,"GetTextAtOffset")){if(g==2){g=1;}else if(g>2){g=3;}}
+            val p:pageframe::Rect=self.pedaco(i,o,g);
+            r.texto(self.trecho(i,p.x,p.y));r.i32_(p.x);r.i32_(p.y);
+            self.responder(c.serial,"sii",r);return;
+        }
+        if(igual(membro,"GetCaretOffset")){r.i32_(self.espelho.cursor(i));self.responder(c.serial,"i",r);return;}
+        if(igual(membro,"SetCaretOffset") || igual(membro,"SetSelection") || igual(membro,"AddSelection") || igual(membro,"RemoveSelection")){
+            r.booleano(false);self.responder(c.serial,"b",r);return;
+        }
+        if(igual(membro,"GetNSelections")){r.i32_(0);self.responder(c.serial,"i",r);return;}
+        if(igual(membro,"GetSelection")){r.i32_(0);r.i32_(0);self.responder(c.serial,"ii",r);return;}
+        if(igual(membro,"GetAttributes") || igual(membro,"GetAttributeRun")){
+            r.abrir_array(8);r.fechar_array();r.i32_(0);r.i32_(n);
+            self.responder(c.serial,"a{ss}ii",r);return;
+        }
+        if(igual(membro,"GetDefaultAttributes") || igual(membro,"GetDefaultAttributeSet")){
+            r.abrir_array(8);r.fechar_array();self.responder(c.serial,"a{ss}",r);return;
+        }
+        if(igual(membro,"GetAttributeValue")){r.texto("");self.responder(c.serial,"s",r);return;}
+        // Caixas: o motor ainda não guarda onde cai cada caractere; vale a do nó.
+        if(igual(membro,"GetCharacterExtents")){r.i32_(b.x);r.i32_(b.y);r.i32_(b.width);r.i32_(b.height);self.responder(c.serial,"iiii",r);return;}
+        if(igual(membro,"GetRangeExtents")){r.i32_(b.x);r.i32_(b.y);r.i32_(b.width);r.i32_(b.height);self.responder(c.serial,"iiii",r);return;}
+        if(igual(membro,"GetOffsetAtPoint")){r.i32_(-1);self.responder(c.serial,"i",r);return;}
+        self.erro(c.serial,"org.freedesktop.DBus.Error.UnknownMethod","método desconhecido");
+    }
+
+    private fn servir_acao(borrow mut self,borrow m:slice<byte>,c:dbus::Cabecalho,i:int,borrow membro:slice<byte>):void{
+        own r:dbus::Escrita=new dbus::Escrita();val p:int=self.espelho.papel(i);
+        if(igual(membro,"GetActions")){
+            r.abrir_array(8);r.abrir_struct();r.texto(nome_da_acao(p));r.texto("");r.texto("");r.fechar_array();
+            self.responder(c.serial,"a(sss)",r);return;
+        }
+        if(igual(membro,"GetName") || igual(membro,"GetLocalizedName") || igual(membro,"GetDescription") || igual(membro,"GetKeyBinding")){
+            self.leitura.comecar(m,c.corpo);val k:int=self.leitura.i32_();
+            if(k==0 && (igual(membro,"GetName") || igual(membro,"GetLocalizedName"))){r.texto(nome_da_acao(p));}else{r.texto("");}
+            self.responder(c.serial,"s",r);return;
+        }
+        if(igual(membro,"DoAction")){
+            self.leitura.comecar(m,c.corpo);val k:int=self.leitura.i32_();
+            val b:pageframe::Rect=self.caixa(i);
+            val pode:bool=k==0 && (self.espelho.estados(i)&acessibilidade::DESABILITADO)==0 && b.width>0 && b.height>0;
+            if(pode){self.pedido=i;}
+            r.booleano(pode);self.responder(c.serial,"b",r);return;
         }
         self.erro(c.serial,"org.freedesktop.DBus.Error.UnknownMethod","método desconhecido");
     }

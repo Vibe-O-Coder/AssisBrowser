@@ -101,9 +101,13 @@ daqui.
   resto passa pelo cmap) e sem hinting nem kerning; negrito usa a variante
   Bold e itálico é inclinado (não há arquivo itálico). A moldura ainda usa a
   fonte bitmap.
-- A árvore acessível chega ao Linux por AT-SPI (só leitura: papel, nome,
-  estados, caixas e foco; faltam as interfaces Text, Action e Value e as
-  coordenadas de tela). MSAA (Windows) e NSAccessibility (macOS) são as
+- A árvore acessível chega ao Linux por AT-SPI: papel, nome, estados,
+  caixas, foco e, desde a 0.12.1, as interfaces Text (texto e cursor em
+  caracteres; o campo de senha vira "•"), Action (DoAction vira um clique no
+  centro da caixa) e Value (0 a 100). Ainda faltam: coordenadas de tela
+  (vale a origem da janela), caixa de cada caractere, mudar o cursor ou o
+  valor pelo leitor de tela, EditableText e acionar um link em linha (o
+  clique vai ao centro do parágrafo dele). MSAA (Windows) e NSAccessibility (macOS) são as
   próximas fases. Também faltam IME e cursor de mão em links.
 
 ## Próximas etapas
