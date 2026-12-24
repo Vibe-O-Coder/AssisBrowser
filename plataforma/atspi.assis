@@ -107,13 +107,16 @@ public pure fn papel_atspi(p:int):int{
     if(p==acessibilidade::MEDIDOR){return 103;}if(p==acessibilidade::JANELA){return 23;}
     if(p==acessibilidade::ABA){return 37;}if(p==acessibilidade::CAMPO_ENDERECO){return 79;}
     if(p==acessibilidade::CAMPO_SENHA){return 40;}
+    // Objeto 3D: não há papel próprio no AT-SPI; vai como imagem (o nome é o alt).
+    if(p==acessibilidade::OBJETO_3D){return 27;}
     return 67;
 }
 /// Papel que recebe foco pelo teclado.
 pure fn focavel(p:int):bool{
     return p==acessibilidade::LINK || p==acessibilidade::BOTAO || p==acessibilidade::CAIXA_MARCAR || p==acessibilidade::OPCAO ||
         p==acessibilidade::FAIXA || p==acessibilidade::CAMPO || p==acessibilidade::CAMPO_NUMERO || p==acessibilidade::AREA_TEXTO ||
-        p==acessibilidade::ESCOLHA || p==acessibilidade::CAMPO_SENHA || p==acessibilidade::CAMPO_ENDERECO || p==acessibilidade::ABA;
+        p==acessibilidade::ESCOLHA || p==acessibilidade::CAMPO_SENHA || p==acessibilidade::CAMPO_ENDERECO || p==acessibilidade::ABA ||
+        p==acessibilidade::OBJETO_3D;
 }
 pure fn editavel(p:int):bool{
     return p==acessibilidade::CAMPO || p==acessibilidade::CAMPO_NUMERO || p==acessibilidade::AREA_TEXTO ||
@@ -349,7 +352,7 @@ public final class Ponte{
         }
         if(igual(interface,application_()) && i== -1){
             if(igual(nome,"ToolkitName")){r.variante("s");r.texto("AssisBrowser");return true;}
-            if(igual(nome,"Version")){r.variante("s");r.texto("0.12.2");return true;}
+            if(igual(nome,"Version")){r.variante("s");r.texto("0.14.0");return true;}
             if(igual(nome,"AtspiVersion")){r.variante("s");r.texto("2.1");return true;}
             if(igual(nome,"Id")){r.variante("i");r.i32_(self.id);return true;}
         }

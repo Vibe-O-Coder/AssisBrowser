@@ -156,6 +156,24 @@ Um `model src="casa.glb"` desenha o arquivo glTF binário vizinho da página
 atrás da câmera agora são recortados. Exemplos: `exemplos/cena-3d-luzes.htdl` e
 `exemplos/cena-3d-modelo/casa.htdl`; detalhes em [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
 
+### Cenas 3D mais leves (0.14.0)
+
+O compositor 3D pula os `model` que estão todos fora da vista (culling pela
+caixa da forma contra a pirâmide visível e o `camera.far`). Na janela, a
+resolução das cenas se ajusta sozinha: se pintar um quadro leva mais de 20 ms,
+as cenas passam a ser desenhadas em metade da resolução e ampliadas; voltam à
+inteira quando o custo estimado cai abaixo de 10 ms. `--escala-3d 1` (ou `2`)
+fixa a resolução; fora da janela ela é sempre inteira.
+
+### Cenas 3D acessíveis (0.13.0)
+
+Cada `model` com `alt` aparece como "objeto 3D" dentro da scene na árvore de
+acessibilidade (`--arvore` e AT-SPI), com a caixa da sua projeção na tela;
+`alt=""` marca um model decorativo, que fica de fora. Pelo teclado, Tab dá foco
+à scene, as setas escolhem o model (com contorno de foco em volta dele) e Enter
+ou Espaço agarram um corpo arrastável do SansSCript 0.5. Com ele na mão, as
+setas o movem 0.25 em x e y, PageUp/PageDown em z, e Enter, Espaço ou Esc soltam.
+
 ### Agarrar peças 3D com o ponteiro (0.12.0)
 
 Apertar sobre uma `scene` escolhe o `model` sob o ponteiro pelo raio da câmera

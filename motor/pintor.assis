@@ -165,6 +165,12 @@ safe fn caixa(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco:
             val fora:raster::Area=new raster::Area(caixa.x-3,caixa.y-3,caixa.largura+6,caixa.altura+6);
             tela.contorno(fora,raster::cortar(fora,janela),tema::padrao(t,COR_FOCO),2);comandos++;
         }
+        // Etapa 5 do 3D: o model escolhido pelo teclado ganha o mesmo contorno, em volta da sua projeção.
+        if(b.kind==pageframe::SCENE && pageframe::same(b.node,foco)){val k:int=frame.scene_focus();
+            if(k>=0 && frame.scene_item_at(k).scene==i){
+                val r:raster::Area=cena3d::retangulo(frame,i,caixa,k);
+                val anel:raster::Area=new raster::Area(r.x-3,r.y-3,r.largura+6,r.altura+6);
+                tela.contorno(anel,raster::cortar(anel,raster::cortar(caixa,janela)),tema::padrao(t,COR_FOCO),2);comandos++;}}
         return comandos;
 }
 

@@ -113,7 +113,9 @@ class Navegador(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         linhas = r.stdout.splitlines()
         self.assertIn('      grupo "Vitrine 3D do tênis"', linhas)
-        self.assertEqual(len(linhas), 11, r.stdout)       # nenhum nó para model, camera, light ou alternativo
+        # 0.13.0: só os model com alt viram nó (objeto 3D); camera, light e o conteúdo alternativo, não.
+        self.assertEqual(linhas[-3:-1], ['        objeto 3D "Pedestal branco"', '        objeto 3D "Caixa"'], r.stdout)
+        self.assertEqual(len(linhas), 13, r.stdout)
 
     def cena(self, nome, corpo, folha, movimento=None, largura=400, altura=300, versao='0.5'):
         pasta = TMP / ('cena-' + nome); pasta.mkdir(exist_ok=True)
@@ -248,6 +250,39 @@ class Navegador(unittest.TestCase):
         # A mola começa no destino: o desenho é o mesmo, e a página com SSC 0.4 abre sem erro.
         for xy in [(150, 216), (202, 216), (176, 150)]:
             self.assertEqual(sem(*xy), com(*xy), xy)
+
+    def test_cena_3d_na_arvore_de_acessibilidade(self):
+        # Os model com alt são "objeto 3D" dentro do grupo da scene; alt="" (decorativo) fica de fora.
+        r = rodar(REPO / 'exemplos' / 'cena-3d-mundo.htdl', '--arvore')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        linhas = [l.strip() for l in r.stdout.splitlines()]
+        grupo = linhas.index('grupo "Caixas e bolas que caíram e se empilharam sobre uma mesa"')
+        self.assertEqual(linhas[grupo + 1:grupo + 6], ['objeto 3D "Caixa grande"', 'objeto 3D "Caixa vermelha"', 'objeto 3D "Bola amarela"',
+                                                       'objeto 3D "Bola azul"', 'objeto 3D "Tijolo verde"'])
+        self.assertNotIn('objeto 3D ""', linhas)
+
+    def test_cena_3d_culling_e_meia_resolucao(self):
+        # A cena 320x240 começa em (16, 96): o centro fica em (176, 216). Um cubo meio fora da borda direita ainda
+        # aparece (o culling só tira o que está todo fora); um cubo todo fora ou atrás da câmera não muda nada.
+        cubo = '<div type="model" shape="box" id="a" alt="a"></div>'
+        borda = self.cena('culling-borda', cubo, 'style #a { x: 2.2; background: #ff0000; }')
+        self.assertTrue(((borda(330, 216) >> 16) & 255) > 120, hex(borda(330, 216)))
+        so = self.cena('culling-vazia', '', '')
+        for nome, folha in [('fora', 'style #a { x: 9; background: #ff0000; }'), ('atras', 'style #a { z: 6; background: #ff0000; }'),
+                            ('longe', 'style #a { z: -2000; background: #ff0000; }')]:
+            fora = self.cena('culling-' + nome, cubo, folha)
+            self.assertTrue(all(fora(x, y) == so(x, y) for x in range(16, 336, 8) for y in range(96, 300, 8)), nome)
+        # --escala-3d 2: a cena sai em blocos de 2x2 pixels e o resto da página fica igual.
+        pasta = TMP / 'cena-culling-borda'
+        inteira, meia = pasta / 'e1.png', pasta / 'e2.png'
+        for saida, e in [(inteira, '1'), (meia, '2')]:
+            r = rodar(pasta / 'p.htdl', '--png', saida, '--largura', 400, '--altura', 300, '--escala-3d', e)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        a, b = ler_png(inteira)[2], ler_png(meia)[2]
+        self.assertTrue(all(b(x, y) == b(x - x % 2, y - y % 2) for x in range(16, 336) for y in range(96, 300, 7)))
+        self.assertTrue(all(a(x, y) == b(x, y) for x in range(0, 400, 5) for y in range(0, 96, 5)))
+        r = rodar(pasta / 'p.htdl', '--escala-3d', '3')
+        self.assertIn('--escala-3d 1 ou 2', r.stdout)
 
     def test_cena_3d_mundo_do_sanscript_05(self):
         # SSC 0.5: a bola começa em y = 1.2 e cai até o chão fixo em y = -1; a página abre com a cena assentada.
@@ -1086,6 +1121,18 @@ class JanelaX11(unittest.TestCase):
         vermelhos = [x for x in range(16, 336, 2) for y in range(230, 270, 4) if ((pixel(x, y) >> 16) & 255) > 120 and ((pixel(x, y) >> 8) & 255) < 80]
         self.assertTrue(vermelhos, 'bola sumiu')
         self.assertGreater(min(vermelhos), 200)     # foi para a direita e repousa no chão (perto de y 248)
+
+    def test_cena_3d_teclado(self):
+        # Tab dá foco à scene, setas escolhem o model (chão, depois bola), Enter agarra, setas movem 0.25 e Enter solta.
+        vermelho = lambda c: ((c >> 16) & 255) > 120 and ((c >> 8) & 255) < 80
+        teclas = ['tecla:ff09', 'esperar:50', 'tecla:ff53', 'tecla:ff53', 'esperar:50', 'tecla:ff0d', 'esperar:50',
+                  'tecla:ff53', 'tecla:ff53', 'tecla:ff53', 'tecla:ff53', 'esperar:50', 'tecla:ff0d', 'esperar:300']
+        codigo, _, final, texto = self.janela(self.mesa_3d(), ['esperar:150', *teclas], '--reduzir-movimento')
+        self.assertEqual(codigo, 0, texto)
+        _, _, pixel = ler_png(final)
+        # x = 1 fica 64 px à direita do centro da cena (176): a bola foi de 176 para 240.
+        self.assertTrue(vermelho(pixel(240, 248)), hex(pixel(240, 248)))
+        self.assertFalse(vermelho(pixel(176, 248)), hex(pixel(176, 248)))
 
     def test_preferencia_do_sistema_reduz_movimento(self):
         # GTK com animações desligadas: igual a --reduzir-movimento; --com-movimento anima mesmo assim.
