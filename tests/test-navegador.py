@@ -1120,6 +1120,78 @@ class JanelaX11(unittest.TestCase):
             daemon.wait(timeout=10)
             daemon.stdout.close()
 
+    def test_atspi_texto_acao_e_valor(self):
+        # Interfaces Text, Action e Value pelo barramento, com gdbus no papel do leitor de tela.
+        if not shutil.which('dbus-daemon') or not shutil.which('gdbus'):
+            self.skipTest('sem dbus-daemon/gdbus')
+        daemon = subprocess.Popen(['dbus-daemon', '--session', '--nofork', '--print-address=1'],
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        try:
+            endereco = daemon.stdout.readline().strip()
+            ambiente = dict(os.environ, DISPLAY=self.display, AT_SPI_BUS_ADDRESS=endereco)
+            argumentos = [BIN, 'exemplos/formularios.htdl', '--janela', '--largura', 700, '--altura', 400, '--fechar-apos', 8000]
+            monitor = subprocess.Popen(['dbus-monitor', '--address', endereco, "type='signal',interface='org.a11y.atspi.Event.Object'"],
+                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) if shutil.which('dbus-monitor') else None
+            navegador = subprocess.Popen([str(a) for a in argumentos], cwd=REPO, env=ambiente,
+                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            time.sleep(1.0)
+            def chamar(*args):
+                r = subprocess.run(['gdbus', 'call', '--address', endereco, *args], capture_output=True, text=True, timeout=10,
+                                   env=dict(os.environ, LC_ALL='C.UTF-8'))
+                self.assertEqual(r.returncode, 0, r.stderr)
+                return r.stdout.strip()
+            nomes = chamar('--dest', 'org.freedesktop.DBus', '--object-path', '/org/freedesktop/DBus',
+                           '--method', 'org.freedesktop.DBus.ListNames')
+            alvo = ['--dest', ':1.' + sorted(re.findall(r"':1\.(\d+)'", nomes), key=int)[0]]
+            def objeto(caminho, metodo, *args):
+                return chamar(*alvo, '--object-path', '/org/a11y/atspi/accessible/' + caminho, '--method', metodo,
+                              *(['--', *args] if args else []))
+            def propriedade(caminho, interface, nome):
+                return objeto(caminho, 'org.freedesktop.DBus.Properties.Get', 'org.a11y.atspi.' + interface, nome)
+            def estado(caminho):
+                return int(re.findall(r'(\d+)(?=[,\]])', objeto(caminho, 'org.a11y.atspi.Accessible.GetState').replace('uint32', ''))[0])
+            # Título "Cadastro" (nó 9): Text com o nome, em caracteres.
+            self.assertIn('org.a11y.atspi.Text', objeto('9', 'org.a11y.atspi.Accessible.GetInterfaces'))
+            self.assertNotIn('org.a11y.atspi.Action', objeto('9', 'org.a11y.atspi.Accessible.GetInterfaces'))
+            self.assertEqual(objeto('9', 'org.a11y.atspi.Text.GetText', '0', '-1'), "('Cadastro',)")
+            self.assertEqual(objeto('9', 'org.a11y.atspi.Text.GetText', '2', '5'), "('das',)")
+            self.assertEqual(propriedade('9', 'Text', 'CharacterCount'), '(<8>,)')
+            self.assertEqual(objeto('9', 'org.a11y.atspi.Text.GetStringAtOffset', '3', '1'), "('Cadastro', 0, 8)")
+            self.assertEqual(objeto('9', 'org.a11y.atspi.Text.GetCharacterAtOffset', '0'), '(67,)')
+            # Faixa "Nível" (nó 20): Value de 0 a 100, valor 1 de 0..4 = 25.
+            self.assertIn('org.a11y.atspi.Value', objeto('20', 'org.a11y.atspi.Accessible.GetInterfaces'))
+            self.assertEqual(propriedade('20', 'Value', 'CurrentValue'), '(<25.0>,)')
+            self.assertEqual(propriedade('20', 'Value', 'MaximumValue'), '(<100.0>,)')
+            self.assertEqual(propriedade('20', 'Value', 'MinimumValue'), '(<0.0>,)')
+            # Caixa "Quero receber avisos" (nó 15): DoAction marca; a do grupo desativado (nó 23) recusa.
+            self.assertEqual(objeto('15', 'org.a11y.atspi.Action.GetName', '0'), "('toggle',)")
+            self.assertEqual(propriedade('15', 'Action', 'NActions'), '(<1>,)')
+            self.assertFalse(estado('15') & (1 << 4))
+            self.assertEqual(objeto('15', 'org.a11y.atspi.Action.DoAction', '0'), '(true,)')
+            time.sleep(0.6)
+            self.assertTrue(estado('15') & (1 << 4))
+            self.assertEqual(objeto('23', 'org.a11y.atspi.Action.DoAction', '0'), '(false,)')
+            # Campo "Nome" (nó 12): o texto é o valor digitado e o cursor anda com ele.
+            r = subprocess.run([str(self.entrada), 'clicar:%d,%d' % self.centro(objeto('12', 'org.a11y.atspi.Component.GetExtents', '0')),
+                                'esperar:200', 'digitar:ana', 'esperar:400'], env=ambiente, capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(objeto('12', 'org.a11y.atspi.Text.GetText', '0', '-1'), "('ana',)")
+            self.assertEqual(propriedade('12', 'Text', 'CaretOffset'), '(<3>,)')
+            self.assertEqual(propriedade('14', 'Text', 'CharacterCount'), '(<0>,)')
+            navegador.communicate(timeout=30)
+            if monitor:
+                monitor.terminate()
+                self.assertIn('TextCaretMoved', monitor.communicate(timeout=10)[0])
+        finally:
+            daemon.terminate()
+            daemon.wait(timeout=10)
+            daemon.stdout.close()
+
+    @staticmethod
+    def centro(extents):
+        x, y, w, h = [int(v) for v in re.findall(r'-?\d+', extents)[:4]]
+        return x + w // 2, y + h // 2
+
     def test_script_assisweb_atende_cliques_e_teclado(self):
         pagina = 'exemplos/assisweb/contador.htdl'
         codigo, _, final, texto = self.janela(pagina, [

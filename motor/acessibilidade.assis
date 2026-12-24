@@ -212,8 +212,9 @@ public safe fn nome_do_estado(bit:int):borrow(static) slice<byte>{
 /// Cópia da árvore da janela inteira (moldura e página) que não depende do
 /// quadro: o que a ponte com o sistema (AT-SPI) serve entre um desenho e outro.
 /// Cada nó tem papel, estados, valor, nível, caixa em coordenadas da janela,
-/// pai e o nome copiado.
-public const ESPELHO_CAMPOS:int=12;
+/// pai, o nome copiado e o texto (o nome, ou o valor de um campo, com o cursor
+/// em caracteres; campo de senha vira "•").
+public const ESPELHO_CAMPOS:int=15;
 public final class Espelho{
     private own nos:*int;private own nomes:binary::Buffer;private own pilha:*int;
     private let total:int;private let capacidade:int;private let foco:int;
@@ -234,6 +235,33 @@ public final class Espelho{
     fn pai(borrow self,i:int):int{return self.campo(i,8);}
     fn nome(borrow self,i:int):borrow(self) slice<byte>{return slice_of(self.nomes.as_slice(),self.campo(i,9),self.campo(i,10));}
     fn profundidade(borrow self,i:int):int{return self.campo(i,11);}
+    /// Texto do nó para a interface Text: o nome, ou o valor de um campo.
+    fn texto(borrow self,i:int):borrow(self) slice<byte>{return slice_of(self.nomes.as_slice(),self.campo(i,12),self.campo(i,13));}
+    /// Posição do cursor no texto, em caracteres (-1 sem cursor).
+    fn cursor(borrow self,i:int):int{return self.campo(i,14);}
+    /// O texto do nó não é o nome (campo com valor).
+    fn texto_proprio(borrow self,i:int):bool{return self.campo(i,12)!=self.campo(i,9);}
+    /// Põe no último nó um texto já pronto (vindo de outro Espelho), com o cursor em caracteres.
+    fn texto_pronto(borrow mut self,borrow texto:slice<byte>,cursor:int):void{
+        if(self.total==0){return;}
+        val b:int=(self.total-1)*ESPELHO_CAMPOS;self.nos[b+12]=self.nomes.size();self.nomes.append(texto);
+        self.nos[b+13]=len(texto);self.nos[b+14]=cursor;
+    }
+    /// Troca o texto do último nó acrescentado. `cursor` é em bytes de `texto`;
+    /// `oculto` escreve um "•" por caractere (campo de senha).
+    fn trocar_texto(borrow mut self,borrow texto:slice<byte>,cursor:int,oculto:bool):void{
+        if(self.total==0){return;}
+        val b:int=(self.total-1)*ESPELHO_CAMPOS;self.nos[b+12]=self.nomes.size();
+        let caracteres:int=0;let no_cursor:int= -1;
+        for(let k:int=0;k<len(texto);k++){
+            if(k==cursor){no_cursor=caracteres;}
+            val inicio:bool=(int(texto[k])&0xc0)!=0x80;
+            if(oculto){if(inicio){self.nomes.append(utf8("•"));}}else{self.nomes.push(texto[k]);}
+            if(inicio){caracteres++;}
+        }
+        if(cursor>=len(texto)){no_cursor=caracteres;}
+        self.nos[b+13]=self.nomes.size()-self.nos[b+12];self.nos[b+14]=no_cursor;
+    }
     /// Filhos de `i` (-1 = raízes), em ordem.
     fn filhos(borrow self,i:int):int{let n:int=0;for(let k:int=0;k<self.total;k++){if(self.campo(k,8)==i){n++;}}return n;}
     fn filho(borrow self,i:int,ordem:int):int{
@@ -258,6 +286,7 @@ public final class Espelho{
         self.nos[b+9]=self.nomes.size();
         for(let k:int=0;k<len(nome);k++){val c:int=int(nome[k]);if(c==10 || c==13 || c==9){self.nomes.push(byte(32));}else{self.nomes.push(nome[k]);}}
         self.nos[b+10]=self.nomes.size()-self.nos[b+9];self.nos[b+11]=profundidade;
+        self.nos[b+12]=self.nos[b+9];self.nos[b+13]=self.nos[b+10];self.nos[b+14]= -1;
         self.pilha[profundidade]=self.total;
         if((estados&FOCO)!=0){self.foco=self.total;}
         self.total++;
@@ -267,13 +296,18 @@ public final class Espelho{
         for(let i:int=0;i<self.total;i++){linha(saida,self.profundidade(i),self.papel(i),self.nome(i),self.estados(i),self.valor(i),self.nivel(i));}
     }
     /// Copia a árvore da página, com as caixas deslocadas por (dx,dy) para
-    /// coordenadas da janela e recortadas pela área `area` da página.
-    fn copiar(borrow mut self,borrow a:Arvore,borrow f:pageframe::Frame,dx:int,dy:int,area:pageframe::Rect):void{
+    /// coordenadas da janela e recortadas pela área `area` da página. O texto
+    /// de um campo é o valor dele em `campos`.
+    fn copiar(borrow mut self,borrow a:Arvore,borrow f:pageframe::Frame,borrow campos:pageedit::Fields,dx:int,dy:int,area:pageframe::Rect):void{
         for(let i:int=0;i<a.tamanho();i++){
             val n:No=a.no(i);
             val r:pageframe::Rect=pageframe::intersect(new pageframe::Rect(n.limites.x+dx,n.limites.y+dy,n.limites.width,n.limites.height),area);
             let caixa:pageframe::Rect=r;if(n.papel==DOCUMENTO){caixa=area;}
             self.por(n.papel,n.estados,n.valor,n.nivel,caixa,n.profundidade,a.nome(f,i));
+            if(n.caixa>=0 && (n.papel==CAMPO || n.papel==CAMPO_NUMERO || n.papel==AREA_TEXTO || n.papel==CAMPO_SENHA)){
+                val no:doctree::NodeId=f.box(n.caixa).node;
+                if(campos.has(no)){self.trocar_texto(campos.value(no),campos.selection(no).caret,n.papel==CAMPO_SENHA);}
+            }
         }
     }
 }
