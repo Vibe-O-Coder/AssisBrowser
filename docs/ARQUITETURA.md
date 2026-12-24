@@ -117,9 +117,15 @@ daqui.
 
 A. **Janela nativa** (feito em 0.2.0 para Linux X11 e Windows, sem DLL em C:
    o AssisScript chama Xlib e user32/gdi32 direto pela ABI C). A janela
-   apresenta a tela inteira como bitmap; o Windows usa o procedimento padrão
-   e lê tudo da fila de mensagens, sem callback de C para AssisScript.
-   Falta: macOS, Wayland e cursores. Foco por Tab (feito em 0.3.0): Tab e
+   apresenta a tela inteira como bitmap; o Windows lê tudo da fila de
+   mensagens (o único callback é o WM_GETOBJECT do MSAA). macOS (0.14.1):
+   Cocoa por objc_msgSend, sem Objective-C compilado. NSWindow sem estrutura
+   por valor (setContentSize: com dois doubles), NSPoint/NSRect lidos por
+   NSInvocation, laço com nextEventMatchingMask (como o PeekMessage), pixels
+   num CGImage BGRX posto na camada da contentView; Command vale como Ctrl.
+   Falta no macOS: Retina em resolução cheia (a camada amplia), IME,
+   NSAccessibility, rede e scripts (processos auxiliares). Faltam também
+   Wayland e cursores. Foco por Tab (feito em 0.3.0): Tab e
    Shift+Tab passam por links em bloco, botões e inputs; o foco ganha
    contorno, a página rola até ele e Esc tira o foco antes de fechar.
 B. **Motor no repositório próprio** (feito em 0.2.0): `std/` com 22 módulos;
