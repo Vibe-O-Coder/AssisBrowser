@@ -1293,6 +1293,13 @@ public final class Frame{
         return new doctree::NodeId();
     }
     /// Deepest box under (x,y), interactive or not (for self.hovered/pressed).
+    /// Etapa 5 do 3D: a scene (índice da caixa) sob (x, y) em px da página, ou -1.
+    fn scene_at(borrow self,borrow document:documents::Document,x:int,y:int):int{
+        if(!self.current(document)){return -1;}
+        for(let i:int=self.count-1;i>=0;i--){val p:int=i*STRIDE;
+            if(self.data[p+4]==SCENE && contains(new Rect(self.data[p+6],self.data[p+7],self.data[p+8],self.data[p+9]),x,y)){return i;}}
+        return -1;
+    }
     fn node_at(borrow self,borrow document:documents::Document,x:int,y:int):doctree::NodeId{
         if(!self.current(document)){return new doctree::NodeId();}
         for(let i:int=self.count-1;i>=0;i--){if(contains(self.accessible_bounds(i),x,y)){return self.node(i);}}

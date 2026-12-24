@@ -156,6 +156,14 @@ Um `model src="casa.glb"` desenha o arquivo glTF binário vizinho da página
 atrás da câmera agora são recortados. Exemplos: `exemplos/cena-3d-luzes.htdl` e
 `exemplos/cena-3d-modelo/casa.htdl`; detalhes em [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
 
+### Agarrar peças 3D com o ponteiro (0.12.0)
+
+Apertar sobre uma `scene` escolhe o `model` sob o ponteiro pelo raio da câmera
+(picking). Se ele for um corpo arrastável de um mundo do SansSCript 0.5, ele é
+agarrado: segue o ponteiro num plano de frente para a câmera e, solto, é
+arremessado com a velocidade do arrasto (com movimento reduzido, vai direto e
+fica onde foi solto). Experimente em `exemplos/cena-3d-mundo.htdl --janela`.
+
 ### Mundos físicos nas cenas (0.11.0)
 
 Com o SansSCript 0.5, um `world { space: scene; }` ligado a uma `scene` faz os

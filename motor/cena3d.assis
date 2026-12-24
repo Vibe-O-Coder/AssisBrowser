@@ -360,3 +360,77 @@ safe fn triangulo(borrow mut tela:raster::Tela,borrow mut z:*int,area:raster::Ar
         }
     }
 }
+
+// ---- Etapa 5: picking e arrasto pelo raio do ponteiro ------------------------------------------
+
+/// Câmera de uma scene desenhada na área `alvo`: matriz da câmera no mundo, distância focal (Q16 px) e centro (Q16 px).
+public value struct Vista{let cam:fluxspace::Matrix;let focal:int;let cx:int;let cy:int;}
+/// O model sob o ponteiro: índice do item (-1 nenhum), profundidade na câmera e ponto atingido (Q16, espaço da cena).
+public value struct Escolha{let item:int;let prof:int;let x:int;let y:int;let z:int;}
+
+/// Matrizes de mundo dos itens de `caixa_i` (12 ints por item), como no desenho.
+safe fn matrizes(borrow frame:pageframe::Frame,caixa_i:int,borrow mut mundo:*int):void{
+    for(let i:int=0;i<frame.scene_item_count();i++){val it:pageframe::SceneItem=frame.scene_item_at(i);if(it.scene!=caixa_i){continue;}
+        let sx:int=it.scale_x;let sy:int=it.scale_y;let sz:int=it.scale_z;if(it.role!=71){sx=UM;sy=UM;sz=UM;}
+        let m:fluxspace::Matrix=fluxspace::build(it.x,it.y,it.z,it.rotate_x,it.rotate_y,it.rotate_z,sx,sy,sz);
+        if(it.parent>=0){m=fluxspace::compose(matriz(mundo,it.parent*12),m);}
+        val p:int=i*12;mundo[p]=m.m0;mundo[p+1]=m.m1;mundo[p+2]=m.m2;mundo[p+3]=m.m3;mundo[p+4]=m.m4;mundo[p+5]=m.m5;
+        mundo[p+6]=m.m6;mundo[p+7]=m.m7;mundo[p+8]=m.m8;mundo[p+9]=m.x;mundo[p+10]=m.y;mundo[p+11]=m.z;}
+}
+safe fn vista_de(borrow frame:pageframe::Frame,caixa_i:int,alvo:raster::Area,borrow mundo:*int):Vista{
+    let camera:int= -1;let ativa:bool=false;
+    for(let i:int=0;i<frame.scene_item_count();i++){val it:pageframe::SceneItem=frame.scene_item_at(i);
+        if(it.scene!=caixa_i || it.role!=72 || ativa){continue;}val look:pageframe::SceneLook=frame.scene_item_look(i);
+        if(camera<0 || look.active==1){camera=i;ativa=look.active==1;}}
+    let cam:fluxspace::Matrix=fluxspace::build(0,0,DISTANCIA,0,0,0,UM,UM,UM);let campo:int=CAMPO;
+    if(camera>=0){cam=matriz(mundo,camera*12);campo=frame.scene_item_look(camera).fov;}
+    val focal:int=fluxspace::div_round((raster::maior(1,alvo.altura)*32768)*(fluxspace::cos_deg(campo/2)>>8),fluxspace::sin_deg(campo/2)>>8);
+    return new Vista(cam,raster::maior(1,focal),alvo.x*UM+alvo.largura*32768,alvo.y*UM+alvo.altura*32768);
+}
+/// A câmera usada para desenhar a scene `caixa_i` em `alvo` (a mesma conta do desenho).
+public safe fn vista(borrow frame:pageframe::Frame,caixa_i:int,alvo:raster::Area):Vista{
+    val total:int=frame.scene_item_count();own mundo:*int=try_alloc<int>(raster::maior(1,total)*12);
+    if(mundo==null){return new Vista(fluxspace::build(0,0,DISTANCIA,0,0,0,UM,UM,UM),UM,0,0);}
+    matrizes(frame,caixa_i,mundo);return vista_de(frame,caixa_i,alvo,mundo);
+}
+/// Direção do raio do pixel (x, y em px da página, centro do pixel) no mundo, por unidade de profundidade (Q16).
+pure fn raio(v:Vista,x:int,y:int):V3{
+    val dx:int=fluxspace::div_round((x*UM+32768-v.cx)*256,v.focal>>8);val dy:int= -fluxspace::div_round((y*UM+32768-v.cy)*256,v.focal>>8);
+    val c:fluxspace::Matrix=v.cam;
+    return new V3((c.m0*dx+c.m1*dy-c.m2*UM+8388608)>>24,(c.m3*dx+c.m4*dy-c.m5*UM+8388608)>>24,(c.m6*dx+c.m7*dy-c.m8*UM+8388608)>>24);
+}
+/// Ponto do mundo sob o pixel (x, y) na profundidade `prof` da câmera (Q16): o plano de arrasto, de frente para quem olha.
+public pure fn no_plano(v:Vista,x:int,y:int,prof:int):V3{
+    val d:V3=raio(v,x,y);
+    return new V3(v.cam.x+((d.x*prof)>>16),v.cam.y+((d.y*prof)>>16),v.cam.z+((d.z*prof)>>16));
+}
+/// Entrada e saída (profundidade Q16) do raio na faixa [lo, hi] de um eixo; `o` origem, `d` direção.
+pure fn faixa_t(o:int,d:int,lo:int,hi:int,entra:int,sai:int):V3{
+    if(d>-256 && d<256){if(o<lo || o>hi){return new V3(1,0,0);}return new V3(entra,sai,0);}
+    let t0:int=(lo-o)*256/(d>>8);let t1:int=(hi-o)*256/(d>>8);if(t0>t1){val t:int=t0;t0=t1;t1=t;}
+    let a:int=entra;let b:int=sai;if(t0>a){a=t0;}if(t1<b){b=t1;}return new V3(a,b,0);
+}
+/// O model mais perto sob o ponteiro (x, y em px da página): o raio da câmera contra a caixa envolvente de cada model,
+/// com a mesma transformação do desenho. Formas prontas têm tamanho 1; o plano é fino em y.
+public safe fn escolher(borrow frame:pageframe::Frame,caixa_i:int,alvo:raster::Area,x:int,y:int):Escolha{
+    val total:int=frame.scene_item_count();own mundo:*int=try_alloc<int>(raster::maior(1,total)*12);
+    if(mundo==null || total==0){return new Escolha(-1,0,0,0,0);}
+    matrizes(frame,caixa_i,mundo);val v:Vista=vista_de(frame,caixa_i,alvo,mundo);val d:V3=raio(v,x,y);
+    let melhor:int= -1;let prof:int=0;
+    for(let i:int=0;i<total;i++){val it:pageframe::SceneItem=frame.scene_item_at(i);
+        if(it.scene!=caixa_i || it.role!=71 || it.shape<1){continue;}val m:fluxspace::Matrix=matriz(mundo,i*12);
+        let lx:int=2147483647;let hx:int= -2147483647;let ly:int=lx;let hy:int=hx;let lz:int=lx;let hz:int=hx;
+        for(let k:int=0;k<8;k++){let cy:int=32768;if((k&2)==0){cy= -32768;}if(it.shape==3){cy=0;}
+            let cx:int=32768;if((k&1)==0){cx= -32768;}let cz:int=32768;if((k&4)==0){cz= -32768;}
+            val q:V3=ponto(m,new V3(cx,cy,cz));
+            lx=raster::menor(lx,q.x);hx=raster::maior(hx,q.x);ly=raster::menor(ly,q.y);hy=raster::maior(hy,q.y);lz=raster::menor(lz,q.z);hz=raster::maior(hz,q.z);}
+        if(hy-ly<1311){ly-=655;hy+=655;}   // plano: espessura de 0.02 para o raio acertar
+        let t:V3=faixa_t(v.cam.x,d.x,lx,hx,PERTO,1966080000);if(t.x>t.y){continue;}
+        t=faixa_t(v.cam.y,d.y,ly,hy,t.x,t.y);if(t.x>t.y){continue;}
+        t=faixa_t(v.cam.z,d.z,lz,hz,t.x,t.y);if(t.x>t.y){continue;}
+        if(melhor<0 || t.x<prof){melhor=i;prof=t.x;}
+    }
+    if(melhor<0){return new Escolha(-1,0,0,0,0);}
+    val p:V3=no_plano(v,x,y,prof);return new Escolha(melhor,prof,p.x,p.y,p.z);
+}
+
