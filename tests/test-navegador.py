@@ -319,6 +319,10 @@ class Navegador(unittest.TestCase):
         finally:
             quebrado.unlink()
             (pasta / 'teste-script.htdl').unlink(missing_ok=True)
+        # Estrutura: o main acrescenta um componente do head (append).
+        r = rodar('exemplos/assisweb/tarefas.htdl', '--texto', '--privado', '--auxiliar-scripts', auxiliar)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('Tarefa 1', r.stdout.splitlines())
         # Temporizador: timers.every(100) roda no relógio do --avancar.
         r = rodar('exemplos/assisweb/lampadas.htdl', '--texto', '--privado', '--avancar', 350, '--auxiliar-scripts', auxiliar)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -1188,6 +1192,18 @@ class JanelaX11(unittest.TestCase):
         self.assertIn(0xffd400, cores)                  # .acesa
         self.assertIn(0xd02000, cores)                  # state("forno.quente") = 1
         self.assertNotIn(0x2040a0, cores)
+
+    def test_script_acrescenta_e_remove_componentes(self):
+        # exemplos/assisweb/tarefas: append("x-tarefa") e remove() viram documentos
+        # novos; o foco fica no botão (pelo id) e Enter segue funcionando.
+        pagina = 'exemplos/assisweb/tarefas.htdl'
+        codigo, _, final, texto = self.janela(pagina, [
+            'esperar:300', 'tecla:ff09', 'esperar:100', 'digitar:abc', 'esperar:100', 'tecla:ff09', 'esperar:100',
+            'tecla:ff0d', 'esperar:200', 'tecla:ff0d', 'esperar:200', 'tecla:ff09', 'esperar:100', 'tecla:ff0d', 'esperar:300'],
+            '--auxiliar-scripts', auxiliar_de_scripts(), '--privado', fechar=3000)
+        self.assertEqual(codigo, 0, texto)
+        linhas = [l for l in texto.splitlines() if l.startswith('console: ')]
+        self.assertEqual(linhas, ['console: log: 0', 'console: log: 1', 'console: log: 2', 'console: log: lista limpa'], texto)
 
     def test_arrastar_seleciona_e_ctrl_c_copia(self):
         comandos = ['esperar:150', 'segurar:42,188', 'mover:100,188', 'mover:156,188', 'esperar:100', 'soltar',

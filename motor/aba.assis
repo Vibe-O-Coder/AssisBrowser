@@ -102,6 +102,10 @@ public final class Aba{
     private let script_pendente:bool;private own dados:perfil::Armazenamento;private own origem_dados:binary::Buffer;
     // Fonte do script a compilar: caminho local ou endereço da mesma origem.
     private own fonte_script:binary::Buffer;private let fonte_tipo:int;
+    // Mudanças de estrutura do script (append/remove): cada uma vira um
+    // documento novo na loja, com instância crescente; as bibliotecas .htdc
+    // da página ficam para expandir componentes acrescentados.
+    private let instancia_seguinte:int;private own bibliotecas:htdl::Libraries;private let usa_bibliotecas:bool;
     // Relógio do script (ms desde que carregou): temporizadores.
     private let tempo_script:int;
     // HTDL 0.7: malhas dos model com src .glb desta página.
@@ -180,13 +184,17 @@ public final class Aba{
         if(links==null || !links.is_ready()){self.codigo=SEM_MEMORIA;return self.codigo;}
         val total:int=htdl::library_links(loja,1,fonte,links);
         let diagnostico:htdl::Diagnostic=new htdl::Diagnostic();
+        self.usa_bibliotecas=false;
         if(total<=0){diagnostico=htdl::load_catalog(loja,2,fonte);}
         else{
             own libs:htdl::Libraries=try_new htdl::Libraries(bibliotecas::CAPACIDADE);
             if(libs==null || !libs.is_ready()){self.codigo=SEM_MEMORIA;return self.codigo;}
             bibliotecas::buscar(arquivo,links,libs);
             diagnostico=htdl::load_catalog_with(loja,2,fonte,libs);
+            // O script pode acrescentar componentes depois: as bibliotecas ficam.
+            self.bibliotecas=move(libs);self.usa_bibliotecas=true;
         }
+        self.instancia_seguinte=3;
         if(diagnostico.code!=0){self.codigo=HTDL_INVALIDO;self.detalhe=diagnostico.code;return self.codigo;}
         self.sobre=new doctree::NodeId();self.apertado=new doctree::NodeId();self.foco=new doctree::NodeId();self.decorrido=0;
         self.ancora= -1;self.ponta= -1;self.selecionando=false;
@@ -295,6 +303,7 @@ public final class Aba{
         }else{self.origem_dados.clear();}
         self.tempo_script=0;
         self.script.carregar(self.loja.active_document(),codigo,1,self.dados);
+        if(!self.estrutura_do_script()){return;}
         if(!self.script.aplicar(self.pagina)){self.script.sem_execucao(scripts::PARADO,-4);self.pagina.script_clear();}
         if(!self.estilo_do_script()){return;}
         self.refazer(new doctree::NodeId(),new doctree::NodeId(),0);
@@ -314,9 +323,94 @@ public final class Aba{
     /// Depois de um evento do script: mudanças para o flowpage, FluxStyle de
     /// novo (classes e estado por nó mudam os seletores e as entradas) e layout.
     private fn depois_do_script(borrow mut self):void{
+        if(!self.estrutura_do_script()){return;}
         if(!self.script.aplicar(self.pagina)){self.pagina.script_clear();}
         if(!self.estilo_do_script()){return;}
         self.refazer(new doctree::NodeId(),new doctree::NodeId(),0);
+    }
+    /// Aplica as mudanças de estrutura que o script pediu (componente
+    /// acrescentado, nó removido). Cada uma valida como HTDL num documento novo;
+    /// uma que não valida volta ao script como falha. O que foi digitado nos
+    /// campos passa para o documento novo (pelo id, senão pela posição).
+    /// false se a página teve de parar (documento e script não conferem).
+    private fn estrutura_do_script(borrow mut self):bool{
+        if(self.script.mudancas()==0){return true;}
+        // Foco: pelo id, senão pela posição do elemento.
+        own foco_id:binary::Buffer=new binary::Buffer();let foco_posicao:int= -1;
+        if(!doctree::absent(self.foco)){
+            borrow arvore:doctree::Tree=self.loja.active_document().nodes();
+            val id:doctree::NodeId=htdl::attribute(arvore,self.foco,5);
+            if(!doctree::absent(id)){for(let b:int=0;b<htdl::value_size(arvore,id);b++){foco_id.push(htdl::value_byte(arvore,id,b));}}
+            let k:int=0;let n:doctree::NodeId=htdl::query(arvore,0,utf8(""),new doctree::NodeId());
+            while(!doctree::absent(n) && !pageframe::same(n,self.foco)){n=htdl::query(arvore,0,utf8(""),n);k++;}
+            if(!doctree::absent(n)){foco_posicao=k;}
+        }
+        // Campos digitados: posição do elemento, id e valor, antes de trocar o documento.
+        own posicoes:binary::Buffer=new binary::Buffer();own valores:binary::Buffer=new binary::Buffer();
+        let campos_vistos:int=0;let posicao:int=0;let at:doctree::NodeId=new doctree::NodeId();
+        own guardados:*int=try_alloc<int>(256*4);if(guardados==null){return false;}
+        while(campos_vistos<256){
+            at=htdl::query(self.loja.active_document().nodes(),0,utf8(""),at);if(doctree::absent(at)){break;}
+            if(self.campos.has(at)){
+                borrow arvore:doctree::Tree=self.loja.active_document().nodes();
+                val id:doctree::NodeId=htdl::attribute(arvore,at,5);
+                guardados[campos_vistos*4]=posicao;guardados[campos_vistos*4+1]=posicoes.size();
+                if(!doctree::absent(id)){for(let b:int=0;b<htdl::value_size(arvore,id);b++){posicoes.push(htdl::value_byte(arvore,id,b));}}
+                guardados[campos_vistos*4+2]=posicoes.size();guardados[campos_vistos*4+3]=valores.size();
+                valores.append(self.campos.value(at));valores.push(byte(0));
+                campos_vistos++;
+            }
+            posicao++;
+        }
+        let mudou:bool=false;
+        for(let volta:int=0;volta<64 && self.script.mudancas()>0;volta++){
+            own patch:htdl::Patch=self.script.mudanca(self.loja.active_document());
+            if(patch==null || !patch.is_open()){self.script.recusar_mudanca();continue;}
+            let d:htdl::Diagnostic=new htdl::Diagnostic();
+            if(self.usa_bibliotecas && self.bibliotecas!=null){d=htdl::load_catalog_with(self.loja,self.instancia_seguinte,patch.source(),self.bibliotecas);}
+            else{d=htdl::load_catalog(self.loja,self.instancia_seguinte,patch.source());}
+            self.instancia_seguinte++;
+            if(d.code!=0){self.script.recusar_mudanca();continue;}
+            mudou=true;
+            if(!self.script.mudanca_aplicada(self.loja.active_document())){
+                self.script.sem_execucao(scripts::PARADO,-5);self.pagina.script_clear();break;
+            }
+        }
+        if(!mudou){return true;}
+        // Documento novo: campos, foco e ponteiro recomeçam (os nós são outros).
+        own campos:pageedit::Fields=try_new pageedit::Fields(self.loja.active_document().nodes());
+        if(campos==null){self.codigo=SEM_MEMORIA;self.aberta=false;return false;}
+        {
+        borrow arvore:doctree::Tree=self.loja.active_document().nodes();
+        for(let c:int=0;c<campos_vistos;c++){
+            let alvo:doctree::NodeId=new doctree::NodeId();
+            val i0:int=guardados[c*4+1];val i1:int=guardados[c*4+2];
+            if(i1>i0){alvo=htdl::find_id(arvore,posicoes.range(i0,i1-i0));}
+            else{
+                let k:int=0;let n:doctree::NodeId=htdl::query(arvore,0,utf8(""),new doctree::NodeId());
+                while(!doctree::absent(n) && k<guardados[c*4]){n=htdl::query(arvore,0,utf8(""),n);k++;}
+                if(!doctree::absent(n) && doctree::absent(htdl::attribute(arvore,n,5))){alvo=n;}
+            }
+            if(doctree::absent(alvo) || !campos.has(alvo)){continue;}
+            let fim:int=guardados[c*4+3];while(valores.get(fim)!=0){fim++;}
+            val ignorado:int=campos.set_value(alvo,valores.range(guardados[c*4+3],fim-guardados[c*4+3]));
+        }
+        }
+        self.campos=move(campos);
+        let novo_foco:doctree::NodeId=new doctree::NodeId();
+        {
+        borrow arvore:doctree::Tree=self.loja.active_document().nodes();
+        if(foco_id.size()>0){novo_foco=htdl::find_id(arvore,foco_id.as_slice());}
+        else if(foco_posicao>=0){
+            let k:int=0;let n:doctree::NodeId=htdl::query(arvore,0,utf8(""),new doctree::NodeId());
+            while(!doctree::absent(n) && k<foco_posicao){n=htdl::query(arvore,0,utf8(""),n);k++;}
+            novo_foco=n;
+        }
+        }
+        self.foco=novo_foco;self.sobre=new doctree::NodeId();self.apertado=new doctree::NodeId();
+        self.ancora= -1;self.ponta= -1;self.selecionando=false;
+        self.ligar_modelos();
+        return true;
     }
     /// FluxStyle com o que o script mudou. Se a folha não fecha com as classes
     /// ou o estado dele (ex.: 302, duas regras na mesma propriedade), o script
