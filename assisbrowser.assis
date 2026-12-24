@@ -48,7 +48,7 @@ value struct Opcoes{
 }
 
 safe fn ajuda():void{
-    print("AssisBrowser 0.12.2");
+    print("AssisBrowser 0.12.3");
     print("");
     print("Uso: assisbrowser <arquivo.htdl | https://... | busca> [opções]");
     print("Sem nada: abre a janela em paginas-de-teste/inicio.htdl, se a pasta estiver ao lado do navegador.");
