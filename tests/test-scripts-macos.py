@@ -21,6 +21,13 @@ def main():
     exe = Path(sys.argv[1]).resolve()
     for nome in ['assisbrowser-scripts', 'libassis_worker_v1.so', 'assis']:
         assert (exe.parent / nome).is_file(), nome + ' precisa estar ao lado do navegador'
+    # Diagnóstico: o auxiliar sozinho, com o ambiente que o navegador dá a ele.
+    try:
+        d = subprocess.run([str(exe.parent / 'assisbrowser-scripts')], input='chave-de-teste\n', capture_output=True,
+                           text=True, timeout=5, env={'DYLD_LIBRARY_PATH': str(exe.parent) + '/'})
+        print('auxiliar sozinho:', d.returncode, repr(d.stdout[:200]), repr(d.stderr[:600]))
+    except subprocess.TimeoutExpired as e:
+        print('auxiliar sozinho: vivo após 5 s, saída', repr(e.stdout))
     r = rodar(exe, 'exemplos/assisweb/contador.htdl', '--texto')
     print(r.stdout, r.stderr)
     linhas = r.stdout.splitlines()
