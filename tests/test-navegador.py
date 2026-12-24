@@ -1324,6 +1324,44 @@ class JanelaX11(unittest.TestCase):
         linhas = [l for l in texto.splitlines() if l.startswith('console: ')]
         self.assertEqual(linhas, ['console: log: 0', 'console: log: 1', 'console: log: 2', 'console: log: lista limpa'], texto)
 
+    def test_script_recebe_clique_no_model(self):
+        # exemplos/assisweb/cena: clicar num model (pelo raio da câmera) roda o onClick dele; Enter no model escolhido
+        # pelo teclado também. O script troca a classe e o FluxStyle pinta a peça de vermelho.
+        vermelho = lambda c: ((c >> 16) & 255) > 150 and ((c >> 8) & 255) < 90
+        pagina = 'exemplos/assisweb/cena.htdl'
+        # Dois cliques: o script continua vivo depois do primeiro (a classe nova não pode
+        # dar conflito no FluxStyle) e as duas peças ficam vermelhas; um terceiro solta a caixa.
+        codigo, _, final, texto = self.janela(pagina, ['esperar:400', 'clicar:112,216', 'esperar:200', 'clicar:240,216',
+                                                       'esperar:200', 'clicar:112,216', 'esperar:300'],
+                                              '--auxiliar-scripts', auxiliar_de_scripts(), '--privado', fechar=2500)
+        self.assertEqual(codigo, 0, texto)
+        linhas = [l for l in texto.splitlines() if l.startswith('console: ')]
+        self.assertEqual(linhas, ['console: log: cena pronta', 'console: log: escolhida', 'console: log: escolhida',
+                                  'console: log: solta'], texto)
+        self.assertNotIn('parou', texto)
+        _, _, pixel = ler_png(final)
+        self.assertFalse(vermelho(pixel(112, 216)), hex(pixel(112, 216)))
+        self.assertTrue(vermelho(pixel(240, 216)), hex(pixel(240, 216)))
+        # Teclado: Tab na scene, setas até a bola (segundo model) e Enter.
+        codigo, _, final, texto = self.janela(pagina, ['esperar:400', 'tecla:ff09', 'esperar:50', 'tecla:ff53', 'tecla:ff53',
+                                                       'esperar:50', 'tecla:ff0d', 'esperar:300'],
+                                              '--auxiliar-scripts', auxiliar_de_scripts(), '--privado', fechar=2500)
+        linhas = [l for l in texto.splitlines() if l.startswith('console: ')]
+        self.assertEqual(linhas, ['console: log: cena pronta', 'console: log: escolhida'], texto)
+        _, _, pixel = ler_png(final)
+        self.assertTrue(vermelho(pixel(240, 216)), hex(pixel(240, 216)))
+
+    def test_script_recebe_repouso_da_cena(self):
+        # exemplos/assisweb/mesa: a página abre com o mundo assentado (sem evento); arrastar a bola e soltar
+        # faz o mundo se mexer, e quando ele para o onRest da scene roda uma vez.
+        passos = [c for x in range(186, 277, 15) for c in ('mover:%d,200' % x, 'esperar:30')]
+        codigo, _, _, texto = self.janela('exemplos/assisweb/mesa.htdl', ['esperar:400', 'segurar:176,248', *passos, 'soltar'],
+                                          '--auxiliar-scripts', auxiliar_de_scripts(), '--privado', fechar=4000)
+        self.assertEqual(codigo, 0, texto)
+        linhas = [l for l in texto.splitlines() if l.startswith('console: ')]
+        self.assertEqual(linhas, ['console: log: mesa pronta', 'console: log: parou'], texto)
+        self.assertNotIn('parou (código', texto)
+
     def test_arrastar_seleciona_e_ctrl_c_copia(self):
         comandos = ['esperar:150', 'segurar:42,188', 'mover:100,188', 'mover:156,188', 'esperar:100', 'soltar',
                     'ctrl:63', 'esperar:150', 'colar']

@@ -156,6 +156,26 @@ Um `model src="casa.glb"` desenha o arquivo glTF binário vizinho da página
 atrás da câmera agora são recortados. Exemplos: `exemplos/cena-3d-luzes.htdl` e
 `exemplos/cena-3d-modelo/casa.htdl`; detalhes em [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
 
+### FluxStyle 1.0 e SansSCript 1.0 (1.0.0)
+
+O navegador lê `fluxstyle 1.0;` e `ssc 1.0;`, as versões estáveis das duas linguagens: cenas 3D desenhadas em tempo
+real, com luz, material, câmera, `.glb`, física, picking, teclado e leitor de tela, culling, resolução dinâmica e
+scripts AssisWeb sobre a cena. Nada muda para os arquivos 0.x. Especificações: [FS 1.0](https://github.com/Vibe-O-Coder/FluxStyle-FS-/blob/main/docs/FS-1.0.md)
+e [SSC 1.0](https://github.com/Vibe-O-Coder/SansSCript-SSC-/blob/main/docs/SSC-1.0.md).
+
+### Peças 3D clicáveis e mundo em repouso pelo script (1.0.0)
+
+Um script AssisWeb pode pôr `onClick` num `model`
+(`document.requireById("caixa").onClick(trocar)`). Clicar na peça (escolhida pelo
+raio da câmera) ou dar Enter/Espaço nela pelo teclado roda o handler, com
+`event.target()` no model. Como o FluxStyle não tem prioridade entre seletores,
+a cor trocada pela classe vem de regras que não se sobrepõem
+(`.peca:not(.escolhida)` e `.escolhida`). Exemplo: `exemplos/assisweb/cena.htdl`.
+
+`scene.onRest(fn)` roda o handler cada vez que o mundo do SansSCript da scene
+para depois de se mexer (a página abre com ele já assentado, sem evento).
+Exemplo: `exemplos/assisweb/mesa.htdl` (arraste a bola e solte).
+
 ### Cenas 3D mais leves (0.14.0)
 
 O compositor 3D pula os `model` que estão todos fora da vista (culling pela

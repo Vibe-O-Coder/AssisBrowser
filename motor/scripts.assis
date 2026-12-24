@@ -37,7 +37,7 @@ public final class Script{
     fn ativo(borrow self):bool{return self.estado_atual==RODANDO;}
     fn parar(borrow mut self):void{
         if(self.pagina!=null){self.pagina.close();}
-        self.estado_atual=SEM_SCRIPT;self.detalhe_atual=0;self.total=0;self.lidos=0;
+        self.estado_atual=SEM_SCRIPT;self.detalhe_atual=0;self.total=0;
     }
     /// Marca que a página tem script que não vai rodar (`estado` = SEM_COMPILADOR...).
     fn sem_execucao(borrow mut self,estado:int,detalhe:int):void{self.parar();self.estado_atual=estado;self.detalhe_atual=detalhe;}
@@ -96,6 +96,12 @@ public final class Script{
     fn clicar(borrow mut self,no:doctree::NodeId):bool{
         if(!self.ativo()){return false;}val i:int=self.indice(no);if(i<0){return false;}
         val r:int=self.pagina.click(i);if(r!=0){return false;}
+        self.rodar();return true;
+    }
+    /// O mundo da scene `no` parou: roda o onRest dela, se houver.
+    fn repousar(borrow mut self,no:doctree::NodeId):bool{
+        if(!self.ativo()){return false;}val i:int=self.indice(no);if(i<0){return false;}
+        if(self.pagina.rest(i)!=0){return false;}
         self.rodar();return true;
     }
     /// Roda os eventos na fila, com limite de passos.

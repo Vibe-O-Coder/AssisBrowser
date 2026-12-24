@@ -1,0 +1,10 @@
+ssc 1.0;
+// O mundo da scene: a bola cai no chão fixo e pode ser arrastada.
+world Mesa {
+    space: scene;
+    gravity: 0, -9.8, 0;
+    bounds: 3, 3, 3;
+    body .bola { restitution: 0.2; draggable: true; }
+    body .chao { fixed: true; }
+}
+bind #mesa to Mesa;

@@ -31,6 +31,8 @@ public final class Page{
     // SSC 0.5: physical worlds inside 3D scenes (one Space per scene region), built with the page worlds.
     private own spaces:owned::OwnedArray<sanscript::Space>;private own space_meta:*int;private let space_count:int;
     private let held_space:int;
+    // Scene node of each space, and whether it moved since it last came to rest (FS/SSC 1.0: onRest).
+    private own space_scene:*doctree::NodeId;private own space_awake:*int;
     fn init(borrow mut self,borrow source:slice<byte>,max_bytes:int):void{
         self.code=403;val need:int=reservation(len(source));if(need<0 || max_bytes<need){return;}
         self.program=try_new sanscript::Program(source,20000+len(source));
@@ -38,6 +40,7 @@ public final class Page{
         self.nodes=try_alloc<doctree::NodeId>(512);if(self.nodes==null){return;}
         self.world_meta=try_alloc<int>(16*4);if(self.world_meta==null){return;}self.held= -1;
         self.space_meta=try_alloc<int>(16);if(self.space_meta==null){return;}self.held_space= -1;
+        self.space_scene=try_alloc<doctree::NodeId>(16);self.space_awake=try_alloc<int>(16);if(self.space_scene==null || self.space_awake==null){return;}
         self.active=true;self.code=0;
     }
     fn is_open(borrow self):bool{return self.active;}
@@ -137,6 +140,7 @@ public final class Page{
         own nodes:*doctree::NodeId=move(self.nodes);own program:sanscript::Program=move(self.program);
         own worlds:owned::OwnedArray<sanscript::World>=move(self.worlds);own meta:*int=move(self.world_meta);
         own spaces:owned::OwnedArray<sanscript::Space>=move(self.spaces);own space_meta:*int=move(self.space_meta);
+        own space_scene:*doctree::NodeId=move(self.space_scene);own space_awake:*int=move(self.space_awake);
         self.space_count=0;self.held_space= -1;self.world_count=0;self.built=false;self.held= -1;
     }
     // ---- SSC 0.3 worlds -------------------------------------------------------
@@ -160,12 +164,13 @@ public final class Page{
     /// 3 when world `index` lives in a 3D scene (SSC 0.5), 2 for a page world, 0 otherwise.
     fn world_space(borrow self,index:int):int{if(!self.active){return 0;}return self.program.world_space(index);}
     /// Opens the scene world `index`: the slot of its Space, or a negative code.
-    fn space_open(borrow mut self,index:int):int{
+    fn space_open(borrow mut self,index:int,scene:doctree::NodeId):int{
         if(!self.active || self.spaces==null){return -403;}if(self.space_count==16){return -403;}
         own space:sanscript::Space=self.program.space(index);
         if(space==null){return -403;}if(!space.is_open()){return -space.status();}
         if(!self.spaces.try_push(move(space))){return -403;}
-        self.space_meta[self.space_count]=index;self.space_count++;return self.space_count-1;
+        self.space_meta[self.space_count]=index;self.space_scene[self.space_count]=scene;self.space_awake[self.space_count]=0;
+        self.space_count++;return self.space_count-1;
     }
     /// Adds a scene model (Q16 scene units, relative to its scene) when a `body` of the world matches it:
     /// 0 body, 1 not a body, 301 body that also has a spring on x/y/z, otherwise the Space.add code.
@@ -196,6 +201,17 @@ public final class Page{
         return new fluxstyle::Number(302,0);
     }
     fn space_total(borrow self):int{if(!self.active){return 0;}return self.space_count;}
+    /// The scene of a space that came to rest since the last call (it moved and is
+    /// asleep again, not held), or an absent node. Call until absent.
+    fn take_rest(borrow mut self):doctree::NodeId{
+        if(!self.active || self.spaces==null){return new doctree::NodeId();}
+        for(let i:int=0;i<self.space_count;i++){
+            val parado:bool=self.spaces.get(i).asleep() && self.held_space!=i;
+            if(!parado){self.space_awake[i]=1;continue;}
+            if(self.space_awake[i]==1){self.space_awake[i]=0;return self.space_scene[i];}
+        }
+        return new doctree::NodeId();
+    }
     /// Opens world `index` for a region whose content box starts at (x,y) px and
     /// measures w x h px. Returns its slot, or a negative code.
     fn world_open(borrow mut self,index:int,x:int,y:int,w:int,h:int):int{

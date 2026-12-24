@@ -930,7 +930,7 @@ public final class Frame{
     /// SSC 0.5: opens the world of scene box `box` and offers its direct models as bodies. The collider comes from the
     /// HTDL shape (sphere, plane, else an axis-aligned box) with half sizes 0.5 * scaleX/Y/Z * scale (shapes have size 1).
     private fn scene_bodies(borrow self,borrow document:documents::Document,borrow mut motion:motionpage::Page,box:int,index:int):int{
-        val opened:int=motion.space_open(index);if(opened<0){return 0;}
+        val opened:int=motion.space_open(index,self.node(box));if(opened<0){return 0;}
         for(let j:int=0;j<self.item_total;j++){val q:int=j*ITEM;
             if(self.items[q]!=box || self.items[q+1]!= -1 || self.items[q+2]!=71){continue;}
             let shape:int=1;if(self.items[q+3]==2){shape=2;}else if(self.items[q+3]==3){shape=3;}

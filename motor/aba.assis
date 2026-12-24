@@ -472,7 +472,20 @@ public final class Aba{
         if(conflito!=0){self.codigo=MOVIMENTO_INVALIDO;self.detalhe=conflito;return self.codigo;}
         quadro.set_scene_focus(self.modelo_foco);quadro.set_scene_scale(self.escala_3d);self.atual=move(quadro);self.codigo=OK;self.aberta=true;
         if(!doctree::absent(self.foco) && self.atual.box_index(self.foco)<0){self.foco=new doctree::NodeId();}
-        return OK;
+        self.avisar_repouso();
+        return self.codigo;
+    }
+    /// Mundos de scene que pararam neste quadro: o onRest do script roda para cada
+    /// um (o quadro é refeito uma vez depois). take_rest devolve cada scene uma
+    /// vez por parada, então o refazer de depois_do_script não repete o evento.
+    private fn avisar_repouso(borrow mut self):void{
+        if(self.movimento==null || !self.movimento.is_open()){return;}
+        let rodou:bool=false;
+        for(let k:int=0;k<16;k++){
+            val cena:doctree::NodeId=self.movimento.take_rest();if(doctree::absent(cena)){break;}
+            if(self.script.ativo() && self.script.repousar(cena)){rodou=true;}
+        }
+        if(rodou){self.depois_do_script();}
     }
     /// Reavalia o FluxStyle com o ponteiro, o foco e o "reduzir movimento" atuais.
     private fn estilizar(borrow mut self):int{
@@ -631,6 +644,8 @@ public final class Aba{
     /// muda o foco. Links ficam com quem chamou (IGNORADO).
     fn clicar(borrow mut self,x:int,y:int):int{
         if(!self.aberta){return IGNORADO;}
+        // Etapa 5 do 3D: um clique num model (pelo raio da câmera) vai para o onClick dele no script da página.
+        if(self.clique_na_cena(x,y)){return MUDOU;}
         val alvo:doctree::NodeId=self.alvo_em(x,y);val t:int=self.tipo(alvo);
         if(t==NENHUM){
             if(doctree::absent(self.foco)){return IGNORADO;}
@@ -738,7 +753,26 @@ public final class Aba{
             if(it.scene==cena && self.movimento.grab_space(it.node,it.x,it.y,it.z)){
                 self.mao_teclado=true;self.cena_mao=cena;self.mao_x=it.x;self.mao_y=it.y;self.mao_z=it.z;return MUDOU;}
         }
+        // Enter ou Espaço num model que não é corpo: o mesmo que um clique nele (onClick do script).
+        if(solta && !(tecla && a==janela::ESC) && self.modelo_foco>=0){
+            val it:pageframe::SceneItem=self.atual.scene_item_at(self.modelo_foco);
+            if(it.scene==cena && self.clique_no_modelo(it.node)){return MUDOU;}
+        }
         return IGNORADO;
+    }
+    /// O model sob (x, y) numa scene, se o script da página tem onClick nele: roda o handler.
+    private fn clique_na_cena(borrow mut self,x:int,y:int):bool{
+        if(!self.script.ativo()){return false;}
+        val caixa:int=self.atual.scene_at(self.loja.active_document(),x,y);if(caixa<0){return false;}
+        val b:pageframe::Box=self.atual.box(caixa);
+        val e:cena3d::Escolha=cena3d::escolher(self.atual,caixa,new raster::Area(b.bounds.x,b.bounds.y,b.bounds.width,b.bounds.height),x,y);
+        if(e.item<0){return false;}
+        return self.clique_no_modelo(self.atual.scene_item_at(e.item).node);
+    }
+    private fn clique_no_modelo(borrow mut self,no:doctree::NodeId):bool{
+        if(!self.script.ativo() || !self.script.clicar(no)){return false;}
+        self.depois_do_script();
+        return true;
     }
     /// Rolagem que deixa o foco à vista, ou -1 se ele já está na tela.
     fn rolagem_do_foco(borrow self):int{

@@ -604,3 +604,20 @@ Primeiro passo da etapa 5 (FS/SSC 1.0).
   quadro novo. `--escala-3d` fixa a escala (e desliga o ajuste); `--png` e
   `--texto` usam 1.
 
+## Model clicável e onRest pelo AssisWeb (1.0.0)
+
+- **Ponteiro:** `Aba.clicar` tenta antes `clique_na_cena`: `pageframe.scene_at`
+  acha a scene, `cena3d::escolher` o model sob o raio, e `clique_no_modelo` roda
+  `Script.clicar(no)` seguido de `depois_do_script` (o mesmo caminho do clique
+  num elemento). O atributo `on:click` continua recusado no model (203); o
+  handler vem só da API `node.onClick`.
+- **Teclado:** em `Aba.tecla_na_cena`, Enter/Espaço num model escolhido que não
+  é corpo de um mundo vira o mesmo clique.
+- **Console:** `Script.parar` não zera mais o cursor do console; antes, um
+  script parado pelo FluxStyle (por exemplo F302) mostrava de novo as linhas já
+  lidas.
+- **onRest:** `motionpage.space_open` recebe a scene do mundo; `take_rest()`
+  devolve uma vez cada scene cujo `Space` voltou a dormir depois de acordar
+  (fora da mão). No fim de cada `Aba.refazer`, `avisar_repouso` chama
+  `Script.repousar(cena)` (`webpage.Page.rest`, EventKind Rest, imports 89/90 no
+  AssisScript; `pagevm.web_import_count` 59) e refaz o quadro uma vez.
