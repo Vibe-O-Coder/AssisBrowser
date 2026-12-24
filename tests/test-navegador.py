@@ -1351,6 +1351,17 @@ class JanelaX11(unittest.TestCase):
         _, _, pixel = ler_png(final)
         self.assertTrue(vermelho(pixel(240, 216)), hex(pixel(240, 216)))
 
+    def test_script_recebe_repouso_da_cena(self):
+        # exemplos/assisweb/mesa: a página abre com o mundo assentado (sem evento); arrastar a bola e soltar
+        # faz o mundo se mexer, e quando ele para o onRest da scene roda uma vez.
+        passos = [c for x in range(186, 277, 15) for c in ('mover:%d,200' % x, 'esperar:30')]
+        codigo, _, _, texto = self.janela('exemplos/assisweb/mesa.htdl', ['esperar:400', 'segurar:176,248', *passos, 'soltar'],
+                                          '--auxiliar-scripts', auxiliar_de_scripts(), '--privado', fechar=4000)
+        self.assertEqual(codigo, 0, texto)
+        linhas = [l for l in texto.splitlines() if l.startswith('console: ')]
+        self.assertEqual(linhas, ['console: log: mesa pronta', 'console: log: parou'], texto)
+        self.assertNotIn('parou (código', texto)
+
     def test_arrastar_seleciona_e_ctrl_c_copia(self):
         comandos = ['esperar:150', 'segurar:42,188', 'mover:100,188', 'mover:156,188', 'esperar:100', 'soltar',
                     'ctrl:63', 'esperar:150', 'colar']

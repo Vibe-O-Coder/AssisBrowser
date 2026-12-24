@@ -98,6 +98,12 @@ public final class Script{
         val r:int=self.pagina.click(i);if(r!=0){return false;}
         self.rodar();return true;
     }
+    /// O mundo da scene `no` parou: roda o onRest dela, se houver.
+    fn repousar(borrow mut self,no:doctree::NodeId):bool{
+        if(!self.ativo()){return false;}val i:int=self.indice(no);if(i<0){return false;}
+        if(self.pagina.rest(i)!=0){return false;}
+        self.rodar();return true;
+    }
     /// Roda os eventos na fila, com limite de passos.
     fn rodar(borrow mut self):void{
         if(!self.ativo()){return;}
