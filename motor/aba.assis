@@ -22,6 +22,8 @@ import "motor/politica.assis";
 // Abre arquivos locais; páginas da rede chegam prontas por motor/rede
 // (abrir_fonte), depois da política de rede.
 
+/// Passo do teclado ao mover um corpo de cena: 0.25 unidade (Q16).
+const PASSO_3D:int=16384;
 public const OK:int=0;
 public const REDE_DESLIGADA:int=10;
 public const ARQUIVO_AUSENTE:int=11;
@@ -112,12 +114,14 @@ public final class Aba{
     private own malhas:glb::Modelos;
     // Etapa 5 do 3D: corpo de cena na mão (caixa da scene e profundidade do plano de arrasto).
     private let cena_mao:int;private let prof_mao:int;
+    // Teclado na cena: model escolhido (índice de item, -1 nenhum) e, com ele na mão, o ponto do arrasto (Q16).
+    private let modelo_foco:int;private let mao_teclado:bool;private let mao_x:int;private let mao_y:int;private let mao_z:int;
 
     fn init(borrow mut self):void{
         self.url=new binary::Buffer();self.estilo_usado=new binary::Buffer();self.ancora= -1;self.ponta= -1;self.convertida= -1;
         self.script=new scripts::Script();self.compilado=new binary::Buffer();
         self.dados=new perfil::Armazenamento();self.origem_dados=new binary::Buffer();self.fonte_script=new binary::Buffer();
-        self.malhas=new glb::Modelos();self.cena_mao= -1;
+        self.malhas=new glb::Modelos();self.cena_mao= -1;self.modelo_foco= -1;
     }
     /// Usa o bytecode ASV3 do arquivo `caminho` no lugar de compilar o script
     /// da página (desenvolvimento, até o navegador compilar sozinho).
@@ -464,7 +468,7 @@ public final class Aba{
         if(quadro==null){self.codigo=SEM_MEMORIA;return self.codigo;}
         if(!quadro.is_open()){self.codigo=LAYOUT_FALHOU;self.detalhe=quadro.status();return self.codigo;}
         if(conflito!=0){self.codigo=MOVIMENTO_INVALIDO;self.detalhe=conflito;return self.codigo;}
-        self.atual=move(quadro);self.codigo=OK;self.aberta=true;
+        quadro.set_scene_focus(self.modelo_foco);self.atual=move(quadro);self.codigo=OK;self.aberta=true;
         if(!doctree::absent(self.foco) && self.atual.box_index(self.foco)<0){self.foco=new doctree::NodeId();}
         return OK;
     }
@@ -630,10 +634,13 @@ public final class Aba{
         val ctrl:bool=(b&janela::CTRL)!=0;val shift:bool=(b&janela::SHIFT)!=0;
         val tecla:bool=tipo_evento==janela::TECLA;val texto:bool=tipo_evento==janela::TEXTO;
         if(tecla && a==janela::TAB && !ctrl){
+            self.soltar_da_cena();
             self.foco=self.atual.next_focus(self.loja.active_document(),self.foco,shift);return MUDOU;
         }
         if(doctree::absent(self.foco)){return IGNORADO;}
-        if(tecla && a==janela::ESC){self.foco=new doctree::NodeId();return MUDOU;}
+        val cena:int=self.cena_do_foco();
+        if(cena>=0 && !ctrl){val r:int=self.tecla_na_cena(cena,tecla,texto,a);if(r!=IGNORADO){return r;}}
+        if(tecla && a==janela::ESC){self.soltar_da_cena();self.foco=new doctree::NodeId();return MUDOU;}
         val t:int=self.tipo(self.foco);val no:doctree::NodeId=self.foco;
         if(t==CAMPO && self.campos.has(no)){
             if(texto){self.campos.apply(no,new pageedit::Edit(1,a,false));return MUDOU;}
@@ -665,6 +672,50 @@ public final class Aba{
         if((t==BOTAO || t==MARCAR) && ((texto && a==32) || (tecla && a==janela::ENTER))){
             if(t==BOTAO){self.clique_do_script(no);}
             return MUDOU;
+        }
+        return IGNORADO;
+    }
+    /// A caixa da scene em foco, ou -1.
+    private fn cena_do_foco(borrow self):int{
+        val i:int=self.atual.box_index(self.foco);if(i<0 || self.atual.box(i).kind!=pageframe::SCENE){return -1;}return i;
+    }
+    /// Solta o que o teclado segura e tira a escolha de model (o foco saiu da scene).
+    private fn soltar_da_cena(borrow mut self):void{
+        if(self.mao_teclado && self.movimento!=null && self.movimento.is_open()){self.movimento.release();}
+        self.mao_teclado=false;self.modelo_foco= -1;self.atual.set_scene_focus(-1);
+    }
+    /// Etapa 5 do 3D, teclado na scene em foco: setas escolhem o model com nome; Enter ou Espaço agarram um corpo
+    /// arrastável (SSC 0.5). Com ele na mão, setas movem 0.25 em x e y, PageUp/PageDown em z (para longe/para perto) e
+    /// Enter, Espaço ou Esc soltam.
+    private fn tecla_na_cena(borrow mut self,cena:int,tecla:bool,texto:bool,a:int):int{
+        val solta:bool=(tecla && (a==janela::ENTER || a==janela::ESC)) || (texto && a==32);
+        if(self.mao_teclado){
+            if(self.movimento==null || !self.movimento.holding_space()){self.mao_teclado=false;}
+            else{
+                if(solta){self.movimento.release();self.mao_teclado=false;self.refazer(new doctree::NodeId(),new doctree::NodeId(),0);return MUDOU;}
+                if(!tecla){return IGNORADO;}
+                let dx:int=0;let dy:int=0;let dz:int=0;
+                if(a==janela::ESQUERDA){dx= -PASSO_3D;}else if(a==janela::DIREITA){dx=PASSO_3D;}
+                else if(a==janela::CIMA){dy=PASSO_3D;}else if(a==janela::BAIXO){dy= -PASSO_3D;}
+                else if(a==janela::PAGINA_CIMA){dz= -PASSO_3D;}else if(a==janela::PAGINA_BAIXO){dz=PASSO_3D;}
+                else{return IGNORADO;}
+                self.mao_x+=dx;self.mao_y+=dy;self.mao_z+=dz;self.movimento.drag_space(self.mao_x,self.mao_y,self.mao_z);
+                self.refazer(new doctree::NodeId(),new doctree::NodeId(),0);return MUDOU;
+            }
+        }
+        if(tecla && (a==janela::DIREITA || a==janela::BAIXO || a==janela::ESQUERDA || a==janela::CIMA)){
+            val frente:bool=a==janela::DIREITA || a==janela::BAIXO;val total:int=self.atual.scene_item_count();
+            let k:int=self.modelo_foco;
+            for(let passo:int=0;passo<total;passo++){
+                if(frente){k++;if(k>=total){k=0;}}else{k--;if(k<0){k=total-1;}}
+                if(self.atual.scene_item_at(k).scene==cena && self.atual.scene_item_named(k)){
+                    self.modelo_foco=k;self.atual.set_scene_focus(k);return MUDOU;}}
+            return IGNORADO;
+        }
+        if(solta && !(tecla && a==janela::ESC) && self.modelo_foco>=0 && self.movimento!=null && self.movimento.is_open()){
+            val it:pageframe::SceneItem=self.atual.scene_item_at(self.modelo_foco);
+            if(it.scene==cena && self.movimento.grab_space(it.node,it.x,it.y,it.z)){
+                self.mao_teclado=true;self.cena_mao=cena;self.mao_x=it.x;self.mao_y=it.y;self.mao_z=it.z;return MUDOU;}
         }
         return IGNORADO;
     }

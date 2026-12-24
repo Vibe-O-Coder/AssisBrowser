@@ -434,3 +434,19 @@ public safe fn escolher(borrow frame:pageframe::Frame,caixa_i:int,alvo:raster::A
     val p:V3=no_plano(v,x,y,prof);return new Escolha(melhor,prof,p.x,p.y,p.z);
 }
 
+/// Retângulo na tela (px) que cobre o item `item`: os 8 cantos da forma pela matriz do desenho, projetados pela câmera
+/// e recortados por `alvo`. Um canto atrás da câmera devolve `alvo` inteiro. Serve ao foco e à acessibilidade.
+public safe fn retangulo(borrow frame:pageframe::Frame,caixa_i:int,alvo:raster::Area,item:int):raster::Area{
+    val total:int=frame.scene_item_count();if(item<0 || item>=total){return alvo;}
+    own mundo:*int=try_alloc<int>(raster::maior(1,total)*12);if(mundo==null){return alvo;}
+    matrizes(frame,caixa_i,mundo);val v:Vista=vista_de(frame,caixa_i,alvo,mundo);
+    val it:pageframe::SceneItem=frame.scene_item_at(item);val m:fluxspace::Matrix=matriz(mundo,item*12);
+    let x0:int=2147483647;let y0:int=x0;let x1:int= -2147483647;let y1:int=x1;
+    for(let k:int=0;k<8;k++){let cy:int=32768;if((k&2)==0){cy= -32768;}if(it.shape==3){cy=0;}
+        let cx:int=32768;if((k&1)==0){cx= -32768;}let cz:int=32768;if((k&4)==0){cz= -32768;}
+        val c:V3=na_camera(v.cam,ponto(m,new V3(cx,cy,cz)));val prof:int= -c.z;if(prof<PERTO){return alvo;}
+        val sx:int=(v.cx+fluxspace::div_round(v.focal*c.x,prof))>>16;val sy:int=(v.cy-fluxspace::div_round(v.focal*c.y,prof))>>16;
+        x0=raster::menor(x0,sx);x1=raster::maior(x1,sx);y0=raster::menor(y0,sy);y1=raster::maior(y1,sy);}
+    return raster::cortar(new raster::Area(x0,y0,x1-x0+1,y1-y0+1),alvo);
+}
+

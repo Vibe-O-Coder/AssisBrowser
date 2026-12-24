@@ -556,6 +556,19 @@ Primeiro passo da etapa 5 (FS/SSC 1.0).
   atingido; cada movimento do ponteiro vira `cena3d::no_plano` na mesma
   profundidade (plano de frente para a câmera) e `drag_space`. Soltar usa o
   `release` de sempre, que solta também o corpo de cena.
-- **Falta:** foco e teclado para os model (acessibilidade), AssisWeb na cena,
-  culling e resolução dinâmica.
+- **Falta:** AssisWeb na cena, culling e resolução dinâmica.
+
+## Cenas 3D acessíveis (0.13.0)
+
+- **Nomes:** `pageframe` guarda o `alt` de cada model no conteúdo do quadro
+  (item p+28/p+29; `scene_item_name`, `scene_item_named`). Uma scene com algum
+  model com nome é elegível para o Tab (`eligible`, `scene_named`).
+- **Árvore:** `acessibilidade.Arvore.montar` põe, depois do grupo da scene, um
+  nó `OBJETO_3D` por model com nome (AT-SPI: papel imagem, focável), com a caixa
+  de `cena3d::retangulo` (os 8 cantos projetados pela câmera do desenho).
+- **Teclado:** `Aba.tecla_na_cena` (setas escolhem; Enter/Espaço agarram com
+  `grab_space` no centro do corpo; setas e PageUp/PageDown movem 0.25 por
+  `drag_space`; Enter/Espaço/Esc soltam). A escolha vive na aba (`modelo_foco`)
+  e é copiada para cada quadro novo (`set_scene_focus`); o pintor desenha o
+  contorno de foco em volta da projeção. Tab ou Esc soltam e limpam a escolha.
 

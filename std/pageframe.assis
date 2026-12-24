@@ -192,6 +192,8 @@ public final class Frame{
     private own changed_text:*byte;private let changed_total:int;
     // HTDL 0.7: itens de cena (ITEM palavras cada).
     private own items:*int;private let item_total:int;
+    // Etapa 5 do 3D: model escolhido pelo teclado na scene em foco (índice de item, -1 nenhum).
+    private let focus_item:int;
     private fn fail(borrow mut self,code:int,node:doctree::NodeId):void{
         if(self.code==0){self.code=code;self.failed=node;}
     }
@@ -344,7 +346,7 @@ public final class Frame{
         self.data=try_alloc<int>(256*STRIDE);self.content=try_alloc<byte>(2*document.source_size()+2048+2*65536);self.runs=try_alloc<pageframe::Run>(32768);
         self.inlines=try_alloc<pageframe::TextSpan>(4096);self.stops=try_alloc<doctree::NodeId>(4096);
         self.pieces=try_alloc<pageframe::Piece>(32768);self.first_piece=try_alloc<int>(32768);
-        self.items=try_alloc<int>(SCENE_ITEMS*ITEM);
+        self.items=try_alloc<int>(SCENE_ITEMS*ITEM);self.focus_item= -1;
         if(self.items==null || self.data==null || self.content==null || self.runs==null || self.inlines==null || self.stops==null ||
            self.pieces==null || self.first_piece==null){self.fail(401,new doctree::NodeId());return;}
         if(!self.copy_changes(page)){self.fail(401,new doctree::NodeId());return;}
@@ -1024,9 +1026,31 @@ public final class Frame{
         self.items[p+22]=self.property(page,document,node,44,0);self.items[p+23]=self.property(page,document,node,45,45*65536);
         self.items[p+24]=self.property(page,document,node,46,50*65536);self.items[p+25]=self.property(page,document,node,47,3277);
         self.items[p+26]=self.property(page,document,node,48,1000*65536);self.items[p+27]=self.property(page,document,node,49,-1);
+        // Nome acessível do model (alt da HTDL 0.7) em p+28 (início no conteúdo) e p+29 (tamanho); alt="" = decorativo.
+        self.items[p+28]=self.used;self.items[p+29]=0;
+        if(element==71){val alt:doctree::NodeId=htdl::attribute(tree,node,23);
+            if(!doctree::absent(alt)){for(let i:int=0;i<htdl::value_size(tree,alt);i++){if(!self.put(htdl::value_byte(tree,alt,i))){return false;}}
+                self.items[p+29]=self.used-self.items[p+28];}}
         self.item_total++;return true;
     }
     fn scene_item_count(borrow self):int{if(!self.active){return 0;}return self.item_total;}
+    /// Nome acessível (alt) do item `index`; vazio para câmera, luz e model decorativo.
+    fn scene_item_name(borrow self,index:int):borrow(self) slice<byte>{
+        assert(self.active && index>=0 && index<self.item_total);val p:int=index*ITEM;
+        return slice_of(self.content,self.items[p+28],self.items[p+29]);
+    }
+    /// Model com nome acessível (recebe foco pelo teclado e entra na árvore de acessibilidade).
+    fn scene_item_named(borrow self,index:int):bool{
+        if(!self.active || index<0 || index>=self.item_total){return false;}val p:int=index*ITEM;
+        return self.items[p+2]==71 && self.items[p+29]>0;
+    }
+    /// A scene da caixa `index` tem algum model com nome? Então ela recebe foco pelo Tab.
+    fn scene_named(borrow self,index:int):bool{
+        for(let i:int=0;i<self.item_total;i++){if(self.items[i*ITEM]==index && self.scene_item_named(i)){return true;}}return false;
+    }
+    /// Model escolhido pelo teclado (-1 nenhum). O pintor desenha o foco em volta dele.
+    fn scene_focus(borrow self):int{if(!self.active){return -1;}return self.focus_item;}
+    fn set_scene_focus(borrow mut self,index:int):void{if(index<0 || index>=self.item_total){self.focus_item= -1;}else{self.focus_item=index;}}
     /// Item `index` com a escala geral (target.scale) já multiplicada nas três escalas.
     fn scene_item_at(borrow self,index:int):SceneItem{
         assert(self.active && index>=0 && index<self.item_total);val p:int=index*ITEM;val s:int=self.items[p+17];
@@ -1129,7 +1153,8 @@ public final class Frame{
     }
     fn eligible(borrow self,borrow document:documents::Document,index:int):bool{
         if(!self.current(document) || index<0 || index>=self.count){return false;}
-        val b:Box=self.box(index);return interactive(b.kind) && !b.disabled && document.nodes().contains(b.node);
+        val b:Box=self.box(index);
+        return (interactive(b.kind) || (b.kind==SCENE && self.scene_named(index))) && !b.disabled && document.nodes().contains(b.node);
     }
     fn checked(borrow self,node:doctree::NodeId):int{
         if(!self.active){return -1;}
