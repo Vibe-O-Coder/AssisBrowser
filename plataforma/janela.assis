@@ -441,6 +441,8 @@ public final class Janela{
     }
     fn is_open(borrow self):bool{return self.codigo==0 && self.estado[8]==1;}
     fn erro(borrow self):int{return self.codigo;}
+    /// Identificador nativo da janela (HWND no Windows, Window no X11); 0 fechada.
+    fn nativa(borrow self):int{if(!self.is_open()){return 0;}return self.estado[1];}
     fn largura(borrow self):int{return self.estado[4];}
     fn altura(borrow self):int{return self.estado[5];}
     /// A janela está à vista? Minimizada ou escondida, as animações param.

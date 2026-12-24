@@ -1,0 +1,440 @@
+namespace msaa;
+// Ponte MSAA (acessibilidade no Windows): publica o Espelho da árvore
+// acessível como objetos IAccessible, para NVDA, Narrador e outros leitores
+// de tela. Sem DLL em C: a tabela de métodos COM é feita de c_callback do
+// AssisScript e a janela responde WM_GETOBJECT por um procedimento próprio.
+//
+// Memória: um bloco único, alocado uma vez (os endereços não mudam), com
+//   cabeçalho (CABECALHO bytes): total, foco, janela, ação pedida;
+//   um registro de REGISTRO bytes por nó, que é o próprio objeto COM
+//   (o primeiro campo é o endereço da tabela de métodos);
+//   a lista de filhos de cada nó; os textos em UTF-16.
+// Cada nó é um objeto; varChild só aceita CHILDID_SELF, exceto em
+// get_accChild, que aceita o id global (índice+1) usado nos eventos.
+//
+// Contrato do c_callback: as chamadas chegam síncronas na thread principal,
+// dentro do PeekMessage/DispatchMessage do laço da janela (COM em STA).
+// Privacidade: a página não sabe se a ponte existe.
+import "../motor/acessibilidade.assis";
+import "std/binary.assis";
+import "std/pageframe.assis";
+
+public const MAXIMO:int=512;
+public const CABECALHO:int=64;
+public const REGISTRO:int=160;
+public const TEXTOS:int=262144;
+// Campos do registro.
+const R_TABELA:int=0;const R_INDICE:int=8;const R_BASE:int=16;const R_PAPEL:int=24;const R_ESTADO:int=32;
+const R_PAI:int=40;const R_X:int=48;const R_Y:int=56;const R_L:int=64;const R_A:int=72;
+const R_NOME:int=80;const R_NOME_N:int=88;const R_VALOR:int=96;const R_VALOR_N:int=104;
+const R_FILHOS_N:int=112;const R_FILHOS:int=120;const R_ACAO:int=128;const R_ACAO_N:int=136;
+// Cabeçalho.
+const C_TOTAL:int=0;const C_FOCO:int=8;const C_JANELA:int=16;const C_PEDIDO:int=24;
+
+safe fn por64(borrow mut m:*byte,em:int,v:int):void{for(let k:int=0;k<8;k++){m[em+k]=byte((v>>(8*k))&255);}}
+safe fn ler64(borrow m:*byte,em:int):int{let v:int=0;for(let k:int=0;k<8;k++){v|=int(m[em+k])<<(8*k);}return v;}
+safe fn por32(borrow mut m:*byte,em:int,v:int):void{for(let k:int=0;k<4;k++){m[em+k]=byte((v>>(8*k))&255);}}
+safe fn ler32(borrow m:*byte,em:int):int{let v:int=0;for(let k:int=0;k<4;k++){v|=int(m[em+k])<<(8*k);}if(v>=0x80000000){v-=0x100000000;}return v;}
+
+/// Papel MSAA (ROLE_SYSTEM_*) de um papel do Espelho.
+public pure fn papel_msaa(p:int):int{
+    if(p==acessibilidade::JANELA){return 0x0a;}            // CLIENT
+    if(p==acessibilidade::DOCUMENTO){return 0x0f;}
+    if(p==acessibilidade::ABA){return 0x25;}               // PAGETAB
+    if(p==acessibilidade::BOTAO || p==acessibilidade::RESUMO){return 0x2b;}
+    if(p==acessibilidade::LINK){return 0x1e;}
+    if(p==acessibilidade::IMAGEM){return 0x28;}
+    if(p==acessibilidade::LISTA || p==acessibilidade::DEFINICOES){return 0x21;}
+    if(p==acessibilidade::ITEM || p==acessibilidade::TERMO || p==acessibilidade::DEFINICAO){return 0x22;}
+    if(p==acessibilidade::CAIXA_MARCAR){return 0x2c;}
+    if(p==acessibilidade::OPCAO){return 0x2d;}
+    if(p==acessibilidade::FAIXA){return 0x33;}             // SLIDER
+    if(p==acessibilidade::CAMPO || p==acessibilidade::CAMPO_NUMERO || p==acessibilidade::AREA_TEXTO ||
+       p==acessibilidade::CAMPO_SENHA || p==acessibilidade::CAMPO_ENDERECO){return 0x2a;}   // TEXT
+    if(p==acessibilidade::ESCOLHA){return 0x2e;}
+    if(p==acessibilidade::TABELA){return 0x18;}if(p==acessibilidade::LINHA){return 0x1c;}
+    if(p==acessibilidade::CELULA){return 0x1d;}if(p==acessibilidade::CELULA_CABECALHO){return 0x19;}
+    if(p==acessibilidade::SEPARADOR){return 0x15;}
+    if(p==acessibilidade::PROGRESSO || p==acessibilidade::MEDIDOR){return 0x30;}
+    if(p==acessibilidade::DIALOGO){return 0x12;}
+    if(p==acessibilidade::TITULO || p==acessibilidade::PARAGRAFO || p==acessibilidade::ROTULO ||
+       p==acessibilidade::LEGENDA || p==acessibilidade::CITACAO || p==acessibilidade::PRE_FORMATADO ||
+       p==acessibilidade::LEGENDA_GRUPO){return 0x29;}    // STATICTEXT
+    return 0x14;                                           // GROUPING
+}
+/// Estados MSAA (STATE_SYSTEM_*).
+public pure fn estados_msaa(p:int,e:int):int{
+    let s:int=0;
+    if((e&acessibilidade::DESABILITADO)!=0){s=s|0x1;}
+    if((e&acessibilidade::SELECIONADA)!=0){s=s|0x2|0x200000;}
+    if((e&acessibilidade::FOCO)!=0){s=s|0x4;}
+    if((e&acessibilidade::MARCADO)!=0){s=s|0x10;}
+    if((e&acessibilidade::FORA_DA_TELA)!=0){s=s|0x10000;}
+    if(p==acessibilidade::LINK){s=s|0x400000;}
+    if(p==acessibilidade::CAMPO_SENHA){s=s|0x20000000;}
+    if((e&acessibilidade::DESABILITADO)==0 && (p==acessibilidade::LINK || p==acessibilidade::BOTAO ||
+        p==acessibilidade::CAIXA_MARCAR || p==acessibilidade::OPCAO || p==acessibilidade::FAIXA ||
+        p==acessibilidade::CAMPO || p==acessibilidade::CAMPO_NUMERO || p==acessibilidade::AREA_TEXTO ||
+        p==acessibilidade::CAMPO_SENHA || p==acessibilidade::CAMPO_ENDERECO || p==acessibilidade::ESCOLHA ||
+        p==acessibilidade::RESUMO || p==acessibilidade::ABA)){s=s|0x100000;}
+    if(p==acessibilidade::TITULO || p==acessibilidade::PARAGRAFO || p==acessibilidade::ROTULO){s=s|0x40;}   // READONLY
+    return s;
+}
+/// Ação padrão (accDoDefaultAction), em português; "" = sem ação.
+public safe fn acao_padrao(p:int,e:int):borrow(static) slice<byte>{
+    if(p==acessibilidade::LINK){return "Ir";}
+    if(p==acessibilidade::BOTAO || p==acessibilidade::RESUMO){return "Pressionar";}
+    if(p==acessibilidade::CAIXA_MARCAR){if((e&acessibilidade::MARCADO)!=0){return "Desmarcar";}return "Marcar";}
+    if(p==acessibilidade::OPCAO){return "Selecionar";}
+    if(p==acessibilidade::CAMPO || p==acessibilidade::CAMPO_NUMERO || p==acessibilidade::AREA_TEXTO ||
+       p==acessibilidade::CAMPO_SENHA || p==acessibilidade::CAMPO_ENDERECO || p==acessibilidade::ESCOLHA ||
+       p==acessibilidade::FAIXA){return "Ativar";}
+    return "";
+}
+
+/// A ponte. Inativa fora do Windows ou se a janela não aceitar o procedimento.
+public final class Ponte{
+    private own bloco:*byte;private own tabela:*byte;
+    private let ligada:bool;private let foco:int;private let janela:int;
+
+    fn init(borrow mut self):void{self.bloco=alloc<byte>(0);self.tabela=alloc<byte>(0);self.ligada=false;self.foco= -1;self.janela=0;}
+    fn ativa(borrow self):bool{return self.ligada;}
+
+    /// Liga a ponte na janela nativa `janela` (HWND).
+    fn iniciar(borrow mut self,janela:int):bool{
+        if(self.ligada || janela==0 || !nativo_disponivel()){return false;}
+        self.bloco=alloc<byte>(CABECALHO+MAXIMO*REGISTRO+MAXIMO*8+TEXTOS);
+        self.tabela=alloc<byte>(28*8);
+        if(!nativo_tabela(self.tabela)){return false;}
+        let base:int=0;let tabela:int=0;
+        unsafe{base=int(address_of(self.bloco));tabela=int(address_of(self.tabela));}
+        por64(self.bloco,C_TOTAL,0);por64(self.bloco,C_FOCO,-1);por64(self.bloco,C_JANELA,janela);por64(self.bloco,C_PEDIDO,-1);
+        for(let i:int=0;i<MAXIMO;i++){
+            val r:int=CABECALHO+i*REGISTRO;
+            por64(self.bloco,r+R_TABELA,tabela);por64(self.bloco,r+R_INDICE,i);por64(self.bloco,r+R_BASE,base);
+        }
+        if(!nativo_ligar(janela,base)){return false;}
+        self.janela=janela;self.ligada=true;return true;
+    }
+
+    /// Escreve `texto` (UTF-8) em UTF-16 na área de textos a partir de `em`;
+    /// devolve quantas unidades escreveu (corta se não couber).
+    private fn largo(borrow mut self,borrow texto:slice<byte>,em:int,limite:int):int{
+        let i:int=0;let o:int=0;
+        while(i<len(texto) && em+o*2+4<=limite){
+            val b:int=int(texto[i]);let c:int=b;let n:int=1;
+            if(b>=0xf0){n=4;c=b&7;}else if(b>=0xe0){c=b&15;n=3;}else if(b>=0xc0){c=b&31;n=2;}
+            for(let k:int=1;k<n && i+k<len(texto);k++){c=(c<<6)|(int(texto[i+k])&63);}
+            if(c>=0x10000){
+                // Par substituto.
+                val v:int=c-0x10000;val alto:int=0xd800+(v>>10);val baixo:int=0xdc00+(v&0x3ff);
+                self.bloco[em+o*2]=byte(alto&255);self.bloco[em+o*2+1]=byte(alto>>8);o++;
+                self.bloco[em+o*2]=byte(baixo&255);self.bloco[em+o*2+1]=byte(baixo>>8);o++;
+            }else{self.bloco[em+o*2]=byte(c&255);self.bloco[em+o*2+1]=byte((c>>8)&255);o++;}
+            i+=n;
+        }
+        return o;
+    }
+
+    /// Troca a árvore servida. Avisa foco novo e documento carregado.
+    fn atualizar(borrow mut self,borrow novo:acessibilidade::Espelho,documento_novo:bool):void{
+        if(!self.ligada){return;}
+        let base:int=0;unsafe{base=int(address_of(self.bloco));}
+        val total:int=raster_menor(novo.tamanho(),MAXIMO);
+        val filhos:int=CABECALHO+MAXIMO*REGISTRO;val textos:int=filhos+MAXIMO*8;val fim:int=textos+TEXTOS;
+        let t:int=textos;let f:int=filhos;
+        for(let i:int=0;i<total;i++){
+            val r:int=CABECALHO+i*REGISTRO;val p:int=novo.papel(i);val e:int=novo.estados(i);
+            por64(self.bloco,r+R_PAPEL,papel_msaa(p));por64(self.bloco,r+R_ESTADO,estados_msaa(p,e));
+            por64(self.bloco,r+R_PAI,novo.pai(i));
+            val b:pageframe::Rect=novo.limites(i);
+            por64(self.bloco,r+R_X,b.x);por64(self.bloco,r+R_Y,b.y);por64(self.bloco,r+R_L,b.width);por64(self.bloco,r+R_A,b.height);
+            let n:int=self.largo(novo.nome(i),t,fim);
+            por64(self.bloco,r+R_NOME,base+t);por64(self.bloco,r+R_NOME_N,n);t+=n*2;
+            // Valor: o texto do campo (endereço = o próprio endereço) ou a porcentagem.
+            own valor:binary::Buffer=new binary::Buffer();
+            if(novo.texto_proprio(i)){valor.append(novo.texto(i));}
+            else if(p==acessibilidade::CAMPO_ENDERECO){valor.append(novo.nome(i));}
+            else if(novo.valor(i)>=0 && (p==acessibilidade::FAIXA || p==acessibilidade::PROGRESSO || p==acessibilidade::MEDIDOR)){
+                valor.append_int((novo.valor(i)*100+32768)>>16);valor.append("%");
+            }
+            n=self.largo(valor.as_slice(),t,fim);
+            por64(self.bloco,r+R_VALOR,base+t);por64(self.bloco,r+R_VALOR_N,n);t+=n*2;
+            n=self.largo(acao_padrao(p,e),t,fim);
+            por64(self.bloco,r+R_ACAO,base+t);por64(self.bloco,r+R_ACAO_N,n);t+=n*2;
+            // Filhos: índices, em ordem.
+            val k:int=novo.filhos(i);let usados:int=0;
+            por64(self.bloco,r+R_FILHOS,base+f);
+            for(let j:int=0;j<k;j++){val c:int=novo.filho(i,j);if(c>=0 && c<total && f+8<=textos){por64(self.bloco,f,c);f+=8;usados++;}}
+            por64(self.bloco,r+R_FILHOS_N,usados);
+        }
+        // Pai -1 dentro do bloco: só a raiz (o nó 0) aponta para a janela.
+        por64(self.bloco,C_TOTAL,total);
+        let foco:int=novo.focado();if(foco>=total){foco= -1;}
+        por64(self.bloco,C_FOCO,foco);
+        if(documento_novo){nativo_avisar(self.janela,0x8004,0);}   // EVENT_OBJECT_REORDER na raiz
+        if(foco!=self.foco){if(foco>=0){nativo_avisar(self.janela,0x8005,foco+1);}self.foco=foco;}  // EVENT_OBJECT_FOCUS
+    }
+
+    /// Caixa (coordenadas da janela) do nó que um leitor de tela pediu para
+    /// acionar desde a última chamada; largura 0 quando não há pedido.
+    fn tirar_acao(borrow mut self):pageframe::Rect{
+        if(!self.ligada){return new pageframe::Rect();}
+        val i:int=ler64(self.bloco,C_PEDIDO);por64(self.bloco,C_PEDIDO,-1);
+        if(i<0 || i>=ler64(self.bloco,C_TOTAL)){return new pageframe::Rect();}
+        val r:int=CABECALHO+i*REGISTRO;
+        return new pageframe::Rect(ler64(self.bloco,r+R_X),ler64(self.bloco,r+R_Y),ler64(self.bloco,r+R_L),ler64(self.bloco,r+R_A));
+    }
+}
+
+pure fn raster_menor(a:int,b:int):int{if(a<b){return a;}return b;}
+
+// ======================================================================
+platform("linux"){
+safe fn nativo_disponivel():bool{return false;}
+safe fn nativo_tabela(borrow mut t:*byte):bool{return false;}
+safe fn nativo_ligar(janela:int,base:int):bool{return false;}
+safe fn nativo_avisar(janela:int,evento:int,filho:int):void{}
+}
+platform("macos"){
+safe fn nativo_disponivel():bool{return false;}
+safe fn nativo_tabela(borrow mut t:*byte):bool{return false;}
+safe fn nativo_ligar(janela:int,base:int):bool{return false;}
+safe fn nativo_avisar(janela:int,evento:int,filho:int):void{}
+}
+
+// ======================================================================
+platform("windows-x64"){
+extern("unused.so","ole32.dll","CoInitializeEx") fn w_co_init(reservado:u64,modo:u32):i32;
+extern("unused.so","user32.dll","SetWindowLongPtrW") fn w_set_long(h:u64,indice:i32,valor:u64):u64;
+extern("unused.so","user32.dll","GetWindowLongPtrW") fn w_get_long(h:u64,indice:i32):u64;
+extern("unused.so","user32.dll","DefWindowProcW") fn w_def_proc(h:u64,msg:u32,wp:u64,lp:u64):i64;
+extern("unused.so","user32.dll","NotifyWinEvent") fn w_notify(evento:u32,h:u64,objeto:i32,filho:i32):void;
+extern("unused.so","user32.dll","ClientToScreen") fn w_to_screen(h:u64,borrow mut p:*byte):i32;
+extern("unused.so","user32.dll","ScreenToClient") fn w_to_client(h:u64,borrow mut p:*byte):i32;
+extern("unused.so","oleacc.dll","LresultFromObject") fn w_lresult(borrow iid:*byte,wp:u64,objeto:u64):i64;
+extern("unused.so","oleacc.dll","AccessibleObjectFromWindow") fn w_from_window(h:u64,objeto:u32,borrow iid:*byte,borrow mut saida:*byte):i32;
+extern("unused.so","oleaut32.dll","SysAllocStringLen") fn w_bstr(texto:u64,n:u32):u64;
+extern("unused.so","kernel32.dll","RtlMoveMemory") fn w_ler(borrow mut destino:*byte,origem:u64,n:u64):void;
+extern("unused.so","kernel32.dll","RtlMoveMemory") fn w_escrever(destino:u64,borrow origem:*byte,n:u64):void;
+
+safe fn nativo_disponivel():bool{return true;}
+
+// Os métodos COM recebem ponteiros crus de C: estes auxiliares leem e
+// escrevem neles sem empréstimo (como os callbacks de std/http).
+fn l64(m:*byte,em:int):int{let v:int=0;for(let k:int=0;k<8;k++){v|=int(m[em+k])<<(8*k);}return v;}
+fn p64(m:*byte,em:int,v:int):void{for(let k:int=0;k<8;k++){m[em+k]=byte((v>>(8*k))&255);}}
+fn l32(m:*byte,em:int):int{let v:int=0;for(let k:int=0;k<4;k++){v|=int(m[em+k])<<(8*k);}if(v>=0x80000000){v-=0x100000000;}return v;}
+fn p32(m:*byte,em:int,v:int):void{for(let k:int=0;k<4;k++){m[em+k]=byte((v>>(8*k))&255);}}
+
+// HRESULTs.
+const S_OK:int=0;const S_FALSE:int=1;
+const E_NOTIMPL:int= -2147467263;const E_NOINTERFACE:int= -2147467262;const E_FAIL:int= -2147467259;
+const E_INVALIDARG:int= -2147024809;const E_POINTER:int= -2147467261;const DISP_E_MEMBERNOTFOUND:int= -2147352573;
+
+/// IIDs: 0 IUnknown, 1 IDispatch, 2 IAccessible (layout GUID em memória).
+safe fn iid(borrow mut d:*byte,qual:int):void{
+    for(let k:int=0;k<16;k++){d[k]=byte(0);}
+    if(qual==2){
+        por32(d,0,0x618736e0);d[4]=byte(0x3d);d[5]=byte(0x3c);d[6]=byte(0xcf);d[7]=byte(0x11);
+        d[8]=byte(0x81);d[9]=byte(0x0c);d[10]=byte(0x00);d[11]=byte(0xaa);d[12]=byte(0x00);d[13]=byte(0x38);d[14]=byte(0x9b);d[15]=byte(0x71);
+        return;
+    }
+    if(qual==1){por32(d,0,0x00020400);}
+    d[8]=byte(0xc0);d[15]=byte(0x46);
+}
+fn mesmo_iid(a:*byte,qual:int):bool{
+    own b:*byte=alloc<byte>(16);iid(b,qual);
+    for(let k:int=0;k<16;k++){if(a[k]!=b[k]){return false;}}return true;
+}
+
+// ---- leitura do bloco a partir de um objeto ----
+fn base_de(este:*byte):int{return l64(este,R_BASE);}
+fn cabecalho(este:*byte,campo:int):int{
+    own c:*byte=alloc<byte>(8);unsafe{w_ler(c,u64(base_de(este)+campo),u64(8));}return ler64(c,0);
+}
+fn endereco_de(este:*byte,i:int):int{return base_de(este)+CABECALHO+i*REGISTRO;}
+/// O objeto ainda é um nó da árvore servida.
+fn vivo(este:*byte):bool{val i:int=l64(este,R_INDICE);return i>=0 && i<cabecalho(este,C_TOTAL);}
+/// varChild é CHILDID_SELF (VT_I4 0, ou VT_EMPTY).
+fn proprio(v:*byte):bool{
+    val vt:int=int(v[0])|(int(v[1])<<8);
+    if(vt==0){return true;}
+    return vt==3 && l32(v,8)==0;
+}
+fn variante(v:*byte,vt:int,valor:int):void{
+    for(let k:int=0;k<24;k++){v[k]=byte(0);}
+    v[0]=byte(vt&255);v[1]=byte(vt>>8);p64(v,8,valor);
+}
+fn bstr(saida:*byte,endereco:int,n:int):int{
+    if(n<=0){p64(saida,0,0);return S_FALSE;}
+    let b:u64=u64(0);unsafe{b=w_bstr(u64(endereco),u32(n));}
+    p64(saida,0,int(b));if(b==u64(0)){return -2147024882;}return S_OK;   // E_OUTOFMEMORY
+}
+
+// ---- IUnknown ----
+fn query_interface(este:*byte,pedido:*byte,saida:*byte):i32{
+    if(mesmo_iid(pedido,0) || mesmo_iid(pedido,1) || mesmo_iid(pedido,2)){
+        p64(saida,0,endereco_de(este,l64(este,R_INDICE)));return i32(S_OK);
+    }
+    p64(saida,0,0);return i32(E_NOINTERFACE);
+}
+// O bloco vive enquanto a janela existir: a contagem é fixa.
+fn add_ref(este:*byte):u32{return u32(1);}
+fn release(este:*byte):u32{return u32(1);}
+// ---- IDispatch: sem automação ----
+fn type_info_count(este:*byte,saida:*byte):i32{p32(saida,0,0);return i32(S_OK);}
+fn nao_implementado(este:*byte):i32{return i32(E_NOTIMPL);}
+
+// ---- IAccessible ----
+fn acc_parent(este:*byte,saida:*byte):i32{
+    if(!vivo(este)){p64(saida,0,0);return i32(E_FAIL);}
+    val p:int=l64(este,R_PAI);
+    if(p>=0){p64(saida,0,endereco_de(este,p));return i32(S_OK);}
+    // A raiz: o pai é o objeto padrão da janela (OBJID_WINDOW).
+    own id:*byte=alloc<byte>(16);iid(id,1);
+    own o:*byte=alloc<byte>(8);por64(o,0,0);
+    let r:i32=i32(0);unsafe{r=w_from_window(u64(cabecalho(este,C_JANELA)),u32(0),id,o);}
+    p64(saida,0,ler64(o,0));return r;
+}
+fn acc_child_count(este:*byte,saida:*byte):i32{
+    if(!vivo(este)){p32(saida,0,0);return i32(E_FAIL);}
+    p32(saida,0,l64(este,R_FILHOS_N));return i32(S_OK);
+}
+fn acc_child(este:*byte,filho:*byte,saida:*byte):i32{
+    p64(saida,0,0);
+    if(!vivo(este)){return i32(E_FAIL);}
+    val vt:int=int(filho[0])|(int(filho[1])<<8);if(vt!=3){return i32(E_INVALIDARG);}
+    val k:int=l32(filho,8);
+    if(k==0){p64(saida,0,endereco_de(este,l64(este,R_INDICE)));return i32(S_OK);}
+    if(k<1 || k>cabecalho(este,C_TOTAL)){return i32(E_INVALIDARG);}
+    p64(saida,0,endereco_de(este,k-1));return i32(S_OK);
+}
+fn acc_name(este:*byte,filho:*byte,saida:*byte):i32{
+    if(!proprio(filho)){p64(saida,0,0);return i32(E_INVALIDARG);}
+    if(!vivo(este)){p64(saida,0,0);return i32(E_FAIL);}
+    return i32(bstr(saida,l64(este,R_NOME),l64(este,R_NOME_N)));
+}
+fn acc_value(este:*byte,filho:*byte,saida:*byte):i32{
+    if(!proprio(filho)){p64(saida,0,0);return i32(E_INVALIDARG);}
+    if(!vivo(este)){p64(saida,0,0);return i32(E_FAIL);}
+    return i32(bstr(saida,l64(este,R_VALOR),l64(este,R_VALOR_N)));
+}
+fn acc_sem_texto(este:*byte,filho:*byte,saida:*byte):i32{p64(saida,0,0);if(!proprio(filho)){return i32(E_INVALIDARG);}return i32(S_FALSE);}
+fn acc_role(este:*byte,filho:*byte,saida:*byte):i32{
+    if(!proprio(filho)){variante(saida,0,0);return i32(E_INVALIDARG);}
+    if(!vivo(este)){variante(saida,0,0);return i32(E_FAIL);}
+    variante(saida,3,l64(este,R_PAPEL));return i32(S_OK);
+}
+fn acc_state(este:*byte,filho:*byte,saida:*byte):i32{
+    if(!proprio(filho)){variante(saida,0,0);return i32(E_INVALIDARG);}
+    if(!vivo(este)){variante(saida,3,0x8001);return i32(S_OK);}   // nó que saiu da árvore: INVISIBLE | UNAVAILABLE
+    variante(saida,3,l64(este,R_ESTADO));return i32(S_OK);
+}
+fn acc_help_topic(este:*byte,arquivo:*byte):i32{p64(arquivo,0,0);return i32(DISP_E_MEMBERNOTFOUND);}
+fn acc_focus(este:*byte,saida:*byte):i32{
+    val f:int=cabecalho(este,C_FOCO);
+    if(f<0 || !vivo(este)){variante(saida,0,0);return i32(S_FALSE);}
+    if(f==l64(este,R_INDICE)){variante(saida,3,0);return i32(S_OK);}
+    variante(saida,9,endereco_de(este,f));return i32(S_OK);                   // VT_DISPATCH
+}
+fn acc_selection(este:*byte,saida:*byte):i32{variante(saida,0,0);return i32(S_FALSE);}
+fn acc_default_action(este:*byte,filho:*byte,saida:*byte):i32{
+    if(!proprio(filho)){p64(saida,0,0);return i32(E_INVALIDARG);}
+    if(!vivo(este)){p64(saida,0,0);return i32(E_FAIL);}
+    return i32(bstr(saida,l64(este,R_ACAO),l64(este,R_ACAO_N)));
+}
+fn acc_location(este:*byte,x:*byte,y:*byte,l:*byte,a:*byte,filho:*byte):i32{
+    p32(x,0,0);p32(y,0,0);p32(l,0,0);p32(a,0,0);
+    if(!proprio(filho)){return i32(E_INVALIDARG);}
+    if(!vivo(este)){return i32(E_FAIL);}
+    own p:*byte=alloc<byte>(8);por32(p,0,l64(este,R_X));por32(p,4,l64(este,R_Y));
+    unsafe{w_to_screen(u64(cabecalho(este,C_JANELA)),p);}
+    p32(x,0,ler32(p,0));p32(y,0,ler32(p,4));p32(l,0,l64(este,R_L));p32(a,0,l64(este,R_A));
+    return i32(S_OK);
+}
+fn acc_hit_test(este:*byte,x:i32,y:i32,saida:*byte):i32{
+    variante(saida,0,0);
+    if(!vivo(este)){return i32(E_FAIL);}
+    own p:*byte=alloc<byte>(8);por32(p,0,int(x));por32(p,4,int(y));
+    unsafe{w_to_client(u64(cabecalho(este,C_JANELA)),p);}
+    val px:int=ler32(p,0);val py:int=ler32(p,4);
+    val total:int=cabecalho(este,C_TOTAL);val eu:int=l64(este,R_INDICE);
+    own todos:*byte=alloc<byte>(total*REGISTRO);
+    unsafe{w_ler(todos,u64(base_de(este)+CABECALHO),u64(total*REGISTRO));}
+    // O descendente mais fundo (o último, em pré-ordem) que contém o ponto.
+    let achado:int= -1;
+    for(let k:int=eu+1;k<total;k++){
+        let a:int=ler64(todos,k*REGISTRO+R_PAI);while(a>eu){a=ler64(todos,a*REGISTRO+R_PAI);}
+        if(a!=eu){continue;}
+        val r:int=k*REGISTRO;
+        if(px>=ler64(todos,r+R_X) && py>=ler64(todos,r+R_Y) && px<ler64(todos,r+R_X)+ler64(todos,r+R_L) && py<ler64(todos,r+R_Y)+ler64(todos,r+R_A)){achado=k;}
+    }
+    if(achado>=0){variante(saida,9,endereco_de(este,achado));return i32(S_OK);}
+    if(px>=l64(este,R_X) && py>=l64(este,R_Y) && px<l64(este,R_X)+l64(este,R_L) && py<l64(este,R_Y)+l64(este,R_A)){
+        variante(saida,3,0);return i32(S_OK);
+    }
+    return i32(S_FALSE);
+}
+fn acc_do_default_action(este:*byte,filho:*byte):i32{
+    if(!proprio(filho)){return i32(E_INVALIDARG);}
+    if(!vivo(este)){return i32(E_FAIL);}
+    if(l64(este,R_ACAO_N)==0 || (l64(este,R_ESTADO)&1)!=0 || l64(este,R_L)<=0 || l64(este,R_A)<=0){return i32(DISP_E_MEMBERNOTFOUND);}
+    own v:*byte=alloc<byte>(8);por64(v,0,l64(este,R_INDICE));
+    unsafe{w_escrever(u64(base_de(este)+C_PEDIDO),v,u64(8));}
+    return i32(S_OK);
+}
+fn acc_put(este:*byte):i32{return i32(E_NOTIMPL);}
+
+// ---- procedimento da janela ----
+fn procedimento(h:u64,msg:u32,wp:u64,lp:u64):i64{
+    if(int(msg)==0x3d){
+        // WM_GETOBJECT com OBJID_CLIENT (-4): a raiz da árvore.
+        val objeto:int=int(lp)&0xffffffff;
+        if(objeto==0xfffffffc){
+            let base:u64=u64(0);unsafe{base=w_get_long(h,i32(-21));}
+            if(base!=u64(0)){
+                own c:*byte=alloc<byte>(8);unsafe{w_ler(c,base,u64(8));}
+                if(ler64(c,0)>0){
+                    own id:*byte=alloc<byte>(16);iid(id,2);
+                    let r:i64=i64(0);unsafe{r=w_lresult(id,wp,base+u64(CABECALHO));}
+                    return r;
+                }
+            }
+        }
+    }
+    let r:i64=i64(0);unsafe{r=w_def_proc(h,msg,wp,lp);}
+    return r;
+}
+
+safe fn nativo_tabela(borrow mut t:*byte):bool{
+    unsafe{
+        por64(t,0*8,int(c_callback(query_interface)));por64(t,1*8,int(c_callback(add_ref)));por64(t,2*8,int(c_callback(release)));
+        por64(t,3*8,int(c_callback(type_info_count)));
+        for(let k:int=4;k<7;k++){por64(t,k*8,int(c_callback(nao_implementado)));}
+        por64(t,7*8,int(c_callback(acc_parent)));por64(t,8*8,int(c_callback(acc_child_count)));
+        por64(t,9*8,int(c_callback(acc_child)));por64(t,10*8,int(c_callback(acc_name)));
+        por64(t,11*8,int(c_callback(acc_value)));por64(t,12*8,int(c_callback(acc_sem_texto)));
+        por64(t,13*8,int(c_callback(acc_role)));por64(t,14*8,int(c_callback(acc_state)));
+        por64(t,15*8,int(c_callback(acc_sem_texto)));por64(t,16*8,int(c_callback(acc_help_topic)));
+        por64(t,17*8,int(c_callback(acc_sem_texto)));por64(t,18*8,int(c_callback(acc_focus)));
+        por64(t,19*8,int(c_callback(acc_selection)));por64(t,20*8,int(c_callback(acc_default_action)));
+        por64(t,21*8,int(c_callback(nao_implementado)));por64(t,22*8,int(c_callback(acc_location)));
+        por64(t,23*8,int(c_callback(nao_implementado)));por64(t,24*8,int(c_callback(acc_hit_test)));
+        por64(t,25*8,int(c_callback(acc_do_default_action)));
+        por64(t,26*8,int(c_callback(acc_put)));por64(t,27*8,int(c_callback(acc_put)));
+    }
+    return true;
+}
+safe fn nativo_ligar(janela:int,base:int):bool{
+    unsafe{
+        w_co_init(u64(0),u32(2));                      // COINIT_APARTMENTTHREADED (S_FALSE se já estava)
+        w_set_long(u64(janela),i32(-21),u64(base));     // GWLP_USERDATA
+        if(w_set_long(u64(janela),i32(-4),c_callback(procedimento))==u64(0)){return false;}   // GWLP_WNDPROC
+    }
+    return true;
+}
+safe fn nativo_avisar(janela:int,evento:int,filho:int):void{
+    unsafe{w_notify(u32(evento),u64(janela),i32(-4),i32(filho));}
+}
+}
