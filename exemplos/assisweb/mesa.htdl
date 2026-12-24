@@ -1,0 +1,15 @@
+<div type="document" version="0.7" lang="pt-BR">
+  <div type="head">
+    <div type="title">Mesa com script</div>
+    <div type="script" src="./mesa.aw" format="source"></div>
+  </div>
+  <div type="body">
+    <div type="main">
+      <div type="scene" id="mesa" a11y-label="Uma bola sobre uma mesa: arraste e solte" width="320" height="240">
+        <div type="model" shape="plane" id="chao" class="chao" alt=""></div>
+        <div type="model" shape="sphere" id="bola" class="bola" alt="Bola"></div>
+      </div>
+      <div type="paragraph" id="placar">Arraste a bola e solte.</div>
+    </div>
+  </div>
+</div>

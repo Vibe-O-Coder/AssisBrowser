@@ -49,7 +49,7 @@ protegem só de outros usuários.
   `htmlstatic` dentro do navegador, sem sandbox. Um erro de memória no
   conversor atinge o navegador inteiro. O próximo passo é levar a conversão
   para um processo à parte, como o compilador de scripts.
-- **macOS** (0.14.2): o processo de rede abre por posix_spawn com
+- **macOS** (1.0.1): o processo de rede abre por posix_spawn com
   POSIX_SPAWN_CLOEXEC_DEFAULT (só as pontas 0 e 1 passam) e ambiente vazio, e
   usa a libcurl do sistema; a conexão local é TCP em 127.0.0.1 pela libSystem.
   O compilador de scripts ainda não roda no macOS (falta a biblioteca do

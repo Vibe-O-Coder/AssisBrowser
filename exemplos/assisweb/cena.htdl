@@ -1,0 +1,15 @@
+<div type="document" version="0.7" lang="pt-BR">
+  <div type="head">
+    <div type="title">Cena com script</div>
+    <div type="script" src="./cena.aw" format="source"></div>
+  </div>
+  <div type="body">
+    <div type="main">
+      <div type="scene" id="cena" a11y-label="Duas peças: clique numa para trocar a cor" width="320" height="240">
+        <div type="model" shape="box" id="caixa" class="peca" alt="Caixa"></div>
+        <div type="model" shape="sphere" id="bola" class="peca" alt="Bola"></div>
+      </div>
+      <div type="paragraph" id="placar">Nenhuma peça escolhida.</div>
+    </div>
+  </div>
+</div>
