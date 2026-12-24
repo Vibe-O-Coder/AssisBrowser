@@ -30,13 +30,14 @@ public final class Page{
     private let held:int;private let guarded:doctree::NodeId;
     // SSC 0.5: physical worlds inside 3D scenes (one Space per scene region), built with the page worlds.
     private own spaces:owned::OwnedArray<sanscript::Space>;private own space_meta:*int;private let space_count:int;
+    private let held_space:int;
     fn init(borrow mut self,borrow source:slice<byte>,max_bytes:int):void{
         self.code=403;val need:int=reservation(len(source));if(need<0 || max_bytes<need){return;}
         self.program=try_new sanscript::Program(source,20000+len(source));
         if(self.program==null){return;}if(!self.program.is_open()){self.code=self.program.diagnostic().code;return;}
         self.nodes=try_alloc<doctree::NodeId>(512);if(self.nodes==null){return;}
         self.world_meta=try_alloc<int>(16*4);if(self.world_meta==null){return;}self.held= -1;
-        self.space_meta=try_alloc<int>(16);if(self.space_meta==null){return;}
+        self.space_meta=try_alloc<int>(16);if(self.space_meta==null){return;}self.held_space= -1;
         self.active=true;self.code=0;
     }
     fn is_open(borrow self):bool{return self.active;}
@@ -136,7 +137,7 @@ public final class Page{
         own nodes:*doctree::NodeId=move(self.nodes);own program:sanscript::Program=move(self.program);
         own worlds:owned::OwnedArray<sanscript::World>=move(self.worlds);own meta:*int=move(self.world_meta);
         own spaces:owned::OwnedArray<sanscript::Space>=move(self.spaces);own space_meta:*int=move(self.space_meta);
-        self.space_count=0;self.world_count=0;self.built=false;self.held= -1;
+        self.space_count=0;self.held_space= -1;self.world_count=0;self.built=false;self.held= -1;
     }
     // ---- SSC 0.3 worlds -------------------------------------------------------
     /// Does the program declare any world? Without one the host skips the walk.
@@ -153,7 +154,7 @@ public final class Page{
         {own old:owned::OwnedArray<sanscript::World>=move(self.worlds);}
         {own old_spaces:owned::OwnedArray<sanscript::Space>=move(self.spaces);}
         self.worlds=try_new owned::OwnedArray<sanscript::World>();self.world_count=0;self.held= -1;self.built=false;
-        self.spaces=try_new owned::OwnedArray<sanscript::Space>();self.space_count=0;
+        self.spaces=try_new owned::OwnedArray<sanscript::Space>();self.space_count=0;self.held_space= -1;
         if(self.worlds==null || self.spaces==null){return 403;}self.world_signature=signature;return 0;
     }
     /// 3 when world `index` lives in a 3D scene (SSC 0.5), 2 for a page world, 0 otherwise.
@@ -282,7 +283,22 @@ public final class Page{
         self.worlds.get_mut(self.held).drag((x-self.world_meta[m])*65536,(y-self.world_meta[m+1])*65536);
     }
     fn release(borrow mut self):void{
-        if(!self.active || self.held<0){return;}self.worlds.get_mut(self.held).release();self.held= -1;
+        if(!self.active){return;}
+        if(self.held_space>=0 && self.spaces!=null){self.spaces.get_mut(self.held_space).release();self.held_space= -1;}
+        if(self.held<0){return;}self.worlds.get_mut(self.held).release();self.held= -1;
+    }
+    /// SSC 0.5: agarra o corpo `node` de um mundo de cena pelo ponto (x, y, z) da cena (Q16). false se não é corpo
+    /// arrastável (ou já há algo na mão).
+    fn grab_space(borrow mut self,node:doctree::NodeId,x:int,y:int,z:int):bool{
+        if(!self.active || self.spaces==null || self.held>=0 || self.held_space>=0){return false;}
+        for(let i:int=0;i<self.space_count;i++){if(self.spaces.get(i).position(node,1).code!=0){continue;}
+            if(self.spaces.get_mut(i).grab(node,x,y,z)!=0){return false;}self.held_space=i;return true;}
+        return false;
+    }
+    fn holding_space(borrow self):bool{return self.active && self.held_space>=0;}
+    /// O ponteiro em (x, y, z) da cena (Q16): o corpo na mão segue no próximo quadro.
+    fn drag_space(borrow mut self,x:int,y:int,z:int):void{
+        if(!self.active || self.held_space<0 || self.spaces==null){return;}self.spaces.get_mut(self.held_space).drag(x,y,z);
     }
     /// Focus or editing moved to `node`: its body (if any) freezes; the previous one is let go.
     fn guard(borrow mut self,borrow document:documents::Document,node:doctree::NodeId):void{

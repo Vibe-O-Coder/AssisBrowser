@@ -13,6 +13,8 @@ import "navegacao.assis";
 import "bibliotecas.assis";
 import "scripts.assis";
 import "glb.assis";
+import "cena3d.assis";
+import "raster.assis";
 import "motor/perfil.assis";
 import "motor/politica.assis";
 
@@ -108,12 +110,14 @@ public final class Aba{
     private let tempo_script:int;
     // HTDL 0.7: malhas dos model com src .glb desta página.
     private own malhas:glb::Modelos;
+    // Etapa 5 do 3D: corpo de cena na mão (caixa da scene e profundidade do plano de arrasto).
+    private let cena_mao:int;private let prof_mao:int;
 
     fn init(borrow mut self):void{
         self.url=new binary::Buffer();self.estilo_usado=new binary::Buffer();self.ancora= -1;self.ponta= -1;self.convertida= -1;
         self.script=new scripts::Script();self.compilado=new binary::Buffer();
         self.dados=new perfil::Armazenamento();self.origem_dados=new binary::Buffer();self.fonte_script=new binary::Buffer();
-        self.malhas=new glb::Modelos();
+        self.malhas=new glb::Modelos();self.cena_mao= -1;
     }
     /// Usa o bytecode ASV3 do arquivo `caminho` no lugar de compilar o script
     /// da página (desenvolvimento, até o navegador compilar sozinho).
@@ -488,6 +492,7 @@ public final class Aba{
         if(!self.aberta){return false;}
         // Arrastando um corpo de um mundo: ele segue o ponteiro no próximo quadro.
         if(self.movimento!=null && self.movimento.holding()){self.movimento.drag(x,y);return false;}
+        if(self.movimento!=null && self.movimento.holding_space()){self.arrastar_na_cena(x,y);return false;}
         // Arrastando para selecionar texto: a ponta segue o ponteiro.
         if(self.selecionando){
             val p:int=selecao::posicao(self.atual,x,y,self.metrica());if(p<0 || p==self.ponta){return false;}
@@ -499,6 +504,23 @@ public final class Aba{
         if(ee!=OK){return true;}
         self.refazer(new doctree::NodeId(),new doctree::NodeId(),0);return true;
     }
+    /// Etapa 5 do 3D: apertar sobre uma scene escolhe o model sob o ponteiro pelo raio da câmera e, se for um corpo
+    /// arrastável de um mundo de cena (SSC 0.5), agarra no ponto atingido. O arrasto segue num plano de frente para a
+    /// câmera, na profundidade desse ponto.
+    private fn agarrar_na_cena(borrow mut self,x:int,y:int):bool{
+        val caixa:int=self.atual.scene_at(self.loja.active_document(),x,y);if(caixa<0){return false;}
+        val b:pageframe::Box=self.atual.box(caixa);
+        val e:cena3d::Escolha=cena3d::escolher(self.atual,caixa,new raster::Area(b.bounds.x,b.bounds.y,b.bounds.width,b.bounds.height),x,y);if(e.item<0){return false;}
+        val it:pageframe::SceneItem=self.atual.scene_item_at(e.item);
+        if(!self.movimento.grab_space(it.node,e.x,e.y,e.z)){return false;}
+        self.cena_mao=caixa;self.prof_mao=e.prof;return true;
+    }
+    private fn arrastar_na_cena(borrow mut self,x:int,y:int):void{
+        if(self.cena_mao<0 || self.cena_mao>=self.atual.size()){return;}
+        val b:pageframe::Box=self.atual.box(self.cena_mao);
+        val v:cena3d::Vista=cena3d::vista(self.atual,self.cena_mao,new raster::Area(b.bounds.x,b.bounds.y,b.bounds.width,b.bounds.height));
+        val p:cena3d::V3=cena3d::no_plano(v,x,y,self.prof_mao);self.movimento.drag_space(p.x,p.y,p.z);
+    }
     /// Botão apertado (true) ou solto (false) em (x,y): self.pressed.
     fn apertar(borrow mut self,x:int,y:int,baixo:bool):bool{
         if(!self.aberta){return false;}
@@ -506,7 +528,7 @@ public final class Aba{
         if(baixo){no=self.atual.node_at(self.loja.active_document(),x,y);}
         let agarrou:bool=false;
         if(self.movimento!=null && self.movimento.is_open()){
-            if(baixo){agarrou=self.movimento.grab(self.loja.active_document(),no,x,y);}
+            if(baixo){agarrou=self.movimento.grab(self.loja.active_document(),no,x,y);if(!agarrou){agarrou=self.agarrar_na_cena(x,y);}}
             else{self.movimento.release();}
         }
         // Texto: apertar fora de controles começa uma seleção (um clique só a desfaz).

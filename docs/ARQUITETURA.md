@@ -539,6 +539,23 @@ Etapa 4 do plano 3D: o SansSCript 0.5 (`sanscript::Space`) move os itens da cena
   é conflito (código 301), como nos mundos de página.
 - **Relógio:** `worlds_advance`, `worlds_moving` e `worlds_settle` cobrem os
   `Space` também; movimento reduzido e aba escondida valem igual.
-- **Falta:** agarrar com o ponteiro (precisa do raio da câmera: picking, etapa 5),
-  colliders girados e modelos dentro de grupos.
+- **Falta:** colliders girados e modelos dentro de grupos.
+
+## Picking e arrasto 3D (0.12.0)
+
+Primeiro passo da etapa 5 (FS/SSC 1.0).
+
+- **Raio:** `cena3d::vista` refaz a câmera do desenho (mesmas matrizes, câmera
+  ativa, `fov`) para a área da scene; `raio` dá a direção do pixel no mundo por
+  unidade de profundidade.
+- **Escolha:** `cena3d::escolher` testa o raio contra a caixa envolvente de cada
+  `model` (os 8 cantos da forma de tamanho 1 pela matriz do desenho; o plano
+  ganha 0.02 de espessura) e devolve o mais perto, com a profundidade e o ponto
+  atingido. `pageframe.scene_at` acha a scene sob o ponteiro.
+- **Arrasto:** `Aba.agarrar_na_cena` chama `motionpage.grab_space` com o ponto
+  atingido; cada movimento do ponteiro vira `cena3d::no_plano` na mesma
+  profundidade (plano de frente para a câmera) e `drag_space`. Soltar usa o
+  `release` de sempre, que solta também o corpo de cena.
+- **Falta:** foco e teclado para os model (acessibilidade), AssisWeb na cena,
+  culling e resolução dinâmica.
 
