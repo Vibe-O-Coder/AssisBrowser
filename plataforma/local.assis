@@ -102,7 +102,46 @@ safe fn nativo_pedir(porta:int,borrow pedido:*byte,tamanho:int,borrow mut respos
 }
 }
 platform("macos"){
-safe fn nativo_pedir(porta:int,borrow pedido:*byte,tamanho:int,borrow mut resposta:binary::Buffer,limite:int,prazo_ms:int):int{return SEM_SUPORTE;}
+extern("/usr/lib/libSystem.B.dylib","unused.dll","socket") fn m_socket(dominio:i32,tipo:i32,protocolo:i32):i32;
+extern("/usr/lib/libSystem.B.dylib","unused.dll","connect") fn m_connect(s:i32,borrow a:*byte,n:u32):i32;
+extern("/usr/lib/libSystem.B.dylib","unused.dll","setsockopt") fn m_opcao(s:i32,nivel:i32,opcao:i32,borrow valor:*int,n:u32):i32;
+extern("/usr/lib/libSystem.B.dylib","unused.dll","send") fn m_send(s:i32,borrow dados:*byte,n:int,flags:i32):int;
+extern("/usr/lib/libSystem.B.dylib","unused.dll","recv") fn m_recv(s:i32,borrow mut dados:*byte,n:int,flags:i32):int;
+extern("/usr/lib/libSystem.B.dylib","unused.dll","close") fn m_close(s:i32):i32;
+extern("/usr/lib/libSystem.B.dylib","unused.dll","__error") fn m_errno():*i32;
+
+// BSD: sockaddr_in começa com sin_len; sem SOCK_CLOEXEC nem MSG_NOSIGNAL (vale SO_NOSIGPIPE).
+safe fn nativo_pedir(porta:int,borrow pedido:*byte,tamanho:int,borrow mut resposta:binary::Buffer,limite:int,prazo_ms:int):int{
+    own a:*byte=alloc<byte>(16);endereco(a,porta);a[0]=byte(16);a[1]=byte(2);
+    own tempo:*int=alloc<int>(2);tempo[0]=prazo_ms/1000;tempo[1]=(prazo_ms%1000)*1000;
+    own um:*int=alloc<int>(1);um[0]=1;
+    own bloco:*byte=alloc<byte>(16384);
+    unsafe{
+        val s:i32=m_socket(i32(2),i32(1),i32(6));
+        if(s<i32(0)){return FALHA;}
+        // SOL_SOCKET 0xffff: SO_SNDTIMEO 0x1005, SO_RCVTIMEO 0x1006, SO_NOSIGPIPE 0x1022.
+        if(m_opcao(s,i32(0xffff),i32(0x1006),tempo,u32(16))!=i32(0) || m_opcao(s,i32(0xffff),i32(0x1005),tempo,u32(16))!=i32(0) ||
+           m_opcao(s,i32(0xffff),i32(0x1022),um,u32(4))!=i32(0)){m_close(s);return FALHA;}
+        if(m_connect(s,a,u32(16))!=i32(0)){m_close(s);return RECUSADA;}
+        let enviados:int=0;
+        while(enviados<tamanho){
+            own parte:*byte=alloc<byte>(tamanho-enviados);
+            for(let i:int=0;i<tamanho-enviados;i++){parte[i]=pedido[enviados+i];}
+            val n:int=m_send(s,parte,tamanho-enviados,i32(0));
+            if(n<=0){m_close(s);if(int(m_errno()[0])==35){return PRAZO;}return FALHA;}
+            enviados+=n;
+        }
+        while(true){
+            val n:int=m_recv(s,bloco,16384,i32(0));
+            if(n==0){break;}
+            if(n<0){m_close(s);if(int(m_errno()[0])==35){return PRAZO;}return FALHA;}
+            if(resposta.size()+n>limite){m_close(s);return GRANDE;}
+            resposta.append(slice_of(bloco,0,n));
+        }
+        m_close(s);
+    }
+    return OK;
+}
 }
 
 /// Envia `pedido` a 127.0.0.1:`porta` e lê a resposta inteira (até o serviço

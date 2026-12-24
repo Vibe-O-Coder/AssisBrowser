@@ -13,12 +13,13 @@ jobs:
           git remote add origin https://github.com/${{ github.repository }}
           git fetch -q --depth 1 origin "${{ github.event.pull_request.head.ref || github.ref_name }}"
           git checkout -q FETCH_HEAD
-      - name: Compilador AssisScript (master)
-        uses: actions/checkout@v4
-        with:
-          repository: Vibe-O-Coder/AssisScript
-          ref: master
-          path: .assisscript
+      - name: Compilador AssisScript (ramo do PR ou master)
+        run: |
+          # Um PR que depende de mudança na stdlib do AssisScript usa o ramo de mesmo nome, se existir.
+          git init -q .assisscript
+          git -C .assisscript fetch -q --depth 1 https://github.com/Vibe-O-Coder/AssisScript "${{ github.event.pull_request.head.ref || github.ref_name }}" ||
+            git -C .assisscript fetch -q --depth 1 https://github.com/Vibe-O-Coder/AssisScript master
+          git -C .assisscript checkout -q FETCH_HEAD
       - name: HTDL (main)
         uses: actions/checkout@v4
         with:
@@ -72,6 +73,7 @@ jobs:
           .assisscript/bin/assis build --target windows-x64 assisbrowser-rede.assis -o assisbrowser-rede.exe
           .assisscript/bin/assis build --target windows-x64 assisbrowser-scripts.assis -o assisbrowser-scripts.exe
           .assisscript/bin/assis build --target macos-arm64 assisbrowser.assis -o assisbrowser-macos-arm64
+          .assisscript/bin/assis build --target macos-arm64 assisbrowser-rede.assis -o assisbrowser-rede-macos-arm64
           .assisscript/bin/assis build --target macos-x64 assisbrowser.assis -o assisbrowser-macos-x64
       - uses: actions/upload-artifact@v4
         with:
@@ -100,6 +102,7 @@ jobs:
           name: assisbrowser-macos
           path: |
             assisbrowser-macos-arm64
+            assisbrowser-rede-macos-arm64
             assisbrowser-macos-x64
       - uses: actions/upload-artifact@v4
         with:
@@ -154,8 +157,13 @@ jobs:
           name: assisbrowser-macos
       - name: Janela Cocoa (Apple Silicon)
         run: |
-          chmod +x assisbrowser-macos-arm64
-          python3 tests/test-janela-macos.py assisbrowser-macos-arm64
+          mkdir -p mac && cp assisbrowser-macos-arm64 mac/assisbrowser && cp assisbrowser-rede-macos-arm64 mac/assisbrowser-rede
+          chmod +x mac/assisbrowser mac/assisbrowser-rede
+          python3 tests/test-janela-macos.py mac/assisbrowser
+      - name: Rede no macOS (processo de rede e libcurl)
+        run: python3 tests/test-rede-macos.py mac/assisbrowser
+      - name: Busca pela barra no macOS (conexão local)
+        run: python3 tests/test-busca-windows.py mac/assisbrowser
       - uses: actions/upload-artifact@v4
         if: always()
         with:
