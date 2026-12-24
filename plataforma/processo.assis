@@ -9,6 +9,7 @@ namespace processo;
 //
 // Linux: posix_spawn com ambiente vazio (nada de proxy ou variável herdada).
 // Windows: CreateProcessW sem janela, só os dois canos herdáveis.
+// macOS: posix_spawn com POSIX_SPAWN_CLOEXEC_DEFAULT e ambiente vazio.
 import "std/binary.assis";
 
 public const FALHA:int= -1;     // não abriu (executável ausente, sem memória)
@@ -194,10 +195,92 @@ public safe fn extensao():borrow(static) slice<byte>{return utf8(".exe");}
 }
 
 platform("macos"){
-safe fn nativo_abrir(borrow caminho:*byte,borrow chave:slice<byte>,borrow ambiente:slice<byte>,borrow mut estado:*int,prazo_ms:int):int{return FALHA;}
-safe fn nativo_vivo(borrow estado:*int):bool{return false;}
-safe fn nativo_fechar(borrow mut estado:*int):void{}
-public safe fn executavel(borrow mut saida:binary::Buffer):bool{saida.clear();return false;}
+extern("/usr/lib/libSystem.B.dylib","unused.dll","pipe") fn m_pipe(borrow mut fds:*i32):i32;
+extern("/usr/lib/libSystem.B.dylib","unused.dll","close") fn m_close(fd:i32):i32;
+extern("/usr/lib/libSystem.B.dylib","unused.dll","write") fn m_write(fd:i32,borrow dados:*byte,n:u64):int;
+extern("/usr/lib/libSystem.B.dylib","unused.dll","read") fn m_read(fd:i32,borrow mut dados:*byte,n:u64):int;
+extern("/usr/lib/libSystem.B.dylib","unused.dll","poll") fn m_poll(borrow mut fds:*i32,n:u32,ms:i32):i32;
+extern("/usr/lib/libSystem.B.dylib","unused.dll","waitpid") fn m_waitpid(pid:i32,borrow mut estado:*i32,flags:i32):i32;
+extern("/usr/lib/libSystem.B.dylib","unused.dll","_NSGetExecutablePath") fn m_caminho(borrow mut saida:*byte,borrow mut n:*u32):i32;
+extern("/usr/lib/libSystem.B.dylib","unused.dll","realpath") fn m_real(borrow caminho:*byte,borrow mut saida:*byte):u64;
+extern("/usr/lib/libSystem.B.dylib","unused.dll","posix_spawn_file_actions_init") fn m_acoes(borrow mut acoes:*byte):i32;
+extern("/usr/lib/libSystem.B.dylib","unused.dll","posix_spawn_file_actions_adddup2") fn m_dup2(borrow mut acoes:*byte,fd:i32,novo:i32):i32;
+extern("/usr/lib/libSystem.B.dylib","unused.dll","posix_spawn_file_actions_destroy") fn m_acoes_fim(borrow mut acoes:*byte):i32;
+extern("/usr/lib/libSystem.B.dylib","unused.dll","posix_spawnattr_init") fn m_attr(borrow mut a:*byte):i32;
+extern("/usr/lib/libSystem.B.dylib","unused.dll","posix_spawnattr_setflags") fn m_attr_flags(borrow mut a:*byte,flags:i16):i32;
+extern("/usr/lib/libSystem.B.dylib","unused.dll","posix_spawnattr_destroy") fn m_attr_fim(borrow mut a:*byte):i32;
+extern("/usr/lib/libSystem.B.dylib","unused.dll","posix_spawn") fn m_spawn(borrow mut pid:*i32,borrow caminho:*byte,borrow acoes:*byte,borrow attr:*byte,borrow argv:*u64,borrow envp:*u64):i32;
+
+/// estado: [pid, fd da entrada do auxiliar]. Sem pipe2 no macOS: POSIX_SPAWN_CLOEXEC_DEFAULT
+/// faz o auxiliar herdar só as pontas duplicadas em 0 e 1.
+safe fn nativo_abrir(borrow caminho:*byte,borrow chave:slice<byte>,borrow ambiente:slice<byte>,borrow mut estado:*int,prazo_ms:int):int{
+    own entrada:*i32=alloc<i32>(2);own saida:*i32=alloc<i32>(2);
+    // posix_spawn_file_actions_t e posix_spawnattr_t são ponteiros no macOS.
+    own acoes:*byte=alloc<byte>(64);own atributos:*byte=alloc<byte>(64);own pid:*i32=alloc<i32>(1);
+    own argv:*u64=alloc<u64>(2);own envp:*u64=alloc<u64>(2);
+    own variavel:*byte=alloc<byte>(len(ambiente)+1);
+    for(let i:int=0;i<len(ambiente);i++){variavel[i]=ambiente[i];}variavel[len(ambiente)]=byte(0);
+    own linha:*byte=alloc<byte>(len(chave)+1);
+    for(let i:int=0;i<len(chave);i++){linha[i]=chave[i];}linha[len(chave)]=byte(10);
+    own bloco:*byte=alloc<byte>(16);own lido:binary::Buffer=new binary::Buffer();
+    own espera:*i32=alloc<i32>(2);
+    unsafe{
+        if(m_pipe(entrada)!=i32(0)){return FALHA;}
+        if(m_pipe(saida)!=i32(0)){m_close(entrada[0]);m_close(entrada[1]);return FALHA;}
+        argv[0]=address_of(caminho);argv[1]=u64(0);envp[0]=u64(0);envp[1]=u64(0);
+        if(len(ambiente)>0){envp[0]=address_of(variavel);}
+        let ok:bool=m_acoes(acoes)==i32(0) && m_attr(atributos)==i32(0);
+        ok=ok && m_attr_flags(atributos,i16(0x4000))==i32(0);             // POSIX_SPAWN_CLOEXEC_DEFAULT
+        ok=ok && m_dup2(acoes,entrada[0],i32(0))==i32(0) && m_dup2(acoes,saida[1],i32(1))==i32(0);
+        ok=ok && m_spawn(pid,caminho,acoes,atributos,argv,envp)==i32(0);
+        m_acoes_fim(acoes);m_attr_fim(atributos);
+        m_close(entrada[0]);m_close(saida[1]);
+        if(!ok){m_close(entrada[1]);m_close(saida[0]);return FALHA;}
+        estado[0]=int(pid[0]);estado[1]=int(entrada[1]);
+        if(m_write(entrada[1],linha,u64(len(chave)+1))!=len(chave)+1){m_close(saida[0]);return MUDO;}
+        val fim:int=monotonic_ms()+prazo_ms;
+        while(lido.size()<16){
+            val resta:int=fim-monotonic_ms();
+            if(resta<=0){m_close(saida[0]);return MUDO;}
+            espera[0]=saida[0];espera[1]=i32(1);
+            if(m_poll(espera,u32(1),i32(resta))<=i32(0)){continue;}
+            val n:int=m_read(saida[0],bloco,u64(16));
+            if(n<=0){break;}
+            lido.append(slice_of(bloco,0,n));
+            if(bloco[n-1]==10){break;}
+        }
+        m_close(saida[0]);
+    }
+    return porta_de(lido.as_slice());
+}
+safe fn nativo_vivo(borrow estado:*int):bool{
+    if(estado[0]<=0){return false;}
+    own s:*i32=alloc<i32>(1);
+    unsafe{return m_waitpid(i32(estado[0]),s,i32(1))==i32(0);}   // WNOHANG
+}
+safe fn nativo_fechar(borrow mut estado:*int):void{
+    own s:*i32=alloc<i32>(1);
+    unsafe{
+        if(estado[1]>0){m_close(i32(estado[1]));}
+        if(estado[0]>0){
+            val fim:int=monotonic_ms()+1000;
+            while(monotonic_ms()<fim && m_waitpid(i32(estado[0]),s,i32(1))==i32(0)){sleep_ms(10);}
+        }
+    }
+    estado[0]=0;estado[1]=0;
+}
+public safe fn executavel(borrow mut saida:binary::Buffer):bool{
+    saida.clear();
+    own b:*byte=alloc<byte>(4096);own n:*u32=alloc<u32>(1);n[0]=u32(4095);own r:*byte=alloc<byte>(4096);
+    unsafe{
+        if(m_caminho(b,n)!=i32(0)){return false;}
+        // Caminho absoluto e sem links (o executável pode ter sido chamado por um caminho relativo).
+        if(m_real(b,r)==u64(0)){return false;}
+    }
+    let k:int=0;while(k<4096 && r[k]!=byte(0)){k++;}
+    if(k==0 || k>=4096){return false;}
+    saida.append(slice_of(r,0,k));return true;
+}
 public safe fn extensao():borrow(static) slice<byte>{return utf8("");}
 }
 

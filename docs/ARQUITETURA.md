@@ -123,8 +123,11 @@ A. **Janela nativa** (feito em 0.2.0 para Linux X11 e Windows, sem DLL em C:
    por valor (setContentSize: com dois doubles), NSPoint/NSRect lidos por
    NSInvocation, laço com nextEventMatchingMask (como o PeekMessage), pixels
    num CGImage BGRX posto na camada da contentView; Command vale como Ctrl.
-   Falta no macOS: Retina em resolução cheia (a camada amplia), IME,
-   NSAccessibility, rede e scripts (processos auxiliares). Faltam também
+   Rede (0.14.2): processo de rede por posix_spawn e
+   libcurl, conexão local (WebAssis) pela libSystem. Falta no macOS: Retina
+   em resolução cheia (a camada amplia; a moldura e a página teriam de ser
+   desenhadas em escala), IME, NSAccessibility e scripts (biblioteca do
+   sandbox para o sistema). Faltam também
    Wayland e cursores. Foco por Tab (feito em 0.3.0): Tab e
    Shift+Tab passam por links em bloco, botões e inputs; o foco ganha
    contorno, a página rola até ele e Esc tira o foco antes de fechar.
