@@ -43,7 +43,7 @@ public pure fn papel_msaa(p:int):int{
     if(p==acessibilidade::ABA){return 0x25;}               // PAGETAB
     if(p==acessibilidade::BOTAO || p==acessibilidade::RESUMO){return 0x2b;}
     if(p==acessibilidade::LINK){return 0x1e;}
-    if(p==acessibilidade::IMAGEM){return 0x28;}
+    if(p==acessibilidade::IMAGEM || p==acessibilidade::OBJETO_3D){return 0x28;}   // GRAPHIC
     if(p==acessibilidade::LISTA || p==acessibilidade::DEFINICOES){return 0x21;}
     if(p==acessibilidade::ITEM || p==acessibilidade::TERMO || p==acessibilidade::DEFINICAO){return 0x22;}
     if(p==acessibilidade::CAIXA_MARCAR){return 0x2c;}
@@ -76,7 +76,7 @@ public pure fn estados_msaa(p:int,e:int):int{
         p==acessibilidade::CAIXA_MARCAR || p==acessibilidade::OPCAO || p==acessibilidade::FAIXA ||
         p==acessibilidade::CAMPO || p==acessibilidade::CAMPO_NUMERO || p==acessibilidade::AREA_TEXTO ||
         p==acessibilidade::CAMPO_SENHA || p==acessibilidade::CAMPO_ENDERECO || p==acessibilidade::ESCOLHA ||
-        p==acessibilidade::RESUMO || p==acessibilidade::ABA)){s=s|0x100000;}
+        p==acessibilidade::RESUMO || p==acessibilidade::ABA || p==acessibilidade::OBJETO_3D)){s=s|0x100000;}
     if(p==acessibilidade::TITULO || p==acessibilidade::PARAGRAFO || p==acessibilidade::ROTULO){s=s|0x40;}   // READONLY
     return s;
 }

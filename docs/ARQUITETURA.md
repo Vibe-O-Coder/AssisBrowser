@@ -118,7 +118,7 @@ daqui.
 A. **Janela nativa** (feito em 0.2.0 para Linux X11 e Windows, sem DLL em C:
    o AssisScript chama Xlib e user32/gdi32 direto pela ABI C). A janela
    apresenta a tela inteira como bitmap; o Windows lê tudo da fila de
-   mensagens (o único callback é o WM_GETOBJECT do MSAA). macOS (0.12.3):
+   mensagens (o único callback é o WM_GETOBJECT do MSAA). macOS (0.14.1):
    Cocoa por objc_msgSend, sem Objective-C compilado. NSWindow sem estrutura
    por valor (setContentSize: com dois doubles), NSPoint/NSRect lidos por
    NSInvocation, laço com nextEventMatchingMask (como o PeekMessage), pixels
@@ -571,6 +571,36 @@ Primeiro passo da etapa 5 (FS/SSC 1.0).
   atingido; cada movimento do ponteiro vira `cena3d::no_plano` na mesma
   profundidade (plano de frente para a câmera) e `drag_space`. Soltar usa o
   `release` de sempre, que solta também o corpo de cena.
-- **Falta:** foco e teclado para os model (acessibilidade), AssisWeb na cena,
-  culling e resolução dinâmica.
+- **Falta:** AssisWeb na cena.
+
+## Cenas 3D acessíveis (0.13.0)
+
+- **Nomes:** `pageframe` guarda o `alt` de cada model no conteúdo do quadro
+  (item p+28/p+29; `scene_item_name`, `scene_item_named`). Uma scene com algum
+  model com nome é elegível para o Tab (`eligible`, `scene_named`).
+- **Árvore:** `acessibilidade.Arvore.montar` põe, depois do grupo da scene, um
+  nó `OBJETO_3D` por model com nome (AT-SPI: papel imagem, focável), com a caixa
+  de `cena3d::retangulo` (os 8 cantos projetados pela câmera do desenho).
+- **Teclado:** `Aba.tecla_na_cena` (setas escolhem; Enter/Espaço agarram com
+  `grab_space` no centro do corpo; setas e PageUp/PageDown movem 0.25 por
+  `drag_space`; Enter/Espaço/Esc soltam). A escolha vive na aba (`modelo_foco`)
+  e é copiada para cada quadro novo (`set_scene_focus`); o pintor desenha o
+  contorno de foco em volta da projeção. Tab ou Esc soltam e limpam a escolha.
+
+## Culling e resolução dinâmica (0.14.0)
+
+- **Culling:** `cena3d::fora_da_vista` leva os 8 cantos da forma (tamanho 1;
+  o plano fino em y) ao espaço da câmera; o model sai do desenho quando todos
+  ficam fora de um mesmo plano da pirâmide (perto e as quatro bordas, o mesmo
+  `Quadro.lado` do recorte) ou todos além de `far`. Modelos `.glb` ainda não
+  passam pelo culling (falta a caixa do arquivo).
+- **Metade da resolução:** com `Frame.scene_scale() == 2`, `cena3d::desenhar`
+  cria uma tela de metade do tamanho da área visível da scene, copia uma
+  amostra do fundo, desenha nela com o alvo pela metade e amplia cada pixel
+  para 2x2 na tela.
+- **Ajuste:** o laço da janela mede `desenhar` com `monotonic_ms` e chama
+  `Aba.medir_quadro`: acima de 20 ms a escala vai a 2; em 2, volta a 1 quando 4
+  vezes o tempo medido fica abaixo de 10 ms. A aba copia a escala para cada
+  quadro novo. `--escala-3d` fixa a escala (e desliga o ajuste); `--png` e
+  `--texto` usam 1.
 
