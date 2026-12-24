@@ -598,3 +598,15 @@ Primeiro passo da etapa 5 (FS/SSC 1.0).
   quadro novo. `--escala-3d` fixa a escala (e desliga o ajuste); `--png` e
   `--texto` usam 1.
 
+## Model clicável pelo AssisWeb (0.15.0)
+
+- **Ponteiro:** `Aba.clicar` tenta antes `clique_na_cena`: `pageframe.scene_at`
+  acha a scene, `cena3d::escolher` o model sob o raio, e `clique_no_modelo` roda
+  `Script.clicar(no)` seguido de `depois_do_script` (o mesmo caminho do clique
+  num elemento). O atributo `on:click` continua recusado no model (203); o
+  handler vem só da API `node.onClick`.
+- **Teclado:** em `Aba.tecla_na_cena`, Enter/Espaço num model escolhido que não
+  é corpo de um mundo vira o mesmo clique.
+- **Console:** `Script.parar` não zera mais o cursor do console; antes, um
+  script parado pelo FluxStyle (por exemplo F302) mostrava de novo as linhas já
+  lidas.

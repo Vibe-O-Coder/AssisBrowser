@@ -156,6 +156,15 @@ Um `model src="casa.glb"` desenha o arquivo glTF binário vizinho da página
 atrás da câmera agora são recortados. Exemplos: `exemplos/cena-3d-luzes.htdl` e
 `exemplos/cena-3d-modelo/casa.htdl`; detalhes em [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
 
+### Peças 3D clicáveis pelo script (0.15.0)
+
+Um script AssisWeb pode pôr `onClick` num `model`
+(`document.requireById("caixa").onClick(trocar)`). Clicar na peça (escolhida pelo
+raio da câmera) ou dar Enter/Espaço nela pelo teclado roda o handler, com
+`event.target()` no model. Como o FluxStyle não tem prioridade entre seletores,
+a cor trocada pela classe vem de regras que não se sobrepõem
+(`.peca:not(.escolhida)` e `.escolhida`). Exemplo: `exemplos/assisweb/cena.htdl`.
+
 ### Cenas 3D mais leves (0.14.0)
 
 O compositor 3D pula os `model` que estão todos fora da vista (culling pela

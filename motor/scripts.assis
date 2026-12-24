@@ -37,7 +37,7 @@ public final class Script{
     fn ativo(borrow self):bool{return self.estado_atual==RODANDO;}
     fn parar(borrow mut self):void{
         if(self.pagina!=null){self.pagina.close();}
-        self.estado_atual=SEM_SCRIPT;self.detalhe_atual=0;self.total=0;self.lidos=0;
+        self.estado_atual=SEM_SCRIPT;self.detalhe_atual=0;self.total=0;
     }
     /// Marca que a página tem script que não vai rodar (`estado` = SEM_COMPILADOR...).
     fn sem_execucao(borrow mut self,estado:int,detalhe:int):void{self.parar();self.estado_atual=estado;self.detalhe_atual=detalhe;}

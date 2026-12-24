@@ -631,6 +631,8 @@ public final class Aba{
     /// muda o foco. Links ficam com quem chamou (IGNORADO).
     fn clicar(borrow mut self,x:int,y:int):int{
         if(!self.aberta){return IGNORADO;}
+        // Etapa 5 do 3D: um clique num model (pelo raio da câmera) vai para o onClick dele no script da página.
+        if(self.clique_na_cena(x,y)){return MUDOU;}
         val alvo:doctree::NodeId=self.alvo_em(x,y);val t:int=self.tipo(alvo);
         if(t==NENHUM){
             if(doctree::absent(self.foco)){return IGNORADO;}
@@ -738,7 +740,26 @@ public final class Aba{
             if(it.scene==cena && self.movimento.grab_space(it.node,it.x,it.y,it.z)){
                 self.mao_teclado=true;self.cena_mao=cena;self.mao_x=it.x;self.mao_y=it.y;self.mao_z=it.z;return MUDOU;}
         }
+        // Enter ou Espaço num model que não é corpo: o mesmo que um clique nele (onClick do script).
+        if(solta && !(tecla && a==janela::ESC) && self.modelo_foco>=0){
+            val it:pageframe::SceneItem=self.atual.scene_item_at(self.modelo_foco);
+            if(it.scene==cena && self.clique_no_modelo(it.node)){return MUDOU;}
+        }
         return IGNORADO;
+    }
+    /// O model sob (x, y) numa scene, se o script da página tem onClick nele: roda o handler.
+    private fn clique_na_cena(borrow mut self,x:int,y:int):bool{
+        if(!self.script.ativo()){return false;}
+        val caixa:int=self.atual.scene_at(self.loja.active_document(),x,y);if(caixa<0){return false;}
+        val b:pageframe::Box=self.atual.box(caixa);
+        val e:cena3d::Escolha=cena3d::escolher(self.atual,caixa,new raster::Area(b.bounds.x,b.bounds.y,b.bounds.width,b.bounds.height),x,y);
+        if(e.item<0){return false;}
+        return self.clique_no_modelo(self.atual.scene_item_at(e.item).node);
+    }
+    private fn clique_no_modelo(borrow mut self,no:doctree::NodeId):bool{
+        if(!self.script.ativo() || !self.script.clicar(no)){return false;}
+        self.depois_do_script();
+        return true;
     }
     /// Rolagem que deixa o foco à vista, ou -1 se ele já está na tela.
     fn rolagem_do_foco(borrow self):int{
