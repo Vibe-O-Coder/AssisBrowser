@@ -3,7 +3,7 @@ import "../motor/raster.assis";
 import "std/binary.assis";
 
 // Janela nativa do AssisBrowser, escrita em AssisScript puro sobre a ABI C
-// do sistema: Xlib no Linux e user32/gdi32 no Windows. O navegador desenha
+// do sistema: Xlib no Linux, user32/gdi32 no Windows e Cocoa (objc_msgSend) no macOS. O navegador desenha
 // tudo na raster::Tela e a janela só recebe os pixels prontos (BGRX).
 //
 // O estado nativo fica num vetor de inteiros, igual nos dois sistemas:
@@ -415,17 +415,222 @@ safe fn nativo_fechar(borrow mut e:*int):void{
 
 // ======================================================================
 platform("macos"){
-safe fn nativo_disponivel():bool{return false;}
-safe fn nativo_abrir(largura:int,altura:int,borrow titulo:slice<byte>,borrow mut e:*int):int{return -3;}
-safe fn nativo_esperar(borrow mut e:*int,ms:int,borrow mut x:*byte,borrow mut ev:*int):int{return -3;}
-safe fn nativo_apresentar(borrow mut e:*int,borrow mut pixels:*byte,largura:int,altura:int):int{return -3;}
-safe fn nativo_titulo(borrow mut e:*int,borrow titulo:slice<byte>):void{}
-safe fn nativo_fechar(borrow mut e:*int):void{}
-safe fn nativo_copiar(borrow mut e:*int,borrow texto:slice<byte>):int{return -3;}
-safe fn nativo_atender(borrow mut e:*int,borrow x:*byte,borrow texto:slice<byte>):void{}
+// Cocoa pela ABI C: objc_msgSend com o protótipo certo de cada chamada (no
+// ARM64 isso é obrigatório) e nenhuma estrutura passada por valor maior que
+// NSSize (dois doubles vão em registradores de ponto flutuante nos dois
+// destinos). Resultados NSPoint/NSRect vêm por NSInvocation.getReturnValue.
+// Pixels: CGImage (BGRX) posto como conteúdo da camada da contentView.
+// Estado: [0] NSApp [1] NSWindow [2] contentView [4] largura [5] altura
+//         [8] aberta [10] minimizada [11] espaço de cor RGB
+extern("/usr/lib/libobjc.A.dylib","unused.dll","objc_getClass") fn m_classe(borrow nome:*byte):u64;
+extern("/usr/lib/libobjc.A.dylib","unused.dll","sel_registerName") fn m_sel(borrow nome:*byte):u64;
+extern("/usr/lib/libobjc.A.dylib","unused.dll","objc_autoreleasePoolPush") fn m_pool():u64;
+extern("/usr/lib/libobjc.A.dylib","unused.dll","objc_autoreleasePoolPop") fn m_pool_fim(p:u64):void;
+extern("/usr/lib/libobjc.A.dylib","unused.dll","objc_msgSend") fn m0(o:u64,s:u64):u64;
+extern("/usr/lib/libobjc.A.dylib","unused.dll","objc_msgSend") fn m1(o:u64,s:u64,a:u64):u64;
+extern("/usr/lib/libobjc.A.dylib","unused.dll","objc_msgSend") fn m2(o:u64,s:u64,a:u64,b:u64):u64;
+extern("/usr/lib/libobjc.A.dylib","unused.dll","objc_msgSend") fn m4(o:u64,s:u64,a:u64,b:u64,c:u64,d:u64):u64;
+extern("/usr/lib/libobjc.A.dylib","unused.dll","objc_msgSend") fn m_texto(o:u64,s:u64,borrow c:*byte):u64;
+extern("/usr/lib/libobjc.A.dylib","unused.dll","objc_msgSend") fn m_buffer(o:u64,s:u64,borrow mut b:*byte):void;
+extern("/usr/lib/libobjc.A.dylib","unused.dll","objc_msgSend") fn m_duplo(o:u64,s:u64,x:f64):u64;
+extern("/usr/lib/libobjc.A.dylib","unused.dll","objc_msgSend") fn m_dois_duplos(o:u64,s:u64,x:f64,y:f64):void;
+extern("/usr/lib/libobjc.A.dylib","unused.dll","objc_msgSend") fn m_f(o:u64,s:u64):f64;
+extern("/System/Library/Frameworks/AppKit.framework/AppKit","unused.dll","NSApplicationLoad") fn m_appkit():i8;
+extern("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation","unused.dll","CFDataCreate") fn m_dados(a:u64,borrow b:*byte,n:i64):u64;
+extern("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation","unused.dll","CFRelease") fn m_soltar(o:u64):void;
+extern("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics","unused.dll","CGColorSpaceCreateDeviceRGB") fn m_rgb():u64;
+extern("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics","unused.dll","CGDataProviderCreateWithCFData") fn m_provedor(d:u64):u64;
+extern("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics","unused.dll","CGImageCreate") fn m_imagem(l:u64,a:u64,bits:u64,bpp:u64,linha:u64,cor:u64,info:u32,prov:u64,decode:u64,interp:i8,intencao:i32):u64;
+
+safe fn nativo_disponivel():bool{return true;}
+
+safe fn c_texto(borrow texto:slice<byte>,borrow mut saida:*byte):void{
+    for(let i:int=0;i<len(texto) && i+1<len(saida);i++){saida[i]=texto[i];}
+    saida[raster_min(len(texto),len(saida)-1)]=byte(0);
+}
+pure fn raster_min(a:int,b:int):int{if(a<b){return a;}return b;}
+safe fn classe(borrow nome:slice<byte>):u64{own c:*byte=alloc<byte>(len(nome)+1);c_texto(nome,c);let r:u64=u64(0);unsafe{r=m_classe(c);}return r;}
+safe fn sel(borrow nome:slice<byte>):u64{own c:*byte=alloc<byte>(len(nome)+1);c_texto(nome,c);let r:u64=u64(0);unsafe{r=m_sel(c);}return r;}
+safe fn ns_texto(borrow texto:slice<byte>):u64{
+    own c:*byte=alloc<byte>(len(texto)+1);c_texto(texto,c);
+    let r:u64=u64(0);unsafe{r=m_texto(classe("NSString"),sel("stringWithUTF8String:"),c);}return r;
+}
+/// Resultado em memória (NSPoint, NSRect) de um método sem argumentos, por NSInvocation.
+safe fn por_invocacao(o:u64,borrow nome:slice<byte>,borrow mut saida:*byte):void{
+    unsafe{
+        val s:u64=sel(nome);
+        val assinatura:u64=m1(o,sel("methodSignatureForSelector:"),s);
+        val inv:u64=m1(classe("NSInvocation"),sel("invocationWithMethodSignature:"),assinatura);
+        m1(inv,sel("setSelector:"),s);m1(inv,sel("invokeWithTarget:"),o);
+        m_buffer(inv,sel("getReturnValue:"),saida);
+    }
+}
+/// Parte inteira do double guardado em `m[em..em+8]` (coordenadas: sem passar por f64).
+safe fn inteiro(borrow m:*byte,em:int):int{
+    let bits:int=0;for(let k:int=0;k<7;k++){bits|=int(m[em+k])<<(8*k);}
+    val alto:int=int(m[em+7]);
+    val expoente:int=((alto&0x7f)<<4)|((bits>>52)&15);
+    if(expoente==0){return 0;}
+    val mantissa:int=(bits&0xfffffffffffff)|(1<<52);
+    val desloca:int=expoente-1075;
+    let v:int=0;
+    if(desloca>=0){if(desloca<11){v=mantissa<<desloca;}}else if(desloca> -64){v=mantissa>>(-desloca);}
+    if((alto&0x80)!=0){v= -v;}
+    return v;
+}
+/// Tamanho atual da área de conteúdo (pontos), em e[4], e[5]. true se mudou.
+safe fn medir(borrow mut e:*int):bool{
+    own r:*byte=alloc<byte>(32);por_invocacao(u64(e[2]),"bounds",r);
+    val l:int=inteiro(r,16);val a:int=inteiro(r,24);
+    if(l>0 && a>0 && (l!=e[4] || a!=e[5])){e[4]=l;e[5]=a;return true;}
+    return false;
 }
 
-/// Há janela nativa neste sistema (Linux com X11, Windows). macOS ainda não.
+safe fn nativo_abrir(largura:int,altura:int,borrow titulo:slice<byte>,borrow mut e:*int):int{
+    unsafe{
+        m_appkit();
+        val pool:u64=m_pool();
+        val app:u64=m0(classe("NSApplication"),sel("sharedApplication"));
+        if(app==u64(0)){m_pool_fim(pool);return -3;}
+        m1(app,sel("setActivationPolicy:"),u64(0));               // NSApplicationActivationPolicyRegular
+        m0(app,sel("finishLaunching"));
+        val janela:u64=m0(m0(classe("NSWindow"),sel("alloc")),sel("init"));
+        if(janela==u64(0)){m_pool_fim(pool);return -4;}
+        m1(janela,sel("setStyleMask:"),u64(15));                    // titled|closable|miniaturizable|resizable
+        m1(janela,sel("setReleasedWhenClosed:"),u64(0));
+        m_dois_duplos(janela,sel("setContentSize:"),f64(largura),f64(altura));
+        m0(janela,sel("center"));
+        m1(janela,sel("setTitle:"),ns_texto(titulo));
+        val vista:u64=m0(janela,sel("contentView"));
+        m1(vista,sel("setWantsLayer:"),u64(1));
+        m1(janela,sel("makeKeyAndOrderFront:"),u64(0));
+        m1(app,sel("activateIgnoringOtherApps:"),u64(1));
+        e[0]=int(app);e[1]=int(janela);e[2]=int(vista);e[4]=largura;e[5]=altura;e[8]=1;e[10]=0;e[11]=int(m_rgb());
+        m_pool_fim(pool);
+    }
+    return 0;
+}
+
+/// Tecla de controle pelo keyCode do macOS (0 = não é especial).
+pure fn tecla_mac(k:int):int{
+    if(k==53){return ESC;}if(k==36 || k==76){return ENTER;}if(k==48){return TAB;}if(k==51){return APAGAR;}
+    if(k==123){return ESQUERDA;}if(k==124){return DIREITA;}if(k==125){return BAIXO;}if(k==126){return CIMA;}
+    if(k==116){return PAGINA_CIMA;}if(k==121){return PAGINA_BAIXO;}if(k==115){return INICIO;}if(k==119){return FIM;}
+    if(k==96){return F5;}if(k==98){return F7;}if(k==117){return SUPRIMIR;}
+    return 0;
+}
+safe fn nativo_esperar(borrow mut e:*int,ms:int,borrow mut m:*byte,borrow mut ev:*int):int{
+    ev[0]=NADA;ev[1]=0;ev[2]=0;ev[3]=0;
+    if(e[8]==0){ev[0]=FECHAR;return 1;}
+    let r:int=0;
+    unsafe{
+        val pool:u64=m_pool();
+        val app:u64=u64(e[0]);val janela:u64=u64(e[1]);
+        val ate:u64=m_duplo(classe("NSDate"),sel("dateWithTimeIntervalSinceNow:"),f64(ms)/1000.0);
+        val evento:u64=m4(app,sel("nextEventMatchingMask:untilDate:inMode:dequeue:"),u64(0xffffffff),ate,ns_texto("kCFRunLoopDefaultMode"),u64(1));
+        if(evento!=u64(0)){
+            r=1;traduzir(e,evento,ev);
+            m1(app,sel("sendEvent:"),evento);
+        }
+        m0(app,sel("updateWindows"));
+        if((int(m0(janela,sel("isVisible")))&255)==0 && (int(m0(janela,sel("isMiniaturized")))&255)==0){e[8]=0;ev[0]=FECHAR;r=1;}
+        else{
+            e[10]=int(m0(janela,sel("isMiniaturized")))&255;
+            if(ev[0]==NADA && medir(e)){ev[0]=TAMANHO;ev[1]=e[4];ev[2]=e[5];r=1;}
+        }
+        m_pool_fim(pool);
+    }
+    return r;
+}
+
+/// NSEvent -> Evento. Command conta como Ctrl (atalhos do Mac).
+safe fn traduzir(borrow mut e:*int,evento:u64,borrow mut ev:*int):void{
+    unsafe{
+        val tipo:int=int(m0(evento,sel("type")));
+        val flags:int=int(m0(evento,sel("modifierFlags")));
+        let mods:int=0;
+        if((flags&(1<<17))!=0){mods|=SHIFT;}if((flags&((1<<18)|(1<<20)))!=0){mods|=CTRL;}if((flags&(1<<19))!=0){mods|=ALT;}
+        if(tipo==10){                                                // KeyDown
+            val codigo:int=int(m0(evento,sel("keyCode")))&0xffff;
+            val especial:int=tecla_mac(codigo);
+            if(especial!=0){ev[0]=TECLA;ev[1]=especial;ev[2]=mods;return;}
+            if((mods&(CTRL|ALT))!=0){
+                let c:int=ponto_de(m0(evento,sel("charactersIgnoringModifiers")));
+                if(c>=97 && c<=122){c-=32;}
+                if(c>=32 && c<127){ev[0]=TECLA;ev[1]=c;ev[2]=mods;}
+                return;
+            }
+            val c:int=ponto_de(m0(evento,sel("characters")));
+            if(c>=32 && c!=127 && (c<0xf700 || c>0xf8ff)){ev[0]=TEXTO;ev[1]=c;}
+            return;
+        }
+        if(tipo==22){                                                // ScrollWheel
+            val d:f64=m_f(evento,sel("scrollingDeltaY"));
+            if(d>0.0){ev[0]=RODA;ev[1]= -1;}else if(d<0.0){ev[0]=RODA;ev[1]=1;}
+            return;
+        }
+        val mouse:bool=tipo==1 || tipo==2 || tipo==3 || tipo==4 || tipo==5 || tipo==6 || tipo==7 || tipo==25 || tipo==26 || tipo==27;
+        if(!mouse){return;}
+        own p:*byte=alloc<byte>(16);por_invocacao(evento,"locationInWindow",p);
+        val x:int=inteiro(p,0);val y:int=e[5]-inteiro(p,8);
+        ev[1]=x;ev[2]=y;
+        if(tipo==1){ev[0]=CLIQUE;ev[3]=1;if((flags&(1<<18))!=0){ev[3]=3;}}
+        else if(tipo==3){ev[0]=CLIQUE;ev[3]=3;}
+        else if(tipo==25){ev[0]=CLIQUE;ev[3]=2;}
+        else if(tipo==2){ev[0]=SOLTAR;ev[3]=1;}
+        else if(tipo==4){ev[0]=SOLTAR;ev[3]=3;}
+        else if(tipo==26){ev[0]=SOLTAR;ev[3]=2;}
+        else{ev[0]=MOVER;}
+    }
+}
+/// Primeiro caractere (unidade UTF-16) de um NSString; 0 se vazio.
+safe fn ponto_de(s:u64):int{
+    if(s==u64(0)){return 0;}
+    let c:int=0;
+    unsafe{if(int(m0(s,sel("length")))>0){c=int(m1(s,sel("characterAtIndex:"),u64(0)))&0xffff;}}
+    return c;
+}
+
+safe fn nativo_apresentar(borrow mut e:*int,borrow mut pixels:*byte,largura:int,altura:int):int{
+    unsafe{
+        val pool:u64=m_pool();
+        val dados:u64=m_dados(u64(0),pixels,i64(largura*altura*4));
+        val prov:u64=m_provedor(dados);
+        // kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little: BGRX na memória.
+        val imagem:u64=m_imagem(u64(largura),u64(altura),u64(8),u64(32),u64(largura*4),u64(e[11]),u32(6|0x2000),prov,u64(0),i8(0),i32(0));
+        if(imagem!=u64(0)){
+            val camada:u64=m0(u64(e[2]),sel("layer"));
+            if(camada!=u64(0)){m1(camada,sel("setContents:"),imagem);}
+            m_soltar(imagem);
+        }
+        m_soltar(prov);m_soltar(dados);
+        m_pool_fim(pool);
+        if(imagem==u64(0)){return -6;}
+    }
+    return 0;
+}
+safe fn nativo_titulo(borrow mut e:*int,borrow titulo:slice<byte>):void{
+    unsafe{val pool:u64=m_pool();m1(u64(e[1]),sel("setTitle:"),ns_texto(titulo));m_pool_fim(pool);}
+}
+safe fn nativo_copiar(borrow mut e:*int,borrow texto:slice<byte>):int{
+    let ok:int=0;
+    unsafe{
+        val pool:u64=m_pool();
+        val quadro:u64=m0(classe("NSPasteboard"),sel("generalPasteboard"));
+        m0(quadro,sel("clearContents"));
+        ok=int(m2(quadro,sel("setString:forType:"),ns_texto(texto),ns_texto("public.utf8-plain-text")))&255;
+        m_pool_fim(pool);
+    }
+    if(ok==0){return -5;}return 0;
+}
+safe fn nativo_atender(borrow mut e:*int,borrow x:*byte,borrow texto:slice<byte>):void{}
+safe fn nativo_fechar(borrow mut e:*int):void{
+    if(e[8]==0){return;}e[8]=0;
+    unsafe{val pool:u64=m_pool();m0(u64(e[1]),sel("close"));m_pool_fim(pool);}
+}
+}
+
+/// Há janela nativa neste sistema (Linux com X11, Windows e macOS com Cocoa).
 public safe fn disponivel():bool{return nativo_disponivel();}
 
 public final class Janela{
