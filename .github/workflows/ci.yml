@@ -116,6 +116,8 @@ jobs:
           name: assisbrowser-windows
       - name: Janela Win32
         run: python tests/test-janela-windows.py assisbrowser.exe
+      - name: Acessibilidade no Windows (MSAA, IAccessible)
+        run: python tests/test-msaa-windows.py assisbrowser.exe
       - name: Busca pela barra no Windows (Winsock em 127.0.0.1)
         run: python tests/test-busca-windows.py assisbrowser.exe
       - name: Rede no Windows (processo de rede e WinHTTP)

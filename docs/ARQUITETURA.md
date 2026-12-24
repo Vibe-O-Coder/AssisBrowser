@@ -107,8 +107,11 @@ daqui.
   centro da caixa) e Value (0 a 100). Ainda faltam: coordenadas de tela
   (vale a origem da janela), caixa de cada caractere, mudar o cursor ou o
   valor pelo leitor de tela, EditableText e acionar um link em linha (o
-  clique vai ao centro do parágrafo dele). MSAA (Windows) e NSAccessibility (macOS) são as
-  próximas fases. Também faltam IME e cursor de mão em links.
+  clique vai ao centro do parágrafo dele). No Windows, a mesma árvore vira
+  objetos IAccessible (MSAA, plataforma/msaa.assis, 0.12.2): papel, nome,
+  valor, estados, posição na tela, foco, accHitTest e accDoDefaultAction.
+  Faltam UI Automation e IAccessible2 (texto por caractere).
+  NSAccessibility (macOS) vem com a janela Cocoa. Também faltam IME e cursor de mão em links.
 
 ## Próximas etapas
 
@@ -214,8 +217,10 @@ um nível. Regras:
   montou, e a página nunca a lê.
 
 `--arvore` imprime a moldura (janela, aba, botões, endereço) e a árvore da
-página, um nó por linha. A proposta com as fases seguintes (AT-SPI por D-Bus em
-AssisScript, MSAA depois de `export fn` no AssisScript, NSAccessibility com a
+página, um nó por linha. O MSAA não precisou de `export fn`: a tabela de
+métodos IAccessible é feita de `c_callback` (síncronos na thread principal,
+dentro do laço de mensagens). A proposta com as fases seguintes (AT-SPI por D-Bus em
+AssisScript, MSAA, NSAccessibility com a
 janela macOS) está em https://claude.ai/artifact/W1zyNmJyr5wPW4EQERWgfy.
 
 ## Scripts AssisWeb na aba (0.8.2)
