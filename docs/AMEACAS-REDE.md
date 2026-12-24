@@ -52,8 +52,8 @@ protegem só de outros usuários.
 - **macOS** (1.0.1): o processo de rede abre por posix_spawn com
   POSIX_SPAWN_CLOEXEC_DEFAULT (só as pontas 0 e 1 passam) e ambiente vazio, e
   usa a libcurl do sistema; a conexão local é TCP em 127.0.0.1 pela libSystem.
-  O compilador de scripts ainda não roda no macOS (falta a biblioteca do
-  sandbox para o sistema).
+  Scripts (1.0.2): o compilador roda preso por `sandbox_init` com o perfil
+  pure-computation, e a memória é conferida pela biblioteca do sandbox.
 - **Impressão digital**: User-Agent, fontes e tamanho de janela são iguais
   entre pessoas, mas o tempo de resposta e o endereço IP continuam visíveis
   para o site.

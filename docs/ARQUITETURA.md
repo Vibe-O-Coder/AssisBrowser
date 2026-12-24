@@ -126,8 +126,9 @@ A. **Janela nativa** (feito em 0.2.0 para Linux X11 e Windows, sem DLL em C:
    Rede (1.0.1): processo de rede por posix_spawn e
    libcurl, conexão local (WebAssis) pela libSystem. Falta no macOS: Retina
    em resolução cheia (a camada amplia; a moldura e a página teriam de ser
-   desenhadas em escala), IME, NSAccessibility e scripts (biblioteca do
-   sandbox para o sistema). Faltam também
+   desenhadas em escala), IME e NSAccessibility. Scripts (1.0.2): o auxiliar acha a
+   libassis_worker_v1.so por DYLD_LIBRARY_PATH e o compilador entra em
+   sandbox_init (pure-computation) antes de ler a fonte. Faltam também
    Wayland e cursores. Foco por Tab (feito em 0.3.0): Tab e
    Shift+Tab passam por links em bloco, botões e inputs; o foco ganha
    contorno, a página rola até ele e Esc tira o foco antes de fechar.
