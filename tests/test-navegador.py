@@ -261,6 +261,29 @@ class Navegador(unittest.TestCase):
                                                        'objeto 3D "Bola azul"', 'objeto 3D "Tijolo verde"'])
         self.assertNotIn('objeto 3D ""', linhas)
 
+    def test_cena_3d_culling_e_meia_resolucao(self):
+        # A cena 320x240 começa em (16, 96): o centro fica em (176, 216). Um cubo meio fora da borda direita ainda
+        # aparece (o culling só tira o que está todo fora); um cubo todo fora ou atrás da câmera não muda nada.
+        cubo = '<div type="model" shape="box" id="a" alt="a"></div>'
+        borda = self.cena('culling-borda', cubo, 'style #a { x: 2.2; background: #ff0000; }')
+        self.assertTrue(((borda(330, 216) >> 16) & 255) > 120, hex(borda(330, 216)))
+        so = self.cena('culling-vazia', '', '')
+        for nome, folha in [('fora', 'style #a { x: 9; background: #ff0000; }'), ('atras', 'style #a { z: 6; background: #ff0000; }'),
+                            ('longe', 'style #a { z: -2000; background: #ff0000; }')]:
+            fora = self.cena('culling-' + nome, cubo, folha)
+            self.assertTrue(all(fora(x, y) == so(x, y) for x in range(16, 336, 8) for y in range(96, 300, 8)), nome)
+        # --escala-3d 2: a cena sai em blocos de 2x2 pixels e o resto da página fica igual.
+        pasta = TMP / 'cena-culling-borda'
+        inteira, meia = pasta / 'e1.png', pasta / 'e2.png'
+        for saida, e in [(inteira, '1'), (meia, '2')]:
+            r = rodar(pasta / 'p.htdl', '--png', saida, '--largura', 400, '--altura', 300, '--escala-3d', e)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        a, b = ler_png(inteira)[2], ler_png(meia)[2]
+        self.assertTrue(all(b(x, y) == b(x - x % 2, y - y % 2) for x in range(16, 336) for y in range(96, 300, 7)))
+        self.assertTrue(all(a(x, y) == b(x, y) for x in range(0, 400, 5) for y in range(0, 96, 5)))
+        r = rodar(pasta / 'p.htdl', '--escala-3d', '3')
+        self.assertIn('--escala-3d 1 ou 2', r.stdout)
+
     def test_cena_3d_mundo_do_sanscript_05(self):
         # SSC 0.5: a bola começa em y = 1.2 e cai até o chão fixo em y = -1; a página abre com a cena assentada.
         corpo = ('<div type="model" shape="plane" id="chao" class="chao" alt="chão"></div>'

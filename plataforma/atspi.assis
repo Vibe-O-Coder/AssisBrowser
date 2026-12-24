@@ -258,7 +258,7 @@ public final class Ponte{
         }
         if(igual(interface,application_()) && i== -1){
             if(igual(nome,"ToolkitName")){r.variante("s");r.texto("AssisBrowser");return true;}
-            if(igual(nome,"Version")){r.variante("s");r.texto("0.13.0");return true;}
+            if(igual(nome,"Version")){r.variante("s");r.texto("0.14.0");return true;}
             if(igual(nome,"AtspiVersion")){r.variante("s");r.texto("2.1");return true;}
             if(igual(nome,"Id")){r.variante("i");r.i32_(self.id);return true;}
         }

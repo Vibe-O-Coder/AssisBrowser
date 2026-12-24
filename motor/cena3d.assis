@@ -270,7 +270,38 @@ safe fn face(borrow mut tela:raster::Tela,borrow mut z:*int,area:raster::Area,bo
 /// Desenha a scene da caixa `caixa_i` do quadro na área `alvo` da tela, limitada a `recorte`.
 /// `usados` são os triângulos já desenhados nesta página.
 /// `modelos` traz as malhas dos model com src .glb (vazio quando a página não tem nenhum).
+/// Metade de um deslocamento em px, arredondada para baixo também nos negativos.
+pure fn metade(v:int):int{if(v>=0){return v/2;}return -((1-v)/2);}
+/// Desenha a scene da caixa `caixa_i` em `alvo`. Com `frame.scene_scale()` 2 (resolução dinâmica), desenha numa tela de
+/// metade do tamanho, sobre uma amostra do fundo, e amplia cada pixel para 2x2.
 public safe fn desenhar(borrow frame:pageframe::Frame,caixa_i:int,borrow mut tela:raster::Tela,alvo:raster::Area,recorte:raster::Area,usados:int,borrow modelos:glb::Modelos):Resultado{
+    if(frame.scene_scale()!=2){return desenhar_em(frame,caixa_i,tela,alvo,recorte,usados,modelos);}
+    val area:raster::Area=raster::cortar(raster::cortar(alvo,recorte),tela.inteira());
+    if(area.largura<1 || area.altura<1){return new Resultado(0,false);}
+    val w:int=(area.largura+1)/2;val h:int=(area.altura+1)/2;
+    own meia:raster::Tela=try_new raster::Tela(w,h);
+    if(meia==null || !meia.is_open()){return desenhar_em(frame,caixa_i,tela,alvo,recorte,usados,modelos);}
+    for(let y:int=0;y<h;y++){for(let x:int=0;x<w;x++){
+        val c:int=tela.pixel(raster::menor(area.x+2*x,area.x+area.largura-1),raster::menor(area.y+2*y,area.y+area.altura-1));
+        meia.ponto(x,y,(c<<8)|255);}}
+    val alvo_meio:raster::Area=new raster::Area(metade(alvo.x-area.x),metade(alvo.y-area.y),raster::maior(1,alvo.largura/2),raster::maior(1,alvo.altura/2));
+    val inteira:raster::Area=meia.inteira();val r:Resultado=desenhar_em(frame,caixa_i,meia,alvo_meio,inteira,usados,modelos);
+    for(let y:int=area.y;y<area.y+area.altura;y++){for(let x:int=area.x;x<area.x+area.largura;x++){
+        tela.ponto(x,y,(meia.pixel((x-area.x)/2,(y-area.y)/2)<<8)|255);}}
+    return r;
+}
+/// Culling: um model sai inteiro do desenho quando os 8 cantos da sua forma (tamanho 1; o plano é fino em y) ficam do lado
+/// de fora de um mesmo plano da pirâmide visível (perto, bordas) ou todos além de `far`.
+safe fn fora_da_vista(borrow q:Quadro,cam:fluxspace::Matrix,m:fluxspace::Matrix,forma:int):bool{
+    let fora:int=31;let longe:bool=true;
+    for(let k:int=0;k<8;k++){let cy:int=32768;if((k&2)==0){cy= -32768;}if(forma==3){cy=0;}
+        let cx:int=32768;if((k&1)==0){cx= -32768;}let cz:int=32768;if((k&4)==0){cz= -32768;}
+        val c:V3=na_camera(cam,ponto(m,new V3(cx,cy,cz)));if(-c.z<=q.longe){longe=false;}
+        for(let p:int=0;p<5;p++){if(q.lado(p,c)>=0){fora=fora&~(1<<p);}}
+        if(fora==0 && !longe){return false;}}
+    return fora!=0 || longe;
+}
+safe fn desenhar_em(borrow frame:pageframe::Frame,caixa_i:int,borrow mut tela:raster::Tela,alvo:raster::Area,recorte:raster::Area,usados:int,borrow modelos:glb::Modelos):Resultado{
     val area:raster::Area=raster::cortar(raster::cortar(alvo,recorte),tela.inteira());
     if(area.largura<1 || area.altura<1 || area.largura*area.altura>MAX_PIXELS || alvo.altura<1){return new Resultado(0,false);}
     val total:int=frame.scene_item_count();if(total==0){return new Resultado(0,false);}
@@ -323,6 +354,7 @@ public safe fn desenhar(borrow frame:pageframe::Frame,caixa_i:int,borrow mut tel
             }
             continue;
         }
+        if(fora_da_vista(quadro,cam,m,it.shape)){continue;}
         malha.montar(it.shape);
         for(let t:int=0;t<malha.triangulos();t++){
             if(usados+desenhados>=MAX_TRIANGULOS){return new Resultado(desenhados,true);}

@@ -115,13 +115,15 @@ public final class Aba{
     // Etapa 5 do 3D: corpo de cena na mão (caixa da scene e profundidade do plano de arrasto).
     private let cena_mao:int;private let prof_mao:int;
     // Teclado na cena: model escolhido (índice de item, -1 nenhum) e, com ele na mão, o ponto do arrasto (Q16).
+    // Resolução dinâmica das cenas: escala atual (1 ou 2) e escala fixada por --escala-3d (0 = automática).
+    private let escala_3d:int;private let escala_fixa:int;
     private let modelo_foco:int;private let mao_teclado:bool;private let mao_x:int;private let mao_y:int;private let mao_z:int;
 
     fn init(borrow mut self):void{
         self.url=new binary::Buffer();self.estilo_usado=new binary::Buffer();self.ancora= -1;self.ponta= -1;self.convertida= -1;
         self.script=new scripts::Script();self.compilado=new binary::Buffer();
         self.dados=new perfil::Armazenamento();self.origem_dados=new binary::Buffer();self.fonte_script=new binary::Buffer();
-        self.malhas=new glb::Modelos();self.cena_mao= -1;self.modelo_foco= -1;
+        self.malhas=new glb::Modelos();self.cena_mao= -1;self.modelo_foco= -1;self.escala_3d=1;
     }
     /// Usa o bytecode ASV3 do arquivo `caminho` no lugar de compilar o script
     /// da página (desenvolvimento, até o navegador compilar sozinho).
@@ -468,7 +470,7 @@ public final class Aba{
         if(quadro==null){self.codigo=SEM_MEMORIA;return self.codigo;}
         if(!quadro.is_open()){self.codigo=LAYOUT_FALHOU;self.detalhe=quadro.status();return self.codigo;}
         if(conflito!=0){self.codigo=MOVIMENTO_INVALIDO;self.detalhe=conflito;return self.codigo;}
-        quadro.set_scene_focus(self.modelo_foco);self.atual=move(quadro);self.codigo=OK;self.aberta=true;
+        quadro.set_scene_focus(self.modelo_foco);quadro.set_scene_scale(self.escala_3d);self.atual=move(quadro);self.codigo=OK;self.aberta=true;
         if(!doctree::absent(self.foco) && self.atual.box_index(self.foco)<0){self.foco=new doctree::NodeId();}
         return OK;
     }
@@ -553,6 +555,25 @@ public final class Aba{
     /// Fonte vetorial (true) ou bitmap: vale a partir do próximo layout.
     fn usar_vetorial(borrow mut self,ligado:bool):void{self.vetorial=ligado;}
     fn vetorial_ligado(borrow self):bool{return self.vetorial;}
+    /// --escala-3d: 1 ou 2 fixa a resolução das cenas; 0 deixa a janela ajustar sozinha.
+    fn fixar_escala_3d(borrow mut self,escala:int):void{
+        self.escala_fixa=0;if(escala==1 || escala==2){self.escala_fixa=escala;self.escala_3d=escala;}
+        if(self.atual!=null){self.atual.set_scene_scale(self.escala_3d);}
+    }
+    fn escala_das_cenas(borrow self):int{return self.escala_3d;}
+    /// Resolução dinâmica: o quadro levou `ms` para ser pintado. Acima de 20 ms (inteira) as cenas passam para metade;
+    /// na metade, voltam à inteira quando o custo estimado da inteira (4 vezes o medido) fica abaixo de 10 ms.
+    /// Devolve true quando a escala mudou (o quadro precisa ser pintado de novo).
+    fn medir_quadro(borrow mut self,ms:int):bool{
+        if(!self.aberta || self.escala_fixa!=0 || self.atual==null || !self.tem_cena()){return false;}
+        let nova:int=self.escala_3d;
+        if(self.escala_3d==1 && ms>20){nova=2;}else if(self.escala_3d==2 && ms*4<10){nova=1;}
+        if(nova==self.escala_3d){return false;}
+        self.escala_3d=nova;self.atual.set_scene_scale(nova);return true;
+    }
+    private fn tem_cena(borrow self):bool{
+        for(let i:int=0;i<self.atual.size();i++){if(self.atual.box(i).kind==pageframe::SCENE){return true;}}return false;
+    }
     fn metrica(borrow self):safe fn(borrow slice<byte>,int,int):int{if(self.vetorial){return pintor::medir_vetorial;}return pintor::medir;}
     /// Começo e fim da seleção de texto (iguais sem seleção).
     fn selecao_de(borrow self):int{if(self.ancora<self.ponta){return self.ancora;}return self.ponta;}

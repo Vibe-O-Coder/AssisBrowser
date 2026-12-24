@@ -556,7 +556,7 @@ Primeiro passo da etapa 5 (FS/SSC 1.0).
   atingido; cada movimento do ponteiro vira `cena3d::no_plano` na mesma
   profundidade (plano de frente para a câmera) e `drag_space`. Soltar usa o
   `release` de sempre, que solta também o corpo de cena.
-- **Falta:** AssisWeb na cena, culling e resolução dinâmica.
+- **Falta:** AssisWeb na cena.
 
 ## Cenas 3D acessíveis (0.13.0)
 
@@ -571,4 +571,21 @@ Primeiro passo da etapa 5 (FS/SSC 1.0).
   `drag_space`; Enter/Espaço/Esc soltam). A escolha vive na aba (`modelo_foco`)
   e é copiada para cada quadro novo (`set_scene_focus`); o pintor desenha o
   contorno de foco em volta da projeção. Tab ou Esc soltam e limpam a escolha.
+
+## Culling e resolução dinâmica (0.14.0)
+
+- **Culling:** `cena3d::fora_da_vista` leva os 8 cantos da forma (tamanho 1;
+  o plano fino em y) ao espaço da câmera; o model sai do desenho quando todos
+  ficam fora de um mesmo plano da pirâmide (perto e as quatro bordas, o mesmo
+  `Quadro.lado` do recorte) ou todos além de `far`. Modelos `.glb` ainda não
+  passam pelo culling (falta a caixa do arquivo).
+- **Metade da resolução:** com `Frame.scene_scale() == 2`, `cena3d::desenhar`
+  cria uma tela de metade do tamanho da área visível da scene, copia uma
+  amostra do fundo, desenha nela com o alvo pela metade e amplia cada pixel
+  para 2x2 na tela.
+- **Ajuste:** o laço da janela mede `desenhar` com `monotonic_ms` e chama
+  `Aba.medir_quadro`: acima de 20 ms a escala vai a 2; em 2, volta a 1 quando 4
+  vezes o tempo medido fica abaixo de 10 ms. A aba copia a escala para cada
+  quadro novo. `--escala-3d` fixa a escala (e desliga o ajuste); `--png` e
+  `--texto` usam 1.
 

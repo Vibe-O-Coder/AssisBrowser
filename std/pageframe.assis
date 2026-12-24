@@ -193,7 +193,7 @@ public final class Frame{
     // HTDL 0.7: itens de cena (ITEM palavras cada).
     private own items:*int;private let item_total:int;
     // Etapa 5 do 3D: model escolhido pelo teclado na scene em foco (índice de item, -1 nenhum).
-    private let focus_item:int;
+    private let focus_item:int;private let scene_scale_v:int;
     private fn fail(borrow mut self,code:int,node:doctree::NodeId):void{
         if(self.code==0){self.code=code;self.failed=node;}
     }
@@ -346,7 +346,7 @@ public final class Frame{
         self.data=try_alloc<int>(256*STRIDE);self.content=try_alloc<byte>(2*document.source_size()+2048+2*65536);self.runs=try_alloc<pageframe::Run>(32768);
         self.inlines=try_alloc<pageframe::TextSpan>(4096);self.stops=try_alloc<doctree::NodeId>(4096);
         self.pieces=try_alloc<pageframe::Piece>(32768);self.first_piece=try_alloc<int>(32768);
-        self.items=try_alloc<int>(SCENE_ITEMS*ITEM);self.focus_item= -1;
+        self.items=try_alloc<int>(SCENE_ITEMS*ITEM);self.focus_item= -1;self.scene_scale_v=1;
         if(self.items==null || self.data==null || self.content==null || self.runs==null || self.inlines==null || self.stops==null ||
            self.pieces==null || self.first_piece==null){self.fail(401,new doctree::NodeId());return;}
         if(!self.copy_changes(page)){self.fail(401,new doctree::NodeId());return;}
@@ -1050,6 +1050,9 @@ public final class Frame{
     }
     /// Model escolhido pelo teclado (-1 nenhum). O pintor desenha o foco em volta dele.
     fn scene_focus(borrow self):int{if(!self.active){return -1;}return self.focus_item;}
+    /// Resolução das cenas: 1 inteira, 2 metade (resolução dinâmica: o navegador baixa quando o quadro demora).
+    fn scene_scale(borrow self):int{if(!self.active || self.scene_scale_v!=2){return 1;}return 2;}
+    fn set_scene_scale(borrow mut self,scale:int):void{if(scale==2){self.scene_scale_v=2;}else{self.scene_scale_v=1;}}
     fn set_scene_focus(borrow mut self,index:int):void{if(index<0 || index>=self.item_total){self.focus_item= -1;}else{self.focus_item=index;}}
     /// Item `index` com a escala geral (target.scale) já multiplicada nas três escalas.
     fn scene_item_at(borrow self,index:int):SceneItem{

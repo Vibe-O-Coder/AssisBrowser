@@ -44,10 +44,11 @@ value struct Opcoes{
     let janela:bool;let fechar_apos:int;let reduzir:bool;let avancar:int;let tema:int;
     let busca:int;let webassis:int;let processo_rede:int;let vetorial:bool;let arvore:bool;let compilado:int;
     let perfil:int;let privado:bool;let limpar_site:int;let listar_sites:bool;let auxiliar_scripts:int;
+    let escala_3d:int;
 }
 
 safe fn ajuda():void{
-    print("AssisBrowser 0.13.0");
+    print("AssisBrowser 0.14.0");
     print("");
     print("Uso: assisbrowser <arquivo.htdl | https://... | busca> [opções]");
     print("Sem nada: abre a janela em paginas-de-teste/inicio.htdl, se a pasta estiver ao lado do navegador.");
@@ -62,6 +63,7 @@ safe fn ajuda():void{
     print("  --altura <px>           altura da janela (padrão 768)");
     print("  --rolar <px>            rolagem vertical inicial");
     print("  --zoom <porcentagem>    zoom da página, 50 a 400 (padrão 100)");
+    print("  --escala-3d <1|2>       fixa a resolução das cenas 3D (1 inteira, 2 metade; padrão: automática na janela)");
     print("  --fechar-apos <ms>      fecha a janela sozinha (testes e demonstrações)");
     print("  --reduzir-movimento     molas do SansSCript vão direto ao destino (padrão se o sistema pede menos movimento)");
     print("  --com-movimento         anima mesmo se o sistema pede menos movimento");
@@ -110,11 +112,11 @@ safe fn ler_opcoes():Opcoes{
     let largura:int=1024;let altura:int=768;let rolagem:int=0;let zoom:int=100;let texto:bool=false;
     let em_janela:bool=false;let fechar_apos:int=0;let reduzir:bool=false;let com_movimento:bool=false;let avancar:int=0;let t:int=tema::CLARO;
     let mecanismo:int=busca::WEBASSIS;let webassis:int=0;let processo_rede:int=0;let vetorial:bool=true;let arvore:bool=false;let compilado:int=0;
-    let perfil_nome:int=0;let privado:bool=false;let limpar_site:int=0;let listar_sites:bool=false;let auxiliar_scripts:int=0;
+    let perfil_nome:int=0;let privado:bool=false;let limpar_site:int=0;let listar_sites:bool=false;let auxiliar_scripts:int=0;let escala_3d:int=0;
     let i:int=1;
     while(i<arg_count()){
         own a:cli::Argument=cli::argument(i);
-        if(igual(a,utf8("--ajuda")) || igual(a,utf8("--help")) || igual(a,utf8("-h"))){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0,0,false,false,0,0,false,0,false,0);}
+        if(igual(a,utf8("--ajuda")) || igual(a,utf8("--help")) || igual(a,utf8("-h"))){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0,0,false,false,0,0,false,0,false,0,0);}
         if(igual(a,utf8("--texto"))){texto=true;i++;continue;}
         if(igual(a,utf8("--arvore"))){arvore=true;i++;continue;}
         if(igual(a,utf8("--privado"))){privado=true;i++;continue;}
@@ -165,16 +167,17 @@ safe fn ler_opcoes():Opcoes{
             else{print("assisbrowser: --fonte vetorial ou bitmap");return new Opcoes();}
             continue;
         }
+        if(igual(a,utf8("--escala-3d"))){escala_3d=numero(i+1,1,2);i+=2;if(escala_3d<0){print("assisbrowser: --escala-3d 1 ou 2");return new Opcoes();}continue;}
         if(igual(a,utf8("--zoom"))){zoom=numero(i+1,50,400);i+=2;if(zoom<0){print("assisbrowser: --zoom entre 50 e 400");return new Opcoes();}continue;}
         if(a.ok && a.size>0 && a.data[0]!='-' && endereco==0){endereco=i;i++;continue;}
         print("assisbrowser: opção desconhecida (use --ajuda)");return new Opcoes();
     }
     if(perfil_nome!=0 && privado){print("assisbrowser: use --perfil ou --privado, não os dois");return new Opcoes();}
-    if(endereco==0 && limpar_site==0 && !listar_sites){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0,0,false,false,0,0,false,0,false,0);}
+    if(endereco==0 && limpar_site==0 && !listar_sites){return new Opcoes(true,0,0,0,0,0,0,0,0,false,true,false,0,false,0,0,0,0,0,false,false,0,0,false,0,false,0,0);}
     if(saida==0 && !em_janela && !arvore){texto=true;}
     // Preferência do sistema (GTK/KDE no Linux, "Mostrar animações" no Windows).
     if(!reduzir && !com_movimento){reduzir=preferencias::movimento_reduzido();}
-    return new Opcoes(true,endereco,estilo,saida,formato,largura,altura,rolagem,zoom,texto,false,em_janela,fechar_apos,reduzir,avancar,t,mecanismo,webassis,processo_rede,vetorial,arvore,compilado,perfil_nome,privado,limpar_site,listar_sites,auxiliar_scripts);
+    return new Opcoes(true,endereco,estilo,saida,formato,largura,altura,rolagem,zoom,texto,false,em_janela,fechar_apos,reduzir,avancar,t,mecanismo,webassis,processo_rede,vetorial,arvore,compilado,perfil_nome,privado,limpar_site,listar_sites,auxiliar_scripts,escala_3d);
 }
 
 /// Console do script da página (AssisWeb) no terminal, "console: nível: texto".
@@ -255,7 +258,7 @@ safe fn avisar_script(borrow guia:aba::Aba):void{
 
 /// Preferências da linha de comando que valem para toda aba nova.
 safe fn preparar_aba(borrow mut guia:aba::Aba,o:Opcoes):void{
-    guia.reduzir_movimento(o.reduzir);guia.usar_vetorial(o.vetorial);
+    guia.reduzir_movimento(o.reduzir);guia.usar_vetorial(o.vetorial);guia.fixar_escala_3d(o.escala_3d);
     if(o.compilado!=0){own c:cli::Argument=cli::argument(o.compilado);if(c.ok){guia.usar_compilado(slice_of(c.data,0,c.size));}}
 }
 
@@ -586,7 +589,12 @@ safe fn navegar(o:Opcoes,borrow mut b:busca::Busca,borrow mut conta:perfil::Perf
                     tela.limpar(p.pagina);
                     interface::desenhar_barra(tela,p,utf8("Nova aba"),digitado.as_slice(),true,false,editando,h.pode_voltar(),h.pode_avancar());
                 }else if(editando){desenhar(guias.get(atual),tela,t,h.endereco(),codigo,digitado.as_slice(),true,h.pode_voltar(),h.pode_avancar());}
-                else{desenhar(guias.get(atual),tela,t,h.endereco(),codigo,h.endereco(),false,h.pode_voltar(),h.pode_avancar());}
+                else{
+                    // Resolução dinâmica das cenas 3D: mede a pintura; se a escala mudar, o próximo quadro já usa a nova.
+                    val antes:int=monotonic_ms();
+                    desenhar(guias.get(atual),tela,t,h.endereco(),codigo,h.endereco(),false,h.pode_voltar(),h.pode_avancar());
+                    if(codigo==aba::OK){guias.get_mut(atual).medir_quadro(monotonic_ms()-antes);}
+                }
                 if(guias.size()>1){
                     interface::faixa(tela,p);
                     for(let i:int=0;i<guias.size();i++){
@@ -776,7 +784,7 @@ safe fn paginas_de_teste(borrow mut saida:binary::Buffer):bool{
 
 /// Opções da janela aberta sem argumentos: tamanho, zoom e tema padrão.
 safe fn opcoes_de_janela():Opcoes{
-    return new Opcoes(true,0,0,0,0,1024,768,0,100,false,false,true,0,preferencias::movimento_reduzido(),0,tema::CLARO,busca::WEBASSIS,0,0,true,false,0,0,false,0,false,0);
+    return new Opcoes(true,0,0,0,0,1024,768,0,100,false,false,true,0,preferencias::movimento_reduzido(),0,tema::CLARO,busca::WEBASSIS,0,0,true,false,0,0,false,0,false,0,0);
 }
 
 safe fn main():int{
