@@ -34,6 +34,7 @@ import "compilacao/protocolo.assis";
 import "rede/protocolo.assis";
 import "plataforma/janela.assis";
 import "plataforma/atspi.assis";
+import "plataforma/msaa.assis";
 import "plataforma/processo.assis";
 import "std/time.assis";
 import "std/pageframe.assis";
@@ -47,7 +48,7 @@ value struct Opcoes{
 }
 
 safe fn ajuda():void{
-    print("AssisBrowser 0.12.1");
+    print("AssisBrowser 0.12.2");
     print("");
     print("Uso: assisbrowser <arquivo.htdl | https://... | busca> [opções]");
     print("Sem nada: abre a janela em paginas-de-teste/inicio.htdl, se a pasta estiver ao lado do navegador.");
@@ -531,6 +532,8 @@ safe fn navegar(o:Opcoes,borrow mut b:busca::Busca,borrow mut conta:perfil::Perf
     let trocar_para:int= -1;let fechar:int= -1;let nova:bool=false;let nova_destino:bool=false;
     // Acessibilidade: a árvore vai para o barramento AT-SPI (Linux) quando ele existe.
     own ponte:atspi::Ponte=new atspi::Ponte();ponte.iniciar();
+    // No Windows, a mesma árvore vira objetos IAccessible (MSAA).
+    own ponte_msaa:msaa::Ponte=new msaa::Ponte();ponte_msaa.iniciar(j.nativa());
     own espelho:acessibilidade::Espelho=new acessibilidade::Espelho();
     own documento_servido:binary::Buffer=new binary::Buffer();
     let soltar_x:int= -1;let soltar_y:int=0;
@@ -602,14 +605,14 @@ safe fn navegar(o:Opcoes,borrow mut b:busca::Busca,borrow mut conta:perfil::Perf
                 }
                 j.apresentar(tela);
             }
-            if(ponte.ativa()){
+            if(ponte.ativa() || ponte_msaa.ativa()){
                 borrow h:navegacao::Historico=historicos.get(atual);
                 montar_espelho(guias.get(atual),codigo,h.endereco(),h.pode_voltar(),h.pode_avancar(),e.largura,e.altura,espelho);
                 // Documento novo: outra aba ou outro endereço.
                 own chave:binary::Buffer=new binary::Buffer();chave.append_int(atual);chave.push(byte(32));chave.append(h.endereco());
                 val novo:bool=codigo==aba::OK && (chave.size()!=documento_servido.size() || !str::equals(chave.as_slice(),documento_servido.as_slice()));
                 if(novo){documento_servido.clear();documento_servido.append(chave.as_slice());}
-                ponte.atualizar(espelho,novo);
+                ponte.atualizar(espelho,novo);ponte_msaa.atualizar(espelho,novo);
             }
             if(!titulo_posto){
                 own nome:binary::Buffer=new binary::Buffer();
@@ -630,7 +633,7 @@ safe fn navegar(o:Opcoes,borrow mut b:busca::Busca,borrow mut conta:perfil::Perf
         ponte.atender();
         // Leitor de tela pediu uma ação (DoAction): vira clique e soltura no centro da caixa.
         let ev:janela::Evento=new janela::Evento(janela::NADA,0,0,0);
-        val pedido:pageframe::Rect=ponte.tirar_acao();
+        let pedido:pageframe::Rect=ponte.tirar_acao();if(pedido.width==0){pedido=ponte_msaa.tirar_acao();}
         if(soltar_x>=0){ev=new janela::Evento(janela::SOLTAR,soltar_x,soltar_y,1);soltar_x= -1;}
         else if(pedido.width>0 && pedido.height>0){
             soltar_x=pedido.x+pedido.width/2;soltar_y=pedido.y+pedido.height/2;
