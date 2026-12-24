@@ -76,8 +76,33 @@ safe fn navegador_vivo():bool{
 }
 }
 platform("macos"){
-safe fn ler_entrada(borrow mut saida:binary::Buffer,limite:int):bool{return false;}
-safe fn navegador_vivo():bool{return false;}
+extern("/usr/lib/libSystem.B.dylib","unused.dll","read") fn l_read(fd:i32,borrow mut dados:*byte,n:u64):int;
+extern("/usr/lib/libSystem.B.dylib","unused.dll","poll") fn l_poll(borrow mut fds:*i32,n:u32,ms:i32):i32;
+/// Lê uma linha da entrada (a chave), até `limite` bytes.
+safe fn ler_entrada(borrow mut saida:binary::Buffer,limite:int):bool{
+    own b:*byte=alloc<byte>(1);
+    while(saida.size()<limite){
+        let n:int=0;unsafe{n=l_read(i32(0),b,u64(1));}
+        if(n!=1){return false;}
+        if(b[0]==10){return true;}
+        saida.push(b[0]);
+    }
+    return false;
+}
+/// A entrada ainda está aberta? (fechada = o navegador saiu)
+safe fn navegador_vivo():bool{
+    own p:*i32=alloc<i32>(2);p[0]=i32(0);p[1]=i32(1);   // POLLIN
+    own b:*byte=alloc<byte>(1);
+    unsafe{
+        val r:i32=l_poll(p,u32(1),i32(0));
+        if(r<i32(0)){return false;}
+        if(r==i32(0)){return true;}
+        // revents: POLLHUP (16) ou POLLERR (8) = fechou; dado extra é ignorado.
+        val eventos:int=(int(p[1])>>16)&65535;
+        if((eventos&24)!=0){return false;}
+        return l_read(i32(0),b,u64(1))>0;
+    }
+}
 }
 
 /// Faz o GET e monta a resposta para o navegador.
