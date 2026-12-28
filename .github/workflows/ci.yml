@@ -162,6 +162,8 @@ jobs:
           mkdir -p mac && cp assisbrowser-macos-arm64 mac/assisbrowser && cp assisbrowser-rede-macos-arm64 mac/assisbrowser-rede
           chmod +x mac/assisbrowser mac/assisbrowser-rede
           python3 tests/test-janela-macos.py mac/assisbrowser
+      - name: Teclado e IME no macOS (texto pelo NSTextView, acento morto)
+        run: python3 tests/test-teclado-macos.py mac/assisbrowser
       - name: Rede no macOS (processo de rede e libcurl)
         run: python3 tests/test-rede-macos.py mac/assisbrowser
       - name: Busca pela barra no macOS (conexão local)
