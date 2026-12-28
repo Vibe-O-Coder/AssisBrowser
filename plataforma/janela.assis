@@ -172,7 +172,7 @@ safe fn nativo_esperar(borrow mut e:*int,ms:int,borrow mut x:*byte,borrow mut ev
     return 1;
 }
 
-safe fn nativo_apresentar(borrow mut e:*int,borrow mut pixels:*byte,largura:int,altura:int):int{
+safe fn nativo_apresentar(borrow mut e:*int,borrow mut pixels:*byte,largura:int,altura:int,escala:int):int{
     unsafe{
         val d:u64=u64(e[0]);
         val imagem:u64=x_image(d,u64(e[6]),u32(e[7]),i32(2),i32(0),pixels,u32(largura),u32(altura),i32(32),i32(largura*4));
@@ -360,7 +360,7 @@ safe fn nativo_esperar(borrow mut e:*int,ms:int,borrow mut m:*byte,borrow mut ev
 pure fn ler16_valor(v:int):int{if(v>=0x8000){return v-0x10000;}return v;}
 pure fn maior_abs(v:int):int{if(v<0){return -v;}if(v==0){return 1;}return v;}
 
-safe fn nativo_apresentar(borrow mut e:*int,borrow mut pixels:*byte,largura:int,altura:int):int{
+safe fn nativo_apresentar(borrow mut e:*int,borrow mut pixels:*byte,largura:int,altura:int,escala:int):int{
     own info:*byte=alloc<byte>(44);
     por32(info,0,40);por32(info,4,largura);por32(info,8,-altura);info[12]=byte(1);info[14]=byte(32);
     unsafe{
@@ -506,6 +506,7 @@ safe fn nativo_abrir(largura:int,altura:int,borrow titulo:slice<byte>,borrow mut
         m1(janela,sel("makeKeyAndOrderFront:"),u64(0));
         m1(app,sel("activateIgnoringOtherApps:"),u64(1));
         e[0]=int(app);e[1]=int(janela);e[2]=int(vista);e[4]=largura;e[5]=altura;e[8]=1;e[10]=0;e[11]=int(m_rgb());
+        e[12]=fator_da_tela(janela);
         m_pool_fim(pool);
     }
     return 0;
@@ -536,6 +537,7 @@ safe fn nativo_esperar(borrow mut e:*int,ms:int,borrow mut m:*byte,borrow mut ev
         if((int(m0(janela,sel("isVisible")))&255)==0 && (int(m0(janela,sel("isMiniaturized")))&255)==0){e[8]=0;ev[0]=FECHAR;r=1;}
         else{
             e[10]=int(m0(janela,sel("isMiniaturized")))&255;
+            e[12]=fator_da_tela(janela);   // a janela pode ter ido para outra tela
             if(ev[0]==NADA && medir(e)){ev[0]=TAMANHO;ev[1]=e[4];ev[2]=e[5];r=1;}
         }
         m_pool_fim(pool);
@@ -583,6 +585,13 @@ safe fn traduzir(borrow mut e:*int,evento:u64,borrow mut ev:*int):void{
         else{ev[0]=MOVER;}
     }
 }
+/// backingScaleFactor da janela, arredondado (1 tela comum, 2 Retina).
+safe fn fator_da_tela(janela:u64):int{
+    let f:f64=1.0;
+    unsafe{f=m_f(janela,sel("backingScaleFactor"));}
+    val k:int=int(f+0.5);
+    if(k<1){return 1;}if(k>3){return 3;}return k;
+}
 /// Primeiro caractere (unidade UTF-16) de um NSString; 0 se vazio.
 safe fn ponto_de(s:u64):int{
     if(s==u64(0)){return 0;}
@@ -591,7 +600,7 @@ safe fn ponto_de(s:u64):int{
     return c;
 }
 
-safe fn nativo_apresentar(borrow mut e:*int,borrow mut pixels:*byte,largura:int,altura:int):int{
+safe fn nativo_apresentar(borrow mut e:*int,borrow mut pixels:*byte,largura:int,altura:int,escala:int):int{
     unsafe{
         val pool:u64=m_pool();
         val dados:u64=m_dados(u64(0),pixels,i64(largura*altura*4));
@@ -600,7 +609,7 @@ safe fn nativo_apresentar(borrow mut e:*int,borrow mut pixels:*byte,largura:int,
         val imagem:u64=m_imagem(u64(largura),u64(altura),u64(8),u64(32),u64(largura*4),u64(e[11]),u32(6|0x2000),prov,u64(0),i8(0),i32(0));
         if(imagem!=u64(0)){
             val camada:u64=m0(u64(e[2]),sel("layer"));
-            if(camada!=u64(0)){m1(camada,sel("setContents:"),imagem);}
+            if(camada!=u64(0)){m_duplo(camada,sel("setContentsScale:"),f64(escala));m1(camada,sel("setContents:"),imagem);}
             m_soltar(imagem);
         }
         m_soltar(prov);m_soltar(dados);
@@ -650,6 +659,8 @@ public final class Janela{
     fn nativa(borrow self):int{if(!self.is_open()){return 0;}return self.estado[1];}
     fn largura(borrow self):int{return self.estado[4];}
     fn altura(borrow self):int{return self.estado[5];}
+    /// Pixels por ponto da tela onde a janela está (2 numa tela Retina); 1 fora do macOS.
+    fn escala(borrow self):int{val k:int=self.estado[12];if(k<1){return 1;}if(k>3){return 3;}return k;}
     /// A janela está à vista? Minimizada ou escondida, as animações param.
     fn visivel(borrow self):bool{return self.is_open() && self.estado[10]==0;}
 
@@ -668,10 +679,10 @@ public final class Janela{
     /// Mostra a tela inteira na janela.
     fn apresentar(borrow mut self,borrow tela:raster::Tela):int{
         if(!self.is_open()){return -2;}
-        val n:int=tela.largura()*tela.altura()*4;
+        val n:int=tela.largura_fisica()*tela.altura_fisica()*4;
         if(len(self.pixels)!=n){self.pixels=alloc<byte>(n);}
         tela.bgrx(self.pixels);
-        return nativo_apresentar(self.estado,self.pixels,tela.largura(),tela.altura());
+        return nativo_apresentar(self.estado,self.pixels,tela.largura_fisica(),tela.altura_fisica(),tela.escala());
     }
     /// Copia `texto` (UTF-8) para a área de transferência do sistema. 0 se deu certo.
     fn copiar(borrow mut self,borrow texto:slice<byte>):int{
