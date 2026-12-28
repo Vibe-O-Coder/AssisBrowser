@@ -74,6 +74,7 @@ jobs:
           .assisscript/bin/assis build --target windows-x64 assisbrowser-scripts.assis -o assisbrowser-scripts.exe
           .assisscript/bin/assis build --target macos-arm64 assisbrowser.assis -o assisbrowser-macos-arm64
           .assisscript/bin/assis build --target macos-arm64 assisbrowser-rede.assis -o assisbrowser-rede-macos-arm64
+          .assisscript/bin/assis build --target macos-arm64 assisbrowser-scripts.assis -o assisbrowser-scripts-macos-arm64
           .assisscript/bin/assis build --target macos-x64 assisbrowser.assis -o assisbrowser-macos-x64
       - uses: actions/upload-artifact@v4
         with:
@@ -103,6 +104,7 @@ jobs:
           path: |
             assisbrowser-macos-arm64
             assisbrowser-rede-macos-arm64
+            assisbrowser-scripts-macos-arm64
             assisbrowser-macos-x64
       - uses: actions/upload-artifact@v4
         with:
@@ -164,6 +166,18 @@ jobs:
         run: python3 tests/test-rede-macos.py mac/assisbrowser
       - name: Busca pela barra no macOS (conexão local)
         run: python3 tests/test-busca-windows.py mac/assisbrowser
+      - name: Compilador e sandbox do macOS (AssisScript do ramo de mesmo nome ou master)
+        run: |
+          git init -q .assisscript
+          git -C .assisscript fetch -q --depth 1 https://github.com/Vibe-O-Coder/AssisScript "${{ github.event.pull_request.head.ref || github.ref_name }}" ||
+            git -C .assisscript fetch -q --depth 1 https://github.com/Vibe-O-Coder/AssisScript master
+          git -C .assisscript checkout -q FETCH_HEAD
+          make -C .assisscript -B bin/assis CC=clang
+          python3 .assisscript/tools/build-page-worker.py --output mac --compiler .assisscript/bin/assis
+          cp .assisscript/bin/assis mac/assis
+          cp assisbrowser-scripts-macos-arm64 mac/assisbrowser-scripts && chmod +x mac/assisbrowser-scripts
+      - name: Scripts AssisWeb no macOS (auxiliar, compilador preso)
+        run: python3 tests/test-scripts-macos.py mac/assisbrowser
       - uses: actions/upload-artifact@v4
         if: always()
         with:

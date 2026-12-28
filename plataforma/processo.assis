@@ -108,6 +108,8 @@ public safe fn executavel(borrow mut saida:binary::Buffer):bool{
     saida.append(slice_of(b,0,n));return true;
 }
 public safe fn extensao():borrow(static) slice<byte>{return utf8("");}
+/// A variável que diz ao carregador onde achar bibliotecas (vazia: o Windows acha a DLL ao lado do .exe).
+public safe fn variavel_bibliotecas():borrow(static) slice<byte>{return utf8("LD_LIBRARY_PATH=");}
 }
 
 platform("windows-x64"){
@@ -192,6 +194,8 @@ public safe fn executavel(borrow mut saida:binary::Buffer):bool{
     return true;
 }
 public safe fn extensao():borrow(static) slice<byte>{return utf8(".exe");}
+/// A variável que diz ao carregador onde achar bibliotecas (vazia: o Windows acha a DLL ao lado do .exe).
+public safe fn variavel_bibliotecas():borrow(static) slice<byte>{return utf8("");}
 }
 
 platform("macos"){
@@ -282,6 +286,8 @@ public safe fn executavel(borrow mut saida:binary::Buffer):bool{
     saida.append(slice_of(r,0,k));return true;
 }
 public safe fn extensao():borrow(static) slice<byte>{return utf8("");}
+/// A variável que diz ao carregador onde achar bibliotecas (vazia: o Windows acha a DLL ao lado do .exe).
+public safe fn variavel_bibliotecas():borrow(static) slice<byte>{return utf8("DYLD_LIBRARY_PATH=");}
 }
 
 /// O auxiliar aberto pelo navegador. Fechar (ou destruir) a aba de controle

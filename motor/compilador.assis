@@ -5,9 +5,9 @@ namespace compilador;
 // a conversa usa a conexão local (plataforma/local.assis) com uma chave nova
 // a cada abertura, como o processo de rede.
 //
-// Linux: o auxiliar recebe só LD_LIBRARY_PATH=<pasta dele>, para achar a
-// libassis_worker_v1.so que vem junto; no Windows a DLL ao lado do .exe já
-// é achada. Sem auxiliar, biblioteca ou compilador, a página abre sem script.
+// Linux e macOS: o auxiliar recebe só LD_LIBRARY_PATH (DYLD_LIBRARY_PATH no
+// macOS) com a pasta dele, para achar a libassis_worker_v1.so que vem junto;
+// no Windows a DLL ao lado do .exe já é achada. Sem auxiliar, biblioteca ou compilador, a página abre sem script.
 import "compilacao/protocolo.assis";
 import "plataforma/local.assis";
 import "plataforma/processo.assis";
@@ -62,7 +62,7 @@ public final class Compilador{
         let fim:int=executavel.size();
         while(fim>0 && executavel.get(fim-1)!='/' && executavel.get(fim-1)!=92){fim--;}
         own ambiente:binary::Buffer=new binary::Buffer();
-        if(fim>0){ambiente.append(utf8("LD_LIBRARY_PATH="));ambiente.append(executavel.range(0,fim));}
+        if(fim>0 && len(processo::variavel_bibliotecas())>0){ambiente.append(processo::variavel_bibliotecas());ambiente.append(executavel.range(0,fim));}
         if(!gerar_chave(self.chave)){return SEM_AUXILIAR;}
         val p:int=self.auxiliar.abrir_com(executavel.as_slice(),self.chave.as_slice(),ambiente.as_slice(),PRAZO_ABRIR_MS);
         if(p<=0){return SEM_AUXILIAR;}
