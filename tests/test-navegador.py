@@ -284,6 +284,32 @@ class Navegador(unittest.TestCase):
         r = rodar(pasta / 'p.htdl', '--escala-3d', '3')
         self.assertIn('--escala-3d 1 ou 2', r.stdout)
 
+    def test_escala_da_tela_desenha_em_pixels_de_verdade(self):
+        # --escala-tela 2 (tela Retina): o mesmo quadro, em pontos, com o dobro de pixels por lado.
+        # Reduzido pela média de cada bloco 2x2, ele quase coincide com o de escala 1.
+        pasta = TMP / 'escala-tela'
+        pasta.mkdir(parents=True, exist_ok=True)
+        um, dois = pasta / 'e1.png', pasta / 'e2.png'
+        for saida, e in [(um, '1'), (dois, '2')]:
+            r = rodar('exemplos/inicio.htdl', '--png', saida, '--largura', 500, '--altura', 300, '--escala-tela', e)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        l1, a1, p1 = ler_png(um)
+        l2, a2, p2 = ler_png(dois)
+        self.assertEqual((l2, a2), (2 * l1, 2 * a1))
+        diferenca = 0
+        amostras = 0
+        for y in range(0, a1, 3):
+            for x in range(0, l1, 3):
+                c = p1(x, y)
+                bloco = [p2(2 * x + dx, 2 * y + dy) for dx in (0, 1) for dy in (0, 1)]
+                for k in (16, 8, 0):
+                    media = sum((b >> k) & 255 for b in bloco) / 4
+                    diferenca += abs(((c >> k) & 255) - media)
+                    amostras += 1
+        self.assertLess(diferenca / amostras, 6)
+        r = rodar('exemplos/inicio.htdl', '--escala-tela', '4')
+        self.assertIn('--escala-tela 1, 2 ou 3', r.stdout)
+
     def test_cena_3d_mundo_do_sanscript_05(self):
         # SSC 0.5: a bola começa em y = 1.2 e cai até o chão fixo em y = -1; a página abre com a cena assentada.
         corpo = ('<div type="model" shape="plane" id="chao" class="chao" alt="chão"></div>'

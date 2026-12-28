@@ -82,6 +82,7 @@ safe fn camada(borrow frame:pageframe::Frame,borrow campos:pageedit::Fields,foco
     if(largura<1 || altura<1){return 0;}
     own preto:raster::Tela=try_new raster::Tela(largura,altura);own branco:raster::Tela=try_new raster::Tela(largura,altura);
     if(preto==null || branco==null || !preto.is_open() || !branco.is_open()){return 0;}
+    if(!preto.escalar(tela.escala()) || !branco.escalar(tela.escala())){return 0;}
     preto.limpar(0x000000ff);branco.limpar(0xffffffff);
     preto.usar_vetorial(tela.em_vetorial());branco.usar_vetorial(tela.em_vetorial());
     val inteira:raster::Area=new raster::Area(0,0,largura,altura);

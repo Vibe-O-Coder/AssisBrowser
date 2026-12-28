@@ -124,9 +124,13 @@ A. **Janela nativa** (feito em 0.2.0 para Linux X11 e Windows, sem DLL em C:
    NSInvocation, laço com nextEventMatchingMask (como o PeekMessage), pixels
    num CGImage BGRX posto na camada da contentView; Command vale como Ctrl.
    Rede (1.0.1): processo de rede por posix_spawn e
-   libcurl, conexão local (WebAssis) pela libSystem. Falta no macOS: Retina
-   em resolução cheia (a camada amplia; a moldura e a página teriam de ser
-   desenhadas em escala), IME e NSAccessibility. Scripts (1.0.2): o auxiliar acha a
+   libcurl, conexão local (WebAssis) pela libSystem. Retina (1.0.3):
+   raster::Tela tem escala (pixels por ponto); quem desenha fala em pontos e a
+   tela multiplica áreas, texto (a fonte vetorial no tamanho x escala) e
+   camadas; a janela lê backingScaleFactor a cada volta e põe contentsScale
+   na camada. Cenas 3D ainda saem em pontos (cada ponto vira um bloco) e a
+   moldura usa a fonte bitmap ampliada. --escala-tela N faz o mesmo no
+   --png/--ppm. Falta no macOS: IME e NSAccessibility. Scripts (1.0.2): o auxiliar acha a
    libassis_worker_v1.so por DYLD_LIBRARY_PATH e o compilador entra em
    sandbox_init (pure-computation) antes de ler a fonte. Faltam também
    Wayland e cursores. Foco por Tab (feito em 0.3.0): Tab e
