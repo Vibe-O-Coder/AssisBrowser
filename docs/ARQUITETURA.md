@@ -130,7 +130,12 @@ A. **Janela nativa** (feito em 0.2.0 para Linux X11 e Windows, sem DLL em C:
    camadas; a janela lê backingScaleFactor a cada volta e põe contentsScale
    na camada. Cenas 3D ainda saem em pontos (cada ponto vira um bloco) e a
    moldura usa a fonte bitmap ampliada. --escala-tela N faz o mesmo no
-   --png/--ppm. Falta no macOS: IME e NSAccessibility. Scripts (1.0.2): o auxiliar acha a
+   --png/--ppm. IME (1.0.4): um NSTextView do
+   sistema é o primeiro respondedor e compõe (acento morto, chinês, japonês,
+   coreano); fica com tamanho 0 e aparece no lugar do cursor
+   (Janela.lugar_do_texto) só enquanto há texto marcado; o texto confirmado
+   vira eventos TEXTO, e as teclas durante a composição são do IME. Falta no
+   macOS: NSAccessibility. Scripts (1.0.2): o auxiliar acha a
    libassis_worker_v1.so por DYLD_LIBRARY_PATH e o compilador entra em
    sandbox_init (pure-computation) antes de ler a fonte. Faltam também
    Wayland e cursores. Foco por Tab (feito em 0.3.0): Tab e

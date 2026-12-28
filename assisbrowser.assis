@@ -49,7 +49,7 @@ value struct Opcoes{
 }
 
 safe fn ajuda():void{
-    print("AssisBrowser 1.0.3");
+    print("AssisBrowser 1.0.4");
     print("");
     print("Uso: assisbrowser <arquivo.htdl | https://... | busca> [opções]");
     print("Sem nada: abre a janela em paginas-de-teste/inicio.htdl, se a pasta estiver ao lado do navegador.");
@@ -617,6 +617,12 @@ safe fn navegar(o:Opcoes,borrow mut b:busca::Busca,borrow mut conta:perfil::Perf
                         else{interface::rotulo(tela,p,i,guias.size(),i==atual,utf8("Erro"));}
                     }
                 }
+                // Onde a composição do IME aparece: no endereço em edição ou no campo em foco.
+                if(editando){j.lugar_do_texto(100,interface::ALTURA-8,22);}
+                else if(codigo==aba::OK && guias.get(atual).is_open() && guias.get(atual).caixa_do_foco().width>0){
+                    val f:pageframe::Rect=guias.get(atual).caixa_do_foco();
+                    j.lugar_do_texto(area.x+m+f.x,area.y+m+f.y+f.height,raster::menor(40,raster::maior(14,f.height)));
+                }else{j.lugar_do_texto(0,0,0);}
                 j.apresentar(tela);
             }
             if(ponte.ativa() || ponte_msaa.ativa()){

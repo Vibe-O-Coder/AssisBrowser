@@ -775,6 +775,12 @@ public final class Aba{
         return true;
     }
     /// Rolagem que deixa o foco à vista, ou -1 se ele já está na tela.
+    /// Caixa do elemento em foco (na área da página, já com a rolagem); largura 0 se nenhum.
+    fn caixa_do_foco(borrow self):pageframe::Rect{
+        if(!self.aberta || doctree::absent(self.foco)){return new pageframe::Rect(0,0,0,0);}
+        val i:int=self.atual.box_index(self.foco);if(i<0){return new pageframe::Rect(0,0,0,0);}
+        return self.atual.box(i).bounds;
+    }
     fn rolagem_do_foco(borrow self):int{
         if(!self.aberta || doctree::absent(self.foco)){return -1;}
         val i:int=self.atual.box_index(self.foco);if(i<0){return -1;}

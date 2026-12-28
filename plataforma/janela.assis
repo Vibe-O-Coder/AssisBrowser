@@ -507,6 +507,18 @@ safe fn nativo_abrir(largura:int,altura:int,borrow titulo:slice<byte>,borrow mut
         m1(app,sel("activateIgnoringOtherApps:"),u64(1));
         e[0]=int(app);e[1]=int(janela);e[2]=int(vista);e[4]=largura;e[5]=altura;e[8]=1;e[10]=0;e[11]=int(m_rgb());
         e[12]=fator_da_tela(janela);
+        // IME: um NSTextView do sistema é o primeiro respondedor e faz a
+        // composição (acentos mortos, chinês, japonês, coreano...). Ele fica
+        // com tamanho 0 e só aparece, no lugar do cursor, enquanto há texto
+        // marcado; o texto confirmado vai para a página como TEXTO.
+        val campo:u64=m0(m0(classe("NSTextView"),sel("alloc")),sel("init"));
+        if(campo!=u64(0)){
+            m1(campo,sel("setRichText:"),u64(0));
+            m_dois_duplos(campo,sel("setFrameSize:"),0.0,0.0);
+            m1(vista,sel("addSubview:"),campo);
+            m1(janela,sel("makeFirstResponder:"),campo);
+            e[3]=int(campo);
+        }
         m_pool_fim(pool);
     }
     return 0;
@@ -523,6 +535,8 @@ pure fn tecla_mac(k:int):int{
 safe fn nativo_esperar(borrow mut e:*int,ms:int,borrow mut m:*byte,borrow mut ev:*int):int{
     ev[0]=NADA;ev[1]=0;ev[2]=0;ev[3]=0;
     if(e[8]==0){ev[0]=FECHAR;return 1;}
+    // Texto confirmado pelo IME ainda na fila: um caractere por evento, sem esperar.
+    if(e[13]!=0){proximo_do_ime(e,ev);if(ev[0]!=NADA){return 1;}}
     let r:int=0;
     unsafe{
         val pool:u64=m_pool();
@@ -530,8 +544,36 @@ safe fn nativo_esperar(borrow mut e:*int,ms:int,borrow mut m:*byte,borrow mut ev
         val ate:u64=m_duplo(classe("NSDate"),sel("dateWithTimeIntervalSinceNow:"),f64(ms)/1000.0);
         val evento:u64=m4(app,sel("nextEventMatchingMask:untilDate:inMode:dequeue:"),u64(0xffffffff),ate,ns_texto("kCFRunLoopDefaultMode"),u64(1));
         if(evento!=u64(0)){
-            r=1;traduzir(e,evento,ev);
-            m1(app,sel("sendEvent:"),evento);
+            r=1;
+            val campo:u64=u64(e[3]);
+            val tecla:bool=int(m0(evento,sel("type")))==10;
+            // Durante a composição as teclas são do IME (Backspace apaga o marcado, Enter confirma...).
+            let compondo:bool=false;
+            if(campo!=u64(0) && tecla){compondo=(int(m0(campo,sel("hasMarkedText")))&255)!=0;}
+            traduzir(e,evento,ev);
+            if(compondo){ev[0]=NADA;ev[1]=0;ev[2]=0;ev[3]=0;}
+            // Atalhos com Command não passam pelo campo (não viram texto).
+            val comando:bool=tecla && (int(m0(evento,sel("modifierFlags")))&(1<<20))!=0;
+            if(!(comando && campo!=u64(0))){m1(app,sel("sendEvent:"),evento);}
+            if(campo!=u64(0) && tecla){
+                val marcado:bool=(int(m0(campo,sel("hasMarkedText")))&255)!=0;
+                val texto:u64=m0(campo,sel("string"));
+                if(!marcado && texto!=u64(0) && int(m0(texto,sel("length")))>0){
+                    if(e[13]!=0){m0(u64(e[13]),sel("release"));}
+                    e[13]=int(m0(texto,sel("copy")));e[14]=0;
+                    m1(campo,sel("setString:"),ns_texto(utf8("")));
+                    if(ev[0]==NADA){proximo_do_ime(e,ev);}
+                }
+                if(marcado && e[18]>0){
+                    m_dois_duplos(campo,sel("setFrameOrigin:"),f64(e[16]),f64(e[5]-e[17]));
+                    m_dois_duplos(campo,sel("setFrameSize:"),f64(240),f64(e[18]+6));
+                }else if(marcado){
+                    m_dois_duplos(campo,sel("setFrameOrigin:"),f64(8),f64(8));
+                    m_dois_duplos(campo,sel("setFrameSize:"),f64(240),f64(22));
+                }else{
+                    m_dois_duplos(campo,sel("setFrameSize:"),0.0,0.0);
+                }
+            }
         }
         m0(app,sel("updateWindows"));
         if((int(m0(janela,sel("isVisible")))&255)==0 && (int(m0(janela,sel("isMiniaturized")))&255)==0){e[8]=0;ev[0]=FECHAR;r=1;}
@@ -556,6 +598,8 @@ safe fn traduzir(borrow mut e:*int,evento:u64,borrow mut ev:*int):void{
             val codigo:int=int(m0(evento,sel("keyCode")))&0xffff;
             val especial:int=tecla_mac(codigo);
             if(especial!=0){ev[0]=TECLA;ev[1]=especial;ev[2]=mods;return;}
+            // Com o campo do IME, o texto (inclusive Option+tecla) vem dele, já composto.
+            if(e[3]!=0 && (mods&CTRL)==0){return;}
             if((mods&(CTRL|ALT))!=0){
                 let c:int=ponto_de(m0(evento,sel("charactersIgnoringModifiers")));
                 if(c>=97 && c<=122){c-=32;}
@@ -583,6 +627,23 @@ safe fn traduzir(borrow mut e:*int,evento:u64,borrow mut ev:*int):void{
         else if(tipo==4){ev[0]=SOLTAR;ev[3]=3;}
         else if(tipo==26){ev[0]=SOLTAR;ev[3]=2;}
         else{ev[0]=MOVER;}
+    }
+}
+/// Próximo caractere do texto confirmado pelo IME (fila em e[13], posição
+/// em e[14]); pula controles (Enter e Tab também chegam como TECLA).
+safe fn proximo_do_ime(borrow mut e:*int,borrow mut ev:*int):void{
+    unsafe{
+        val s:u64=u64(e[13]);if(s==u64(0)){return;}
+        val n:int=int(m0(s,sel("length")));
+        while(e[14]<n){
+            let c:int=int(m1(s,sel("characterAtIndex:"),u64(e[14])))&0xffff;e[14]=e[14]+1;
+            if(c>=0xd800 && c<0xdc00 && e[14]<n){
+                val baixo:int=int(m1(s,sel("characterAtIndex:"),u64(e[14])))&0xffff;
+                if(baixo>=0xdc00 && baixo<0xe000){c=0x10000+((c-0xd800)<<10)+(baixo-0xdc00);e[14]=e[14]+1;}
+            }
+            if(c>=32 && c!=127 && (c<0xf700 || c>0xf8ff) && (c<0xd800 || c>=0xe000 || c>=0x10000)){ev[0]=TEXTO;ev[1]=c;ev[2]=0;ev[3]=0;break;}
+        }
+        if(e[14]>=n){m0(s,sel("release"));e[13]=0;e[14]=0;}
     }
 }
 /// backingScaleFactor da janela, arredondado (1 tela comum, 2 Retina).
@@ -649,7 +710,7 @@ public final class Janela{
     private let codigo:int;
 
     fn init(borrow mut self,largura:int,altura:int,borrow titulo:slice<byte>):void{
-        self.estado=alloc<int>(16);self.bruto=alloc<byte>(256);self.evento=alloc<int>(4);self.pixels=alloc<byte>(0);
+        self.estado=alloc<int>(20);self.bruto=alloc<byte>(256);self.evento=alloc<int>(4);self.pixels=alloc<byte>(0);
         self.copiado=new binary::Buffer();
         self.codigo=nativo_abrir(largura,altura,titulo,self.estado);
     }
@@ -661,6 +722,9 @@ public final class Janela{
     fn altura(borrow self):int{return self.estado[5];}
     /// Pixels por ponto da tela onde a janela está (2 numa tela Retina); 1 fora do macOS.
     fn escala(borrow self):int{val k:int=self.estado[12];if(k<1){return 1;}if(k>3){return 3;}return k;}
+    /// Onde fica o texto em edição (pontos da janela: x, base e altura da
+    /// linha), para a composição do IME aparecer ali; altura 0 = nenhum campo.
+    fn lugar_do_texto(borrow mut self,x:int,y:int,altura:int):void{self.estado[16]=x;self.estado[17]=y;self.estado[18]=altura;}
     /// A janela está à vista? Minimizada ou escondida, as animações param.
     fn visivel(borrow self):bool{return self.is_open() && self.estado[10]==0;}
 
